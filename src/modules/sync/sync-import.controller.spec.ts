@@ -74,7 +74,7 @@ describe('SyncImportController', () => {
 
   // 상한에 걸린 요청이 세션 조회로라도 DB 연결을 잡으면 몰릴 때 넥슨 로그인까지 막힌다. 무작위로 흩어야 함께 밀린 기기가 함께
   // 다시 몰리지 않는다. 자리를 돌려주지 않으면 서버를 다시 켤 때까지 이 경로가 막힌다.
-  it('상한이 차면 신원을 찾지 않고 503 과 5~30초의 Retry-After 로 답하며, 끝난 요청 · 401 · 400 으로 끝난 요청의 자리는 다시 쓴다', async () => {
+  it('상한이 차면 신원을 찾지 않고 503 과 2~10초의 Retry-After 로 답하며, 끝난 요청 · 401 · 400 으로 끝난 요청의 자리는 다시 쓴다', async () => {
     let finish: () => void = () => undefined
     let started: () => void = () => undefined
     const running = new Promise<void>((resolve) => (started = resolve))
@@ -99,7 +99,7 @@ describe('SyncImportController', () => {
     const after = await send({ table: 'enhancementTotals', rows: [{}] })
 
     expect([low.statusCode, high.statusCode]).toEqual([503, 503])
-    expect([low.headers['retry-after'], high.headers['retry-after']]).toEqual(['5', '30'])
+    expect([low.headers['retry-after'], high.headers['retry-after']]).toEqual(['2', '10'])
     expect(lookupsWhileFull).toBe(1)
     expect(imports.import).toHaveBeenCalledTimes(2)
     expect([firstDone, unauthorized, invalid, after].map((res) => res.statusCode)).toEqual([

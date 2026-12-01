@@ -9,6 +9,7 @@ function row(over: Partial<NoticeDetailRow>): NoticeDetailRow {
     title: '점검',
     body: null,
     link: 'https://g/1',
+    thumbnailUrl: null,
     publishedAt: new Date('2026-10-01T00:00:00Z'),
     startsAt: null,
     endsAt: null,
@@ -59,6 +60,32 @@ describe('NoticesService', () => {
         publishedAt: '2026-10-01T00:00:00.000Z',
       },
     ])
+  })
+
+  // 웹의 비로그인 홈이 이 목록으로 이벤트 · 캐시샵 배너를 그린다. 앱이 넥슨에서 직접 받는 Notice 와 같은 이름이다.
+  it('list 는 배너 그림 주소와 기간을 있을 때만 싣는다', async () => {
+    const { service, repo } = build()
+    repo.list.mockResolvedValue([
+      row({
+        noticeKey: 'cashshop-7',
+        kind: 'cashshop',
+        thumbnailUrl: 'https://img/7.png',
+        startsAt: new Date('2026-10-15T01:00:00Z'),
+        endsAt: new Date('2026-11-12T14:59:00Z'),
+      }),
+      row({ noticeKey: 'cashshop-8', kind: 'cashshop', thumbnailUrl: 'https://img/8.png' }),
+    ])
+
+    const [sale, ongoing] = await service.list(['cashshop'], 20)
+
+    expect(sale).toMatchObject({
+      thumbnailUrl: 'https://img/7.png',
+      startsAt: '2026-10-15T01:00:00.000Z',
+      endsAt: '2026-11-12T14:59:00.000Z',
+    })
+    expect(ongoing).toMatchObject({ thumbnailUrl: 'https://img/8.png' })
+    expect(ongoing).not.toHaveProperty('startsAt')
+    expect(ongoing).not.toHaveProperty('endsAt')
   })
 
   it('detail 은 blocks 를 싣고 없으면 null 이다', async () => {

@@ -13,6 +13,7 @@ export interface NoticeRow {
   title: string
   body: string | null
   link: string | null
+  thumbnailUrl: string | null
   publishedAt: Date
   startsAt: Date | null
   endsAt: Date | null
@@ -38,6 +39,7 @@ export interface NewNotice {
   publishedAt: Date
   body?: string | null
   link?: string | null
+  thumbnailUrl?: string | null
   startsAt?: Date | null
   endsAt?: Date | null
   blocks?: NoticeBlock[] | null
@@ -57,6 +59,9 @@ export interface ListedNotice {
   title: string
   link: string
   publishedAt: Date
+  thumbnailUrl: string | null
+  startsAt: Date | null
+  endsAt: Date | null
 }
 
 const ROW_COLUMNS = {
@@ -66,6 +71,7 @@ const ROW_COLUMNS = {
   title: notices.title,
   body: notices.body,
   link: notices.link,
+  thumbnailUrl: notices.thumbnailUrl,
   publishedAt: notices.publishedAt,
   startsAt: notices.startsAt,
   endsAt: notices.endsAt,
@@ -137,6 +143,7 @@ export class NoticesRepository {
         publishedAt: input.publishedAt,
         body: input.body ?? null,
         link: input.link ?? null,
+        thumbnailUrl: input.thumbnailUrl ?? null,
         startsAt: input.startsAt ?? null,
         endsAt: input.endsAt ?? null,
         blocks: input.blocks ?? null,
@@ -152,14 +159,26 @@ export class NoticesRepository {
     return row
   }
 
-  /** 목록에 다시 보인 넥슨 공지를 그 값과 받은 시각으로 고친다. 알림 시각은 두어 다시 알리지 않는다. */
+  /**
+   * 목록에 다시 보인 넥슨 공지를 그 값과 받은 시각으로 고친다. 알림 시각은 두어 다시 알리지 않는다.
+   *
+   * 기간은 목록이 준 것만 고친다. 썬데이 메이플의 기간은 상세에서 받은 값이라, 목록이 비워 보내도 지우면 기록의 정렬이 틀어진다.
+   */
   async refresh(listed: readonly ListedNotice[], at: Date): Promise<void> {
     if (listed.length === 0) return
     await this.db.transaction(async (tx) => {
       for (const row of listed) {
         await tx
           .update(notices)
-          .set({ title: row.title, link: row.link, publishedAt: row.publishedAt, fetchedAt: at })
+          .set({
+            title: row.title,
+            link: row.link,
+            publishedAt: row.publishedAt,
+            thumbnailUrl: row.thumbnailUrl,
+            ...(row.startsAt === null ? {} : { startsAt: row.startsAt }),
+            ...(row.endsAt === null ? {} : { endsAt: row.endsAt }),
+            fetchedAt: at,
+          })
           .where(and(eq(notices.key, row.noticeKey), sql`${notices.type} <> 'app'`))
       }
     })

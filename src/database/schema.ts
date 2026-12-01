@@ -245,7 +245,6 @@ export const notices = pgTable(
   'notices',
   {
     id: uuid('id').primaryKey().defaultRandom(),
-    /** 앱 계약의 Notice.id. */
     /** 앱이 받는 공지의 id. 운영자 공지는 쓴 시각, 넥슨 공지는 종류와 넥슨 id 를 이은 글자다. 푸시와 기기의 닫은 공지가 든다. */
     key: text('key').notNull().unique(),
     type: noticeTypeEnum('type').notNull(),
@@ -257,8 +256,10 @@ export const notices = pgTable(
     /** 운영자가 쓴 마크다운. 고칠 때 이 원문을 다시 연다. 넥슨 공지와 마크다운 이전의 운영자 공지는 NULL. */
     markdown: text('markdown'),
     link: text('link'),
-    /** 넥슨의 notice_id. */
+    /** 배너 그림 주소. 넥슨 이벤트 · 캐시샵 목록이 주는 넥슨 이미지 서버의 주소다. 나머지는 NULL. */
+    thumbnailUrl: text('thumbnail_url'),
     publishedAt: timestamptz('published_at').notNull(),
+    /** 이벤트 · 캐시샵의 기간. 썬데이 메이플은 상세의 기간이다. 캐시샵 상시 판매와 나머지 분류는 NULL. */
     startsAt: timestamptz('starts_at'),
     endsAt: timestamptz('ends_at'),
     /** 예약 발송. */

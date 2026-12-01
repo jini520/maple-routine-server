@@ -90,7 +90,17 @@ describeDb('NoticesRepository', () => {
       await repo.markSent(id, T0)
 
       await repo.refresh(
-        [{ noticeKey: 'game-1', title: '새 제목', link: 'https://new', publishedAt: T1 }],
+        [
+          {
+            noticeKey: 'game-1',
+            title: '새 제목',
+            link: 'https://new',
+            publishedAt: T1,
+            thumbnailUrl: null,
+            startsAt: null,
+            endsAt: null,
+          },
+        ],
         T1,
       )
 
@@ -104,6 +114,64 @@ describeDb('NoticesRepository', () => {
         }),
       )
       expect(await repo.staleDetailKeys(['game-1'], T1)).toEqual(new Set())
+    })
+
+    // 목록이 기간을 비워 보내도 썬데이 상세에서 받은 기간을 지우지 않는다. 썬데이 기록의 정렬과 알림이 그 기간에 걸린다.
+    it('refresh 는 배너 그림 주소를 고치고, 기간은 목록이 준 것만 고친다', async () => {
+      const START = new Date('2026-10-18T15:00:00Z')
+      const END = new Date('2026-10-19T14:59:00Z')
+      await repo.insert(
+        notice({
+          noticeKey: 'event-1',
+          kind: 'event',
+          startsAt: START,
+          endsAt: END,
+          fetchedAt: T0,
+        }),
+      )
+      await repo.insert(notice({ noticeKey: 'event-2', kind: 'event', fetchedAt: T0 }))
+
+      await repo.refresh(
+        [
+          {
+            noticeKey: 'event-1',
+            title: '썬데이 메이플',
+            link: 'https://n/1',
+            publishedAt: T1,
+            thumbnailUrl: 'https://img/1.png',
+            startsAt: null,
+            endsAt: null,
+          },
+          {
+            noticeKey: 'event-2',
+            title: '가을 이벤트',
+            link: 'https://n/2',
+            publishedAt: T1,
+            thumbnailUrl: 'https://img/2.png',
+            startsAt: START,
+            endsAt: END,
+          },
+        ],
+        T1,
+      )
+
+      const rows = await repo.list(['event'], 10)
+      expect(rows).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            noticeKey: 'event-1',
+            thumbnailUrl: 'https://img/1.png',
+            startsAt: START,
+            endsAt: END,
+          }),
+          expect.objectContaining({
+            noticeKey: 'event-2',
+            thumbnailUrl: 'https://img/2.png',
+            startsAt: START,
+            endsAt: END,
+          }),
+        ]),
+      )
     })
 
     it('purgeStale 은 받은 시각이 기준보다 앞선 넥슨 공지만 지우고 운영자 공지는 남긴다', async () => {

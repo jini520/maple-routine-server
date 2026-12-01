@@ -4344,6 +4344,13 @@
      "was": null
     },
     {
+     "name": "thumbnail_url",
+     "type": "text",
+     "references": null,
+     "nullable": true,
+     "was": null
+    },
+    {
      "name": "published_at",
      "type": "timestamptz",
      "references": null,

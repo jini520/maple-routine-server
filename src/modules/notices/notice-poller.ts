@@ -178,6 +178,9 @@ export class NoticePoller implements OnApplicationBootstrap, OnModuleDestroy {
         title: item.title,
         link: item.url,
         publishedAt: new Date(item.date),
+        thumbnailUrl: item.thumbnailUrl,
+        startsAt: dateOrNull(item.startsAt),
+        endsAt: dateOrNull(item.endsAt),
       })),
       now,
     )
@@ -212,7 +215,11 @@ export class NoticePoller implements OnApplicationBootstrap, OnModuleDestroy {
     }
   }
 
-  /** 썬데이 메이플만 상세를 받아 blocks 와 기간을 둔다. 나머지는 목록 값만이다. 상세의 본문이 비면 null 이다. */
+  /**
+   * 썬데이 메이플만 상세를 받아 blocks 를 둔다. 나머지는 목록 값만이다. 상세의 본문이 비면 null 이다.
+   *
+   * 기간은 상세의 값이 먼저이고 없으면 목록의 값이다. 썬데이 알림을 보낼지가 기간의 끝에 걸린다.
+   */
   private async rowOf(
     kind: NexonNoticeKind,
     item: NexonNoticeItem,
@@ -224,13 +231,22 @@ export class NoticePoller implements OnApplicationBootstrap, OnModuleDestroy {
       title: item.title,
       link: item.url,
       publishedAt: new Date(item.date),
+      thumbnailUrl: item.thumbnailUrl,
+      startsAt: dateOrNull(item.startsAt),
+      endsAt: dateOrNull(item.endsAt),
       blocks: null,
       fetchedAt: now,
     }
     if (kind !== 'event' || !isSundayMaple(item.title)) return base
     const detail = await this.detailOf(kind, item)
     if (detail === null) return null
-    return { ...base, ...detail, detailFetchedAt: now }
+    return {
+      ...base,
+      blocks: detail.blocks,
+      startsAt: detail.startsAt ?? base.startsAt,
+      endsAt: detail.endsAt ?? base.endsAt,
+      detailFetchedAt: now,
+    }
   }
 
   private async detailOf(
@@ -258,11 +274,15 @@ export class NoticePoller implements OnApplicationBootstrap, OnModuleDestroy {
 }
 
 /**
- * 알리기엔 늦은 글. 기간의 끝(`endsAt`)은 썬데이 줄에만 있고, 썬데이는 미리 써 두고 늦게 공개되기도 해서 `date` 대신
- * 이벤트가 끝났는지로 본다. 한 주에 하나라 서버가 멈췄다 켜져도 알림이 몰리지 않는다. 끝을 못 읽으면 6시간 규칙이다.
+ * 알리기엔 늦은 글. 썬데이는 미리 써 두고 늦게 공개되기도 해서 `date` 대신 이벤트가 끝났는지(`endsAt`)로 본다. 한 주에 하나라
+ * 서버가 멈췄다 켜져도 알림이 몰리지 않는다. 끝을 못 읽으면 6시간 규칙이다.
+ *
+ * 캐시샵도 판매 기간을 들지만 6시간 규칙이다. 기간으로 보면 서버가 오래 멈췄다 켜진 날 판매 중인 글의 알림이 한꺼번에 나간다.
  */
 function isLate(row: NewNotice, now: Date): boolean {
-  if (row.endsAt != null) return now.getTime() > row.endsAt.getTime()
+  if (row.kind === 'event' && isSundayMaple(row.title) && row.endsAt != null) {
+    return now.getTime() > row.endsAt.getTime()
+  }
   return now.getTime() - row.publishedAt.getTime() > STALE_MS
 }
 

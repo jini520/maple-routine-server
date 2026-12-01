@@ -38,6 +38,27 @@ export const envSchema = z.object({
   /** 웹에서 시작한 넥슨 로그인이 끝나고 돌아갈 웹 주소. receipt 나 error_name 을 쿼리로 붙인다. 없으면 웹 로그인을 시작하지 않는다. */
   WEB_RETURN_URL: z.string().url().optional(),
   /**
+   * CORS 로 허락하는 웹 주소. 쉼표로 잇고 Origin 꼴(경로 없음)로 바꿔 둔다. 브라우저의 Origin 에는 경로와 끝의 빗금이 없어서다.
+   * 비면 CORS 를 켜지 않는다.
+   */
+  WEB_ORIGINS: z
+    .string()
+    .default('')
+    .transform((raw) =>
+      raw
+        .split(',')
+        .map((value) => value.trim())
+        .filter((value) => value !== ''),
+    )
+    .pipe(
+      z.array(
+        z
+          .string()
+          .url()
+          .transform((value) => new URL(value).origin),
+      ),
+    ),
+  /**
    * 넥슨 웹 애플리케이션에 등록한 redirect_uri. 없으면 앱과 같은 `PUBLIC_BASE_URL` 의 콜백이다. 웹 애플리케이션은 api 주소의
    * 콜백만 등록되어 있어, 루트를 쓰는 운영 서버는 이 값으로 api 콜백을 싣고 nginx 가 `web.` state 를 이 서버로 넘긴다.
    */

@@ -5,6 +5,7 @@ import { Logger } from 'nestjs-pino'
 
 import { AppModule } from './app.module'
 import { registerImageBody } from './common/image-body'
+import { enableWebCors } from './common/web-cors'
 import type { Env } from './config/env.schema'
 
 /**
@@ -25,6 +26,7 @@ async function bootstrap(): Promise<void> {
   app.enableShutdownHooks()
 
   const config = app.get(ConfigService<Env, true>)
+  enableWebCors(app, config.get('WEB_ORIGINS', { infer: true }))
   await app.listen({
     port: config.get('PORT', { infer: true }),
     host: config.get('HOST', { infer: true }),

@@ -220,4 +220,16 @@ describe('NexonOpenApiClient', () => {
       errorName: null,
     })
   })
+
+  it('forward 는 받은 경로를 우리 키로 부르고 200 밖의 상태도 던지지 않고 본문과 함께 돌려준다', async () => {
+    const path = '/maplestory/v1/character/basic?ocid=o&date=2026-11-30'
+    const body = '{"error":{"name":"OPENAPI00004","message":"x"}}'
+    fetchMock.mockImplementation(() => Promise.resolve(new Response(body, { status: 400 })))
+    const client = clientOf('KEY')
+
+    expect(await client.forward(path)).toEqual({ status: 400, body })
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit]
+    expect(url).toBe(`https://open.api.nexon.com${path}`)
+    expect((init.headers as Record<string, string>)['x-nxopen-api-key']).toBe('KEY')
+  })
 })

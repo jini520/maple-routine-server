@@ -19,6 +19,7 @@ import { GameDataModule } from './modules/game-data/game-data.module'
 import { OtaModule } from './modules/ota/ota.module'
 import { IdentityModule } from './modules/identity/identity.module'
 import { ManualCompletionModule } from './modules/manual-completion/manual-completion.module'
+import { NexonProxyModule } from './modules/nexon-proxy/nexon-proxy.module'
 import { NoticesModule } from './modules/notices/notices.module'
 import { PushModule } from './modules/push/push.module'
 import { SettlementModule } from './modules/settlement/settlement.module'
@@ -48,6 +49,7 @@ import { WorldsModule } from './modules/worlds/worlds.module'
     GameDataModule,
     OtaModule,
     FriendsModule,
+    NexonProxyModule,
     NoticesModule,
     PushModule,
     SettlementModule,

@@ -30,6 +30,12 @@ export interface NexonNoticeDetail {
   eventEnd: string | null
 }
 
+/** 넥슨의 상태와 본문 글자. 대신 부르는 길이 그대로 넘긴다. */
+export interface NexonAnswer {
+  status: number
+  body: string
+}
+
 export class NexonOpenApiError extends Error {
   /** 본문의 error.name. 결산 중(OPENAPI00009)을 여기서 가른다. */
   readonly errorName: string | null
@@ -102,14 +108,24 @@ export class NexonOpenApiClient {
     )
   }
 
+  /** 받은 경로를 우리 키로 불러 넥슨의 상태와 본문을 그대로 돌려준다. 웹의 넥슨 로그인 사용자 대신 부르는 길이 쓴다. */
+  async forward(path: string): Promise<NexonAnswer> {
+    const res = await this.call(path)
+    return { status: res.status, body: await res.text() }
+  }
+
   private async getJson(path: string): Promise<unknown> {
+    const res = await this.call(path)
+    if (!res.ok) throw new NexonOpenApiError(res.status, await res.text())
+    return res.json()
+  }
+
+  private call(path: string): Promise<Response> {
     if (this.key === undefined) throw new Error('NEXON_KEY 가 없어 넥슨을 부를 수 없다')
-    const res = await fetch(`${BASE_URL}${path}`, {
+    return fetch(`${BASE_URL}${path}`, {
       headers: { 'x-nxopen-api-key': this.key },
       signal: AbortSignal.timeout(TIMEOUT_MS),
     })
-    if (!res.ok) throw new NexonOpenApiError(res.status, await res.text())
-    return res.json()
   }
 }
 

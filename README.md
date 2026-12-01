@@ -114,7 +114,8 @@ docker run --rm -it --env-file ~/.config/maple-routine-server/db.env postgres:16
   - 올리기는 맥에서 `deploy/deploy.sh ubuntu@152.69.225.126` 이다. 맥에서 빌드하고 `npm ci --omit=dev` 로 받은 `node_modules` 를 함께
     올린다(운영 의존성이 모두 순수 JS 다). 마이그레이션을 서비스와 같은 사용자 · 환경 파일로 돌린 뒤 판을 바꾸고 다시 켠다.
   - DB 박스 서버의 값은 운영과 다르다. DB 는 `maple_routine_next`(운영 DB 를 떠서 옮긴 사본, 역할 `mapleroutine` 이 유닉스 소켓의
-    peer 로 붙는다), `HOST=127.0.0.1`, `DATABASE_POOL_MAX=3`(Postgres 연결 상한 20 을 운영 서버와 나눈다), `FRIENDS_NEXON_RPS=50`,
+    peer 로 붙는다), `HOST=127.0.0.1`, `DATABASE_POOL_MAX=3`(Postgres 연결 상한 20 을 운영 서버와 나눈다. 처음 올리기의 동시 상한
+    `SYNC_IMPORT_MAX_RUNS` 는 기본 2 그대로다. 풀보다 작지 않으면 서버가 뜨지 않는다), `FRIENDS_NEXON_RPS=50`,
     `PUBLIC_BASE_URL=https://api.mapleroutine.store`, 운영과 다른 `TOKEN_ENC_KEY_V1` 이다. `FCM_KEY` 는 넣지 않는다.
     서버는 푸시 토큰을 갖지 않고 FCM 토픽으로만 보내는데, 이 서버도 운영처럼 넥슨 공지를 읽고 예약 공지를 보내서 키가 있으면 같은
     알림이 실제 사용자에게 한 번 더 가기 때문이다. `NEXON_KEY` 는 운영과 같은 값을 넣는다(2026-12-01). 웹의 비로그인 홈이 이 서버의

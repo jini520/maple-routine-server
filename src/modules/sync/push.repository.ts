@@ -30,7 +30,7 @@ function recordIdOf(raw: unknown): string | null {
 }
 
 /** 아는 거절을 결과로 바꾼다. 모르는 오류는 서버 잘못이라 null 을 돌려주고 요청 전체가 500 이 된다. */
-function rejectionOf(error: unknown): { code: ErrorCode | null; reason: string } | null {
+export function rejectionOf(error: unknown): { code: ErrorCode | null; reason: string } | null {
   if (error instanceof MapleIdNotOwned) {
     return {
       code: ERROR_CODES.mapleIdNotRegistered,

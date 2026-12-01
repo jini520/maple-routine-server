@@ -322,7 +322,7 @@ export const bossProfitCalculatorRecordsTable = defineTable<
 })
 
 /** 그 메이플 ID 가 달린 넥슨 계정의 메이플 ID 전부. 굳은 날은 넥슨 계정의 것이라 그 계정의 메이플 ID 를 모두 잠근다. */
-async function accountMapleIdHashes(tx: Tx, mapleIdHash: string): Promise<string[]> {
+export async function accountMapleIdHashes(tx: Tx, mapleIdHash: string): Promise<string[]> {
   const result = await tx.execute<{ hash: string }>(sql`
     SELECT o.hash FROM ${mapleIds} m JOIN ${mapleIds} o ON o.nexon_account_id = m.nexon_account_id
      WHERE m.hash = ${mapleIdHash}`)

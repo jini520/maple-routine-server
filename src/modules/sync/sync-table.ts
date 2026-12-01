@@ -93,7 +93,8 @@ export function defineTable<U, D>(definition: TableDefinition<U, D>): TableWrite
   }
 }
 
-function reasonOf(error: z.ZodError): string {
+/** zod 검사의 실패를 거절 이유 한 줄로 */
+export function reasonOf(error: z.ZodError): string {
   return error.issues.map((issue) => `${issue.path.join('.')}: ${issue.message}`).join('; ')
 }
 

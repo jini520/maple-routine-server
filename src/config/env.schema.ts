@@ -80,6 +80,11 @@ export const envSchema = z.object({
   FRIENDS_NEXON_RPS: z.coerce.number().int().positive().max(1000).default(900),
   /** 웹의 넥슨 로그인 사용자 대신 부르는 길의 초당 상한. 같은 `NEXON_KEY` 를 공지 목록 · 결산 확인이 쓰고 키의 상한이 초당 500건이다. */
   NEXON_PROXY_RPS: z.coerce.number().int().positive().max(500).default(400),
+  /**
+   * 동기화의 처음 올리기(`POST /v1/sync/import`)가 동시에 도는 요청 수. 한 요청이 DB 연결 하나를 잡고 여러 줄을 넣는다. DB 박스는
+   * 실제 코어가 하나라 늘려도 빨라지지 않고 연결만 더 잡는다. DB 연결 풀보다 작아야 한다(`validateEnv`).
+   */
+  SYNC_IMPORT_MAX_RUNS: z.coerce.number().int().positive().default(2),
 })
 
 export type Env = z.infer<typeof envSchema>
@@ -90,6 +95,12 @@ export function validateEnv(raw: Record<string, unknown>): Env {
   if (!result.success) {
     const lines = result.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`)
     throw new Error(`환경변수가 틀렸다\n${lines.join('\n')}`)
+  }
+  // 처음 올리기가 풀을 다 잡으면 잠금 밖의 받기 · 올리기와 넥슨 로그인의 세션 조회가 연결을 못 얻는다.
+  if (result.data.SYNC_IMPORT_MAX_RUNS >= result.data.DATABASE_POOL_MAX) {
+    throw new Error(
+      '환경변수가 틀렸다\nSYNC_IMPORT_MAX_RUNS: 처음 올리기의 동시 상한은 DATABASE_POOL_MAX 보다 작아야 한다',
+    )
   }
   return result.data
 }

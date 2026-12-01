@@ -15,6 +15,19 @@ function item(noticeId: number, title: string, minutesAgo = 5): NexonNoticeItem 
     title,
     url: `https://n/${noticeId}`,
     date: new Date(NOW.getTime() - minutesAgo * 60_000).toISOString(),
+    thumbnailUrl: null,
+    startsAt: null,
+    endsAt: null,
+  }
+}
+
+/** 이벤트 · 캐시샵 목록의 항목. 배너 그림 주소와 기간을 든다. */
+function banner(noticeId: number, title: string): NexonNoticeItem {
+  return {
+    ...item(noticeId, title),
+    thumbnailUrl: `https://img/${noticeId}.png`,
+    startsAt: '2026-10-15T10:00+09:00',
+    endsAt: '2026-11-12T23:59+09:00',
   }
 }
 
@@ -187,6 +200,17 @@ describe('NoticePoller', () => {
     expect(push.sendNotice).not.toHaveBeenCalled()
   })
 
+  // 캐시샵 목록도 판매 기간을 준다. 기간으로 보면 서버가 오래 멈췄다 켜진 날 판매 중인 글의 알림이 한꺼번에 나간다.
+  it('캐시샵 글은 판매 기간이 남아도 6시간 규칙을 따른다', async () => {
+    const { poller, push, stored, lists } = build()
+    stored.push({ noticeKey: 'cashshop-0', kind: 'cashshop', title: '씨', publishedAt: NOW })
+    lists.cashshop = [{ ...banner(1, '겨울 코디'), date: item(1, '', STALE_MS / 60_000 + 1).date }]
+
+    await poller.tick()
+
+    expect(push.sendNotice).not.toHaveBeenCalled()
+  })
+
   it('기간의 끝을 못 읽은 썬데이는 6시간 규칙을 따른다', async () => {
     const { poller, nexon, push, stored, lists } = build()
     stored.push({ noticeKey: 'event-0', kind: 'event', title: '씨', publishedAt: NOW })
@@ -293,12 +317,54 @@ describe('NoticePoller', () => {
           title: '고친 제목',
           link: 'https://n/1',
           publishedAt: new Date(item(1, '').date),
+          thumbnailUrl: null,
+          startsAt: null,
+          endsAt: null,
         },
       ],
       NOW,
     )
     expect(repo.insert).not.toHaveBeenCalled()
     expect(push.sendNotice).not.toHaveBeenCalled()
+  })
+
+  // 웹의 비로그인 홈은 넥슨 키가 없어 이벤트 · 캐시샵 배너를 이 표에서 받는다.
+  it('이벤트 · 캐시샵 새 글은 배너 그림 주소와 기간을 함께 저장한다', async () => {
+    const { poller, repo, stored, lists } = build()
+    stored.push({ noticeKey: 'cashshop-0', kind: 'cashshop', title: '씨', publishedAt: NOW })
+    lists.cashshop = [banner(7, '겨울 코디')]
+
+    await poller.tick()
+
+    expect(repo.insert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        noticeKey: 'cashshop-7',
+        thumbnailUrl: 'https://img/7.png',
+        startsAt: new Date('2026-10-15T01:00:00Z'),
+        endsAt: new Date('2026-11-12T14:59:00Z'),
+      }),
+    )
+  })
+
+  // 배포 전에 저장한 글도 다음 회차에 그림 주소가 채워지고, 넥슨이 그림이나 기간을 바꾸면 따라간다.
+  it('목록에 있는 아는 글을 고칠 때 배너 그림 주소와 기간도 고친다', async () => {
+    const { poller, repo, stored, lists } = build()
+    stored.push({ noticeKey: 'event-3', kind: 'event', title: '가을 이벤트', publishedAt: NOW })
+    lists.event = [banner(3, '가을 이벤트')]
+
+    await poller.tick()
+
+    expect(repo.refresh).toHaveBeenCalledWith(
+      [
+        expect.objectContaining({
+          noticeKey: 'event-3',
+          thumbnailUrl: 'https://img/3.png',
+          startsAt: new Date('2026-10-15T01:00:00Z'),
+          endsAt: new Date('2026-11-12T14:59:00Z'),
+        }),
+      ],
+      NOW,
+    )
   })
 
   it('목록에 있는 썬데이 글은 상세를 받은 지 오래되면 다시 받는다', async () => {
@@ -371,6 +437,7 @@ describe('NoticePoller', () => {
       title: '점검',
       body: '본문',
       link: null,
+      thumbnailUrl: null,
       publishedAt: NOW,
       startsAt: null,
       endsAt: null,

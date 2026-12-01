@@ -505,6 +505,13 @@
       "when": 1795768143007,
       "tag": "0071_platform_web",
       "breakpoints": true
+    },
+    {
+      "idx": 72,
+      "version": "7",
+      "when": 1796097668232,
+      "tag": "0072_notice_thumbnail",
+      "breakpoints": true
     }
   ]
 }

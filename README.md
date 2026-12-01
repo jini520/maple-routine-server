@@ -115,10 +115,12 @@ docker run --rm -it --env-file ~/.config/maple-routine-server/db.env postgres:16
     올린다(운영 의존성이 모두 순수 JS 다). 마이그레이션을 서비스와 같은 사용자 · 환경 파일로 돌린 뒤 판을 바꾸고 다시 켠다.
   - DB 박스 서버의 값은 운영과 다르다. DB 는 `maple_routine_next`(운영 DB 를 떠서 옮긴 사본, 역할 `mapleroutine` 이 유닉스 소켓의
     peer 로 붙는다), `HOST=127.0.0.1`, `DATABASE_POOL_MAX=3`(Postgres 연결 상한 20 을 운영 서버와 나눈다), `FRIENDS_NEXON_RPS=50`,
-    `PUBLIC_BASE_URL=https://api.mapleroutine.store`, 운영과 다른 `TOKEN_ENC_KEY_V1` 이다. `FCM_KEY` · `NEXON_KEY` 는 넣지 않는다.
+    `PUBLIC_BASE_URL=https://api.mapleroutine.store`, 운영과 다른 `TOKEN_ENC_KEY_V1` 이다. `FCM_KEY` 는 넣지 않는다.
     서버는 푸시 토큰을 갖지 않고 FCM 토픽으로만 보내는데, 이 서버도 운영처럼 넥슨 공지를 읽고 예약 공지를 보내서 키가 있으면 같은
-    알림이 실제 사용자에게 한 번 더 가기 때문이다. 넥슨 로그인 값은 넥슨이 api 콜백을 승인한 뒤 넣었다(2026-11-24, 앱 저장소
-    `ADR-016` 결정 14). 넣은 뒤 `POST /v1/auth/nexon/login` 이 iOS · 안드로이드 모두 api 콜백이 든 인가 주소를 돌려줬다.
+    알림이 실제 사용자에게 한 번 더 가기 때문이다. `NEXON_KEY` 는 운영과 같은 값을 넣는다(2026-12-01). 웹의 비로그인 홈이 이 서버의
+    공지 목록으로 이벤트 · 캐시샵 배너를 그려서, 넥슨 공지를 1분마다 받아야 한다. `FCM_KEY` 가 없어 새 글의 알림은 보내지 못하고
+    경고 로그만 남는다. `WEB_ORIGINS` 에는 웹 개발 서버(`http://localhost:3000`)를 넣는다. 웹을 내면 `https://mapleroutine.store` 를
+    더한다. 넥슨 로그인 값은 넥슨이 api 콜백을 승인한 뒤 넣었다(2026-11-24, 앱 저장소 `ADR-016` 결정 14). 넣은 뒤 `POST /v1/auth/nexon/login` 이 iOS · 안드로이드 모두 api 콜백이 든 인가 주소를 돌려줬다.
     `TOKEN_ENC_KEY_V1` 이 운영과 달라서 이 서버는 사본에 든 세션의 넥슨 토큰을 열지 못한다. 그 세션은 지우고 프렌즈 조회에 401 로
     답해, 앱이 다시 로그인하게 한다(앱 저장소 `ADR-016` 결정 8). 이 서버에서 새로 로그인한 세션은 이 서버의 키로 봉해 열린다.
   - 넥슨 로그인 값을 다시 넣어야 할 때(박스를 새로 만들 때 등)는 아래 순서로 넣는다. api 콜백(`https://api.mapleroutine.store/v1/auth/nexon/callback`)은 2026-11-24 넥슨이 승인했다. `PUBLIC_BASE_URL` 은

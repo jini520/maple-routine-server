@@ -20,11 +20,10 @@ export interface Notice {
   body: string
   publishedAt: string
   link?: string
-  blocks?: NoticeBlock[]
-}
-
-/** 썬데이 메이플 기록. 어느 일요일이었나가 중요해 기간을 싣고 목록인데도 blocks 를 싣는다. */
-export interface SundayRecord extends Notice {
+  /** 이벤트 · 캐시샵의 배너 그림 주소. 넥슨 키가 없는 웹이 이것으로 배너를 그린다. */
+  thumbnailUrl?: string
+  /** 이벤트 · 캐시샵의 기간. 썬데이 메이플은 상세의 기간이다. */
   startsAt?: string
   endsAt?: string
+  blocks?: NoticeBlock[]
 }

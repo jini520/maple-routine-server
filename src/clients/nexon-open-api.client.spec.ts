@@ -43,7 +43,15 @@ describe('NexonOpenApiClient', () => {
     const items = await client.noticeList('update')
 
     expect(items).toEqual([
-      { noticeId: 811, title: '업데이트 안내', url: 'https://u/1', date: '2026-09-09T16:24+09:00' },
+      {
+        noticeId: 811,
+        title: '업데이트 안내',
+        url: 'https://u/1',
+        date: '2026-09-09T16:24+09:00',
+        thumbnailUrl: null,
+        startsAt: null,
+        endsAt: null,
+      },
     ])
     const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit]
     expect(url).toBe('https://open.api.nexon.com/maplestory/v1/notice-update')
@@ -56,6 +64,72 @@ describe('NexonOpenApiClient', () => {
     const client = clientOf('KEY')
 
     await expect(client.noticeList('game')).rejects.toThrow()
+  })
+
+  // 웹의 비로그인 홈은 넥슨 키가 없어 이벤트 · 캐시샵 배너를 서버 목록에서 받는다. 기간은 이벤트와 캐시샵의 칸 이름이 다르다.
+  it('이벤트 · 캐시샵 목록은 배너 그림 주소와 기간을 함께 읽고, 상시 판매는 기간이 없다', async () => {
+    fetchMock
+      .mockImplementationOnce(
+        answer(200, {
+          event_notice: [
+            {
+              title: '썬데이 메이플',
+              url: 'https://e/1',
+              notice_id: 1374,
+              date: '2026-11-27T10:00+09:00',
+              thumbnail_url: 'https://img/e1.png',
+              date_event_start: '2026-11-30T00:00+09:00',
+              date_event_end: '2026-11-30T23:59+09:00',
+            },
+          ],
+        }),
+      )
+      .mockImplementationOnce(
+        answer(200, {
+          cashshop_notice: [
+            {
+              title: '12월 4일 캐시아이템 업데이트 - 겨울 코디',
+              url: 'https://c/1',
+              notice_id: 642,
+              date: '2026-12-04T10:00+09:00',
+              thumbnail_url: 'https://img/c1.png',
+              date_sale_start: '2026-12-04T10:00+09:00',
+              date_sale_end: '2026-12-31T23:59+09:00',
+              ongoing_flag: 'false',
+            },
+            {
+              title: '로얄 스타일',
+              url: 'https://c/2',
+              notice_id: 600,
+              date: '2026-10-01T10:00+09:00',
+              thumbnail_url: 'https://img/c2.png',
+              date_sale_start: null,
+              date_sale_end: null,
+              ongoing_flag: 'true',
+            },
+          ],
+        }),
+      )
+    const client = clientOf('KEY')
+
+    const [event] = await client.noticeList('event')
+    const [sale, ongoing] = await client.noticeList('cashshop')
+
+    expect(event).toMatchObject({
+      thumbnailUrl: 'https://img/e1.png',
+      startsAt: '2026-11-30T00:00+09:00',
+      endsAt: '2026-11-30T23:59+09:00',
+    })
+    expect(sale).toMatchObject({
+      thumbnailUrl: 'https://img/c1.png',
+      startsAt: '2026-12-04T10:00+09:00',
+      endsAt: '2026-12-31T23:59+09:00',
+    })
+    expect(ongoing).toMatchObject({
+      thumbnailUrl: 'https://img/c2.png',
+      startsAt: null,
+      endsAt: null,
+    })
   })
 
   it('네 분류의 경로와 응답 키가 다르다', async () => {

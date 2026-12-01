@@ -7,12 +7,17 @@ import { errorNameOf } from './nexon-error'
 /** 넥슨이 주는 공지 분류 넷. app 은 여기 없다. */
 export type NexonNoticeKind = 'game' | 'update' | 'event' | 'cashshop'
 
-/** 목록 항목. date 는 `2026-09-09T16:24+09:00` 꼴 원문 그대로다. */
+/** 목록 항목. 날짜는 `2026-09-09T16:24+09:00` 꼴 원문 그대로다. */
 export interface NexonNoticeItem {
   noticeId: number
   title: string
   url: string
   date: string
+  /** 배너 그림 주소. 이벤트 · 캐시샵 목록만 준다. */
+  thumbnailUrl: string | null
+  /** 기간. 이벤트는 `date_event_*`, 캐시샵은 `date_sale_*` 이고 캐시샵 상시 판매는 null 이다. */
+  startsAt: string | null
+  endsAt: string | null
 }
 
 /** 상세. 기간은 이벤트에만 있고 나머지는 null 이다. */
@@ -122,5 +127,13 @@ function toItem(value: unknown): NexonNoticeItem | null {
   const raw = value as Record<string, unknown>
   const noticeId = typeof raw.notice_id === 'number' ? raw.notice_id : Number(raw.notice_id)
   if (!Number.isInteger(noticeId)) return null
-  return { noticeId, title: str(raw.title), url: str(raw.url), date: str(raw.date) }
+  return {
+    noticeId,
+    title: str(raw.title),
+    url: str(raw.url),
+    date: str(raw.date),
+    thumbnailUrl: strOrNull(raw.thumbnail_url),
+    startsAt: strOrNull(raw.date_event_start ?? raw.date_sale_start),
+    endsAt: strOrNull(raw.date_event_end ?? raw.date_sale_end),
+  }
 }

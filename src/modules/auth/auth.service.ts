@@ -20,7 +20,7 @@ const SCHEME_RETURN = 'com.mapleroutine.app://oauth/callback'
 /** 넥슨이 돌아오는 자리. iOS · Android 애플리케이션에 같은 주소를 등록한다. 웹은 `WEB_REDIRECT_URI` 가 있으면 그것이다. */
 const CALLBACK_PATH = '/v1/auth/nexon/callback'
 /**
- * 웹에서 시작한 짝의 state 머리. api 콜백을 받는 nginx 가 이 머리로 웹 로그인을 이 서버에 넘긴다. 바꾸면 nginx 규칙도 같이 바꾼다.
+ * 웹에서 시작한 짝의 state 머리. 콜백이 짝을 못 찾아도 이 머리로 웹 로그인인지 알아, 웹 사용자를 앱 스킴이 아니라 웹 주소로 돌려보낸다.
  */
 export const WEB_STATE_PREFIX = 'web.'
 

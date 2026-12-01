@@ -5,8 +5,9 @@ import { LoggerModule } from 'nestjs-pino'
 import type { Env } from '../config/env.schema'
 
 /**
- * 실패한 요청 한 줄에 싣는 것. 503 은 상한에 걸린 요청이나 넥슨이 바쁜 요청을 일부러 돌려보낸 답이라 오류(스택)를 빼고 남긴다.
- * 몰릴 때 503 마다 스택이 붙으면 로그가 그만큼 불어난다. 다른 5xx 는 서버 잘못이라 오류를 그대로 둔다.
+ * 실패한 요청 한 줄에 싣는 것. 503 은 상한(처음 올리기 · 프렌즈 · 넥슨 대리 줄)에 걸려 일부러 돌려보낸 답이거나 넥슨의 503 을
+ * 그대로 넘긴 답이라 오류(스택)를 빼고 남긴다. 몰릴 때 503 마다 스택이 붙으면 로그가 그만큼 불어난다. 다른 5xx 는 서버 잘못이라
+ * 오류를 그대로 둔다.
  */
 export function failedRequestObject(
   res: { statusCode: number },

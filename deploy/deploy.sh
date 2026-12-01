@@ -38,8 +38,9 @@ systemd-run --quiet --wait --pipe --uid=mapleroutine --gid=mapleroutine \
   /usr/bin/node dist/cli/migrate.js
 ln -sfn "\$R" /srv/maple-routine-server/current
 systemctl restart maple-routine-server
+# 기다리는 동안의 연결 거절은 찍지 않는다(-S 없음). 기동하는 몇 초 동안 오류 줄이 쌓여 실패로 읽힌다. 마지막 확인만 오류를 찍는다.
 for i in \$(seq 1 40); do
-  if curl -fsS -o /dev/null http://127.0.0.1:4000/healthz; then echo "UP $SHA"; break; fi
+  if curl -fs -o /dev/null http://127.0.0.1:4000/healthz; then echo "UP $SHA"; break; fi
   sleep 0.5
 done
 curl -fsS -o /dev/null http://127.0.0.1:4000/healthz || { echo "서버가 뜨지 않았다: journalctl -u maple-routine-server" >&2; exit 1; }

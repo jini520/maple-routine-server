@@ -2,6 +2,7 @@ import { Injectable, Logger, type OnModuleDestroy } from '@nestjs/common'
 import { ConfigService } from '@nestjs/config'
 import Bottleneck from 'bottleneck'
 
+import { errorNameOf } from '../../clients/nexon-error'
 import { type NexonAnswer, NexonOpenApiClient } from '../../clients/nexon-open-api.client'
 import type { Env } from '../../config/env.schema'
 
@@ -12,6 +13,9 @@ export const QUEUE_SECONDS = 10
 const BUSY: NexonAnswer = { status: 503, body: '' }
 const KEY_REJECTED: NexonAnswer = { status: 502, body: '' }
 const UNREACHABLE: NexonAnswer = { status: 504, body: '' }
+
+/** 키가 무효라는 400 의 에러 이름. 00006 은 메이플스토리가 등록되지 않은 키다. */
+const INVALID_KEY = new Set(['OPENAPI00005', 'OPENAPI00006'])
 
 /**
  * 웹의 넥슨 로그인 사용자 대신 우리 키로 넥슨을 부르는 서비스.
@@ -40,7 +44,7 @@ export class NexonProxyService implements OnModuleDestroy {
     })
   }
 
-  /** 검사를 마친 경로를 부른다. 넥슨의 200 · 400 · 429 · 503 은 그대로, 우리 키 거절은 502, 못 닿으면 504 다. */
+  /** 검사를 마친 경로를 부른다. 넥슨의 200 · 400 · 429 · 503 은 그대로, 우리 키 거절(401 · 403 · 무효 키 400)은 502, 못 닿으면 504 다. */
   async request(path: string): Promise<NexonAnswer> {
     if (!this.nexon.enabled) return BUSY
     if (this.waiting >= this.maxWaiting) return BUSY
@@ -59,9 +63,11 @@ export class NexonProxyService implements OnModuleDestroy {
       if (!started) this.waiting -= 1
     }
     if (answer.status === 429) await this.drain()
-    if (answer.status === 401 || answer.status === 403) {
-      // 경로에는 ocid 가 있어 남기지 않는다. 키가 거절되면 모든 사용자의 같은 길이 막히므로 상태만으로 충분하다.
-      this.logger.error(`넥슨이 우리 키를 거절했다: ${answer.status}`)
+    if (isKeyRejected(answer)) {
+      // 경로에는 ocid 가 있어 남기지 않는다. 키가 거절되면 모든 사용자의 같은 길이 막히므로 상태와 이름만으로 충분하다.
+      this.logger.error(
+        `넥슨이 우리 키를 거절했다: ${answer.status} ${errorNameOf(answer.body) ?? ''}`,
+      )
       return KEY_REJECTED
     }
     return answer
@@ -78,4 +84,10 @@ export class NexonProxyService implements OnModuleDestroy {
     const left = await this.limiter.currentReservoir()
     if (left !== null && left > 0) await this.limiter.incrementReservoir(-left)
   }
+}
+
+/** 우리 키가 거절된 답. 그대로 넘기면 core 가 401 · 403 을 사용자의 로그인 만료로, 00005 · 00006 을 사용자의 키 무효로 읽는다. */
+function isKeyRejected(answer: NexonAnswer): boolean {
+  if (answer.status === 401 || answer.status === 403) return true
+  return answer.status === 400 && INVALID_KEY.has(errorNameOf(answer.body) ?? '')
 }

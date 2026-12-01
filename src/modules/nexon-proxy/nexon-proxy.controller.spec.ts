@@ -91,6 +91,17 @@ describe('NexonProxyController', () => {
     }
   })
 
+  it('우리 키가 무효라는 400(OPENAPI00005 · 00006)도 502 로 바꾼다. 그대로 넘기면 앱이 사용자의 API 키를 무효로 읽는다', async () => {
+    for (const name of ['OPENAPI00005', 'OPENAPI00006']) {
+      nexon.forward.mockResolvedValueOnce({ status: 400, body: `{"error":{"name":"${name}"}}` })
+
+      const res = await post({ path: BASIC })
+
+      expect(res.statusCode).toBe(502)
+      expect(res.body).not.toContain('OPENAPI')
+    }
+  })
+
   it('넥슨에 닿지 못하면 504, 서버에 키가 없으면 503 이다', async () => {
     nexon.forward.mockRejectedValueOnce(new Error('fetch failed'))
     expect((await post({ path: BASIC })).statusCode).toBe(504)

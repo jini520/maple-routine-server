@@ -4,6 +4,18 @@ import { LoggerModule } from 'nestjs-pino'
 
 import type { Env } from '../config/env.schema'
 
+/**
+ * 실패한 요청 한 줄에 싣는 것. 503 은 상한에 걸린 요청이나 넥슨이 바쁜 요청을 일부러 돌려보낸 답이라 오류(스택)를 빼고 남긴다.
+ * 몰릴 때 503 마다 스택이 붙으면 로그가 그만큼 불어난다. 다른 5xx 는 서버 잘못이라 오류를 그대로 둔다.
+ */
+export function failedRequestObject(
+  res: { statusCode: number },
+  value: Record<string, unknown>,
+): Record<string, unknown> {
+  if (res.statusCode !== 503) return value
+  return Object.fromEntries(Object.entries(value).filter(([key]) => key !== 'err'))
+}
+
 /** pino 를 Nest 의 Logger 자리에 끼운다. 요청마다 JSON 한 줄이고 수준은 LOG_LEVEL 이다. */
 @Module({
   imports: [
@@ -23,6 +35,10 @@ import type { Env } from '../config/env.schema'
               ua: req.headers['user-agent'],
             }),
           },
+          customErrorObject: (_req, res, _error, value: Record<string, unknown>) =>
+            failedRequestObject(res, value),
+          customErrorMessage: (_req, res) =>
+            res.statusCode === 503 ? 'request refused busy' : 'request errored',
         },
       }),
     }),

@@ -78,6 +78,8 @@ export const envSchema = z.object({
     .positive()
     .default(16 * 1024 * 1024),
   FRIENDS_NEXON_RPS: z.coerce.number().int().positive().max(1000).default(900),
+  /** 웹의 넥슨 로그인 사용자 대신 부르는 길의 초당 상한. 같은 `NEXON_KEY` 를 공지 목록 · 결산 확인이 쓰고 키의 상한이 초당 500건이다. */
+  NEXON_PROXY_RPS: z.coerce.number().int().positive().max(500).default(400),
 })
 
 export type Env = z.infer<typeof envSchema>

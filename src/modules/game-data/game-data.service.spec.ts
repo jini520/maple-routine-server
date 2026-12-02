@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto'
 
 import type { Db } from '../../database/database.module'
 import type { AppImagesRepository } from '../app-images/app-images.repository'
+import type { AssetPacks, AssetPackView } from '../assets/asset-pack'
 import type { AssetsRepository } from '../assets/assets.repository'
 import type { ImageCropsRepository } from '../assets/image-crops.repository'
 import type { BossDropsRepository } from '../boss-drops/boss-drops.repository'
@@ -39,7 +40,14 @@ function stampDb(initial: string): { db: Db; set: (stamp: string) => void } {
   }
 }
 
-function service(bosses: { section: jest.Mock }, db: Db = stampDb('a').db): GameDataService {
+const NO_PACK = { packOf: () => Promise.resolve(null) }
+
+function service(
+  bosses: { section: jest.Mock },
+  db: Db = stampDb('a').db,
+  packs: { packOf: AssetPacks['packOf'] } = NO_PACK,
+  files: object[] = [],
+): GameDataService {
   return new GameDataService(
     bosses as unknown as BossesRepository,
     { section: () => Promise.resolve(RULES) } as unknown as GameRulesRepository,
@@ -87,7 +95,7 @@ function service(bosses: { section: jest.Mock }, db: Db = stampDb('a').db): Game
       cashbookCategories: [],
       cashbookItemTypes: [],
     }) as unknown as CashbookCategoriesRepository,
-    empty({ files: [] }) as unknown as AssetsRepository,
+    empty({ files }) as unknown as AssetsRepository,
     empty({ crops: [] }) as unknown as ImageCropsRepository,
     empty({ images: [] }) as unknown as AppImagesRepository,
     empty({
@@ -96,6 +104,7 @@ function service(bosses: { section: jest.Mock }, db: Db = stampDb('a').db): Game
       ringLevelItems: [],
       sameItemLinks: [],
     }) as unknown as ItemsRepository,
+    packs as unknown as AssetPacks,
     db,
   )
 }
@@ -169,7 +178,7 @@ describe('GameDataService', () => {
         hexaStats: [],
       },
       faqs: { updatedAt: null, sheets: [], items: [] },
-      assets: { updatedAt: null, files: [] },
+      assets: { updatedAt: null, files: [], pack: null },
       imageCrops: { updatedAt: null, crops: [] },
       appImages: { updatedAt: null, images: [] },
       items: { updatedAt: null, items: [], itemGroups: [], ringLevelItems: [], sameItemLinks: [] },
@@ -186,6 +195,24 @@ describe('GameDataService', () => {
     const bosses = { section: jest.fn().mockResolvedValue(emptyCatalog) }
 
     await expect(service(bosses).snapshot()).resolves.toMatchObject({ bosses: emptyCatalog })
+  })
+
+  it('assets 칸에 그림 목록으로 만든 작은 그림 묶음을 싣는다', async () => {
+    const files = [{ id: 'a', file: `${'a'.repeat(64)}.png`, sizeBytes: 10 }]
+    const pack: AssetPackView = {
+      file: `${'b'.repeat(64)}.pack`,
+      sha256: 'b'.repeat(64),
+      sizeBytes: 100,
+      count: 1,
+      maxFileBytes: 16_384,
+    }
+    const packs = { packOf: jest.fn().mockResolvedValue(pack) }
+    const bosses = { section: jest.fn().mockResolvedValue(catalog) }
+
+    const snapshot = await service(bosses, stampDb('a').db, packs, files).snapshot()
+
+    expect(packs.packOf).toHaveBeenCalledWith(files)
+    expect(snapshot.assets).toEqual({ updatedAt: null, files, pack })
   })
 })
 

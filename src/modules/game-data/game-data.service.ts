@@ -4,6 +4,7 @@ import { Inject, Injectable } from '@nestjs/common'
 
 import { DB, type Db } from '../../database/database.module'
 import { AppImagesRepository, type AppImagesSection } from '../app-images/app-images.repository'
+import { AssetPacks, type AssetPackView } from '../assets/asset-pack'
 import { AssetsRepository, type AssetsSection } from '../assets/assets.repository'
 import { ImageCropsRepository, type ImageCropsSection } from '../assets/image-crops.repository'
 import { BossDropsRepository, type BossDropsSection } from '../boss-drops/boss-drops.repository'
@@ -43,6 +44,11 @@ import { WorldsRepository, type WorldsSection } from '../worlds/worlds.repositor
 import { GameRulesRepository, type GameRulesSection } from '../game-rules/game-rules.repository'
 import { gameDataStamp } from './sections'
 
+/** `assets` 칸. 그림 목록에 작은 그림 묶음을 더한다. 묶음을 만들지 못하면 `pack` 은 `null` 이고 앱은 한 장씩 받는다 */
+export interface GameDataAssetsSection extends AssetsSection {
+  pack: AssetPackView | null
+}
+
 /**
  * GET /v1/game-data 의 몸체. 칸 하나가 표 하나이고 칸마다 updatedAt 을 든다.
  *
@@ -65,7 +71,7 @@ export interface GameDataSnapshot {
   huntLoot: HuntLootSection
   hexaMatrix: HexaMatrixSection
   faqs: FaqsSection
-  assets: AssetsSection
+  assets: GameDataAssetsSection
   imageCrops: ImageCropsSection
   appImages: AppImagesSection
   items: ItemsSection
@@ -108,6 +114,7 @@ export class GameDataService {
     private readonly imageCrops: ImageCropsRepository,
     private readonly appImages: AppImagesRepository,
     private readonly items: ItemsRepository,
+    private readonly packs: AssetPacks,
     @Inject(DB) private readonly db: Db,
   ) {}
 
@@ -207,7 +214,7 @@ export class GameDataService {
       huntLoot,
       hexaMatrix,
       faqs,
-      assets,
+      assets: { ...assets, pack: await this.packs.packOf(assets.files) },
       imageCrops,
       appImages,
       items,

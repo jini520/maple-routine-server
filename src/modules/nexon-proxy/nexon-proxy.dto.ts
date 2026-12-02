@@ -46,18 +46,24 @@ export function proxyPathOf(raw: string): string | null {
   return `${url.pathname}${url.search}`
 }
 
-/** `POST /v1/nexon/request` 의 몸체. path 는 넥슨에 보낼 경로와 쿼리다. */
+/** 한 요청에 싣는 경로의 상한. 웹이 한 번에 모으는 수이고, 넘으면 400 이다. */
+export const MAX_PATHS = 100
+
+/** 넥슨에 보낼 경로와 쿼리 하나. */
+const proxyPath = z
+  .string()
+  .max(512)
+  .transform((raw, ctx) => {
+    const path = proxyPathOf(raw)
+    if (path === null) {
+      ctx.addIssue({ code: 'custom', message: '대신 부를 수 없는 경로다' })
+      return z.NEVER
+    }
+    return path
+  })
+
+/** `POST /v1/nexon/request` 의 몸체. paths 는 넥슨에 보낼 경로들이고, 답은 그 차례(i)를 달고 줄로 온다. */
 export const proxyBody = z.object({
-  path: z
-    .string()
-    .max(512)
-    .transform((raw, ctx) => {
-      const path = proxyPathOf(raw)
-      if (path === null) {
-        ctx.addIssue({ code: 'custom', message: '대신 부를 수 없는 경로다' })
-        return z.NEVER
-      }
-      return path
-    }),
+  paths: z.array(proxyPath).min(1).max(MAX_PATHS),
 })
 export type ProxyBody = z.infer<typeof proxyBody>

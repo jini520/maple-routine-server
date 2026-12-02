@@ -1,4 +1,4 @@
-import { PROXY_PATHS, proxyBody, proxyPathOf } from './nexon-proxy.dto'
+import { MAX_PATHS, PROXY_PATHS, proxyBody, proxyPathOf } from './nexon-proxy.dto'
 
 const OCID = 'a1b2c3d4e5f60718293a4b5c6d7e8f90'
 
@@ -56,12 +56,21 @@ describe('proxyPathOf', () => {
 })
 
 describe('proxyBody', () => {
-  it('몸체의 path 를 넥슨에 보낼 경로로 바꾸고, 거절하는 경로면 검사가 실패한다', () => {
-    const basic = `/maplestory/v1/character/basic?ocid=${OCID}`
+  const basic = `/maplestory/v1/character/basic?ocid=${OCID}`
 
-    expect(proxyBody.parse({ path: basic })).toEqual({ path: basic })
-    expect(proxyBody.safeParse({ path: '/maplestory/v1/id?character_name=x' }).success).toBe(false)
+  it('몸체의 paths 를 넥슨에 보낼 경로로 바꾸고, 하나라도 거절하는 경로면 검사가 실패한다', () => {
+    expect(proxyBody.parse({ paths: [basic, basic] })).toEqual({ paths: [basic, basic] })
+    expect(
+      proxyBody.safeParse({ paths: [basic, '/maplestory/v1/id?character_name=x'] }).success,
+    ).toBe(false)
     expect(proxyBody.safeParse({}).success).toBe(false)
-    expect(proxyBody.safeParse({ path: 'x'.repeat(600) }).success).toBe(false)
+    expect(proxyBody.safeParse({ paths: ['x'.repeat(600)] }).success).toBe(false)
+  })
+
+  // 비면 할 일이 없고, 많으면 요청 하나가 서버의 초당 몫과 줄을 혼자 차지한다.
+  it(`경로가 없거나 ${MAX_PATHS}개를 넘으면 검사가 실패한다`, () => {
+    expect(proxyBody.safeParse({ paths: [] }).success).toBe(false)
+    expect(proxyBody.safeParse({ paths: Array(MAX_PATHS).fill(basic) }).success).toBe(true)
+    expect(proxyBody.safeParse({ paths: Array(MAX_PATHS + 1).fill(basic) }).success).toBe(false)
   })
 })

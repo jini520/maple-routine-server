@@ -98,6 +98,22 @@ describe('AssetPacks', () => {
     expect(warn).toHaveBeenCalledTimes(3)
   })
 
+  // 묶음은 받는 길을 빠르게 할 뿐이다. 묶음 때문에 게임 데이터 응답이 실패하면 처음 켠 앱이 잠금 화면을 넘지 못한다.
+  it('파일을 읽거나 묶음을 쓰다가 오류가 나면 던지지 않고 null 과 경고를 남기며, 다음 요청은 다시 만든다', async () => {
+    const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined)
+    const a = await put(dir, 'a', Buffer.from('small-a'))
+    const store = (packs as unknown as { store: AssetStore }).store
+    const denied = Object.assign(new Error('EACCES'), { code: 'EACCES' })
+    const full = Object.assign(new Error('ENOSPC'), { code: 'ENOSPC' })
+    jest.spyOn(store, 'read').mockRejectedValueOnce(denied)
+    jest.spyOn(store, 'write').mockRejectedValueOnce(full)
+
+    await expect(packs.packOf([a])).resolves.toBeNull()
+    await expect(packs.packOf([a])).resolves.toBeNull()
+    expect(warn).toHaveBeenCalledTimes(2)
+    await expect(packs.packOf([a])).resolves.not.toBeNull()
+  })
+
   it('묶을 목록이 지난번과 같으면 파일을 다시 읽지 않는다', async () => {
     const a = await put(dir, 'a', Buffer.from('small-a'))
     const store = (packs as unknown as { store: AssetStore }).store

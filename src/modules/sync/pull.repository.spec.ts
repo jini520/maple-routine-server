@@ -6,7 +6,12 @@ import { Pool } from 'pg'
 
 import { sha256Hex } from '../../common/hash'
 import * as schema from '../../database/schema'
-import { bossProfitEntries, mapleIds, mvpGradeHistory } from '../../database/schema'
+import {
+  bossProfitEntries,
+  enhancementSettledDays,
+  mapleIds,
+  mvpGradeHistory,
+} from '../../database/schema'
 import {
   describeDb,
   insertClearedDropTables,
@@ -63,10 +68,27 @@ describeDb('SyncPullRepository', () => {
     if (results.some((r) => !r.ok)) throw new Error(JSON.stringify(results))
     return results
   }
-  const pull = (identity: IdentityContext, cursors: Partial<PullBody['cursors']> = {}) =>
-    pulls.pull(identity, { cursors: { mapleIds: {}, ...cursors } })
+  const pull = (
+    identity: IdentityContext,
+    cursors: Partial<PullBody['cursors']> = {},
+    count?: boolean,
+  ) => pulls.pull(identity, { cursors: { mapleIds: {}, ...cursors }, count })
   const idsOf = (response: PullResponse, table: keyof PullResponse['records']) =>
     (response.records[table] ?? []).map((row) => row.id)
+  const rangesOf = (response: PullResponse) =>
+    (response.records.enhancementSettledDays ?? []).map((row) => [
+      row.mapleId,
+      row.apiType,
+      row.fromDate,
+      row.toDate,
+      row.deletedAt !== null,
+    ])
+  const settle = (apiType: string, historyDate: string, mapleId = M_ME) =>
+    upsert('enhancementSettledDays', { mapleId, apiType, historyDate })
+  const mapleIdRowOf = async (hash: string) => {
+    const [row] = await db.select({ id: mapleIds.id }).from(mapleIds).where(eq(mapleIds.hash, hash))
+    return row.id
+  }
 
   beforeAll(async () => {
     ;({ db, close, truncate } = await openTestDb())
@@ -211,6 +233,125 @@ describeDb('SyncPullRepository', () => {
       rest.records.mvpGradeHistory?.length,
     ]).toEqual([true, PULL_ROW_LIMIT, false, 2])
     expect(first.cursors.mapleIds[M_ME]).toBe(firstRows.at(-1)?.changeSeq)
+  })
+
+  // 굳은 날은 하루에 넷씩 늘고 넥슨 계정의 메이플 ID 마다 실린다. 날마다 실으면 빈 기기 받기의 대부분이 굳은 날이었다.
+  it('굳은 날은 넥슨 계정 · API 종류마다 날짜가 이어진 구간 한 줄로 싣고, 그 계정의 메이플 ID 마다 싣는다', async () => {
+    const sub = sha256Hex('m-me-2')
+    await db.insert(mapleIds).values({ nexonAccountId: me.nexonAccountId, hash: sub })
+    await push(
+      me,
+      settle('starforce', '2026-10-01'),
+      settle('starforce', '2026-10-02'),
+      settle('starforce', '2026-10-03'),
+      settle('starforce', '2026-10-05'),
+      settle('cube', '2026-10-02', sub),
+    )
+
+    const response = await pull(me)
+
+    const ranges = [
+      ['starforce', '2026-10-01', '2026-10-03', false],
+      ['starforce', '2026-10-05', '2026-10-05', false],
+      ['cube', '2026-10-02', '2026-10-02', false],
+    ]
+    expect(rangesOf(response)).toEqual(
+      [M_ME, sub].sort().flatMap((hash) => ranges.map((range) => [hash, ...range])),
+    )
+  })
+
+  // 데이터 삭제가 지운 날과 다시 받은 날이 섞이면 기기는 지운 날만 지우고 다시 받은 날은 굳은 날로 둬야 한다.
+  it('지운 굳은 날은 살아 있는 날과 따로 묶어 deletedAt 이 찬 구간으로 싣는다', async () => {
+    await push(
+      me,
+      settle('potential', '2026-10-01'),
+      settle('potential', '2026-10-02'),
+      settle('potential', '2026-10-03'),
+    )
+    const before = await pull(me)
+    await db
+      .update(enhancementSettledDays)
+      .set({ deletedAt: new Date() })
+      .where(eq(enhancementSettledDays.nexonAccountId, me.nexonAccountId))
+    await push(me, settle('potential', '2026-10-02'))
+
+    const after = await pull(me, { mapleIds: before.cursors.mapleIds })
+
+    expect(rangesOf(after).sort((a, b) => String(a[2]).localeCompare(String(b[2])))).toEqual([
+      [M_ME, 'potential', '2026-10-01', '2026-10-01', true],
+      [M_ME, 'potential', '2026-10-02', '2026-10-02', false],
+      [M_ME, 'potential', '2026-10-03', '2026-10-03', true],
+    ])
+  })
+
+  // 구간은 묶인 날 가운데 가장 작은 번호의 자리에 서야 상한에 닿아 싣지 못했을 때 번호가 그 앞의 날을 넘어가지 않는다.
+  it('굳은 날 구간은 상한을 셀 때 한 줄이고 가장 작은 번호의 자리에 서며, 번호 뒤의 날은 다음 쪽에서 다시 묶어 싣는다', async () => {
+    const mapleId = await mapleIdRowOf(M_ME)
+    const day = (n: number) => new Date(Date.UTC(2020, 0, 1 + n)).toISOString().slice(0, 10)
+    const settled = (historyDate: string) =>
+      db
+        .insert(enhancementSettledDays)
+        .values({ nexonAccountId: me.nexonAccountId, apiType: 'cube', historyDate })
+    await settled('2026-10-01')
+    await db
+      .insert(mvpGradeHistory)
+      .values(Array.from({ length: PULL_ROW_LIMIT }, (_, n) => ({ mapleId, fromDate: day(n) })))
+    await settled('2026-10-02')
+
+    const first = await pull(me)
+    const rest = await pull(me, { mapleIds: first.cursors.mapleIds })
+
+    expect([first.hasMore, first.records.mvpGradeHistory?.length, rangesOf(first)]).toEqual([
+      true,
+      PULL_ROW_LIMIT - 1,
+      [[M_ME, 'cube', '2026-10-01', '2026-10-02', false]],
+    ])
+    expect([rest.hasMore, rest.records.mvpGradeHistory?.length, rangesOf(rest)]).toEqual([
+      false,
+      1,
+      [[M_ME, 'cube', '2026-10-02', '2026-10-02', false]],
+    ])
+  })
+
+  // 로그인 뒤 받기는 표마다 받은 줄과 전체 줄을 보인다. 전체 줄은 받은 줄에 그 응답의 남은 줄을 더해 센다.
+  it('count 를 주면 표마다 보낸 번호 뒤에 실을 줄 수를 상한을 세는 법으로 싣고, 주지 않으면 싣지 않는다', async () => {
+    const gone = total({ historyDate: '2026-10-21' })
+    await push(
+      me,
+      upsert('accountSettings', { trackingType: 'manual' }),
+      upsert('enhancementTotals', total()),
+      upsert('enhancementTotals', gone),
+      remove('enhancementTotals', { id: gone.id }),
+      settle('cube', '2026-10-01'),
+      settle('cube', '2026-10-02'),
+      settle('cube', '2026-10-04'),
+    )
+    const mapleId = await mapleIdRowOf(M_ME)
+    const day = (n: number) => new Date(Date.UTC(2020, 0, 1 + n)).toISOString().slice(0, 10)
+    await db
+      .insert(mvpGradeHistory)
+      .values(Array.from({ length: PULL_ROW_LIMIT }, (_, n) => ({ mapleId, fromDate: day(n) })))
+
+    const first = await pull(me, {}, true)
+    const rest = await pull(
+      me,
+      { nexonAccount: first.cursors.nexonAccount, mapleIds: first.cursors.mapleIds },
+      true,
+    )
+    const plain = await pull(me)
+
+    expect(first.remaining).toEqual({
+      accountSettings: 1,
+      enhancementTotals: 1,
+      enhancementSettledDays: 2,
+      mvpGradeHistory: PULL_ROW_LIMIT,
+    })
+    const delivered = (response: PullResponse) =>
+      Object.fromEntries(
+        Object.entries(response.records).map(([table, rows]) => [table, rows.length]),
+      )
+    expect(rest.remaining).toEqual(delivered(rest))
+    expect(plain.remaining).toBeUndefined()
   })
 
   // 드롭은 수익 건을 가리킨다. 수익 건을 나중에 고쳐 번호가 이 쪽 뒤에 있으면 기기는 수익 건 없이 드롭을 넣지 못한다.

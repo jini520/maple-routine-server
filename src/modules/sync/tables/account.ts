@@ -1,4 +1,4 @@
-import { and, asc, eq, getTableColumns, inArray, isNull, ne, sql } from 'drizzle-orm'
+import { and, asc, eq, getTableColumns, inArray, isNull, max, min, ne, sql } from 'drizzle-orm'
 
 import {
   accountSettings,
@@ -37,9 +37,13 @@ import {
 } from '../sync.dto'
 import {
   changedAfter,
+  countRows,
   defineTable,
+  type MapleIdCounter,
+  type MapleIdOwner,
   type MapleIdReader,
   mapleIdOwner,
+  type NexonAccountCounter,
   type NexonAccountReader,
   nexonAccountOwner,
 } from '../sync-table'
@@ -331,7 +335,7 @@ export async function accountMapleIdHashes(tx: Tx, mapleIdHash: string): Promise
 
 /**
  * 강화 내역을 넥슨 계정이 다 받은 날. 넥슨 계정은 그 계정의 메이플 ID 하나로 찾는다. 같은 날은 같은 사실이라 살아 있는 줄이
- * 있으면 그 줄을 두고, 데이터 삭제로 지운 줄이면 되살린다. 받기는 그 계정의 메이플 ID 마다 이 줄을 싣는다. 기기는 다 받은 날을
+ * 있으면 그 줄을 두고, 데이터 삭제로 지운 줄이면 되살린다. 받기는 이 줄을 날짜가 이어진 구간으로 묶어 그 계정의 메이플 ID 마다 싣는다. 기기는 다 받은 날을
  * 하루씩 지우지 않아 지우기는 받지 않는다.
  */
 export const enhancementSettledDaysTable = defineTable<EnhancementSettledDayRow, never>({
@@ -378,10 +382,23 @@ export const enhancementSettledDaysTable = defineTable<EnhancementSettledDayRow,
   },
 })
 
-/** 굳은 날을 그 메이플 ID 가 달린 넥슨 계정에서 읽는다. 응답에는 그 메이플 ID 해시를 싣는다. */
-export const readEnhancementSettledDays: MapleIdReader = async (tx, owner, after, limit) => {
-  const rows = await tx
-    .select(getTableColumns(enhancementSettledDays))
+/**
+ * 굳은 날을 그 메이플 ID 가 달린 넥슨 계정에서 API 종류마다 날짜가 이어진 구간으로 묶는다. 지운 날은 따로 묶는다. 구간은 묶인 날
+ * 가운데 가장 작은 번호의 자리에 서서, 상한에 닿아 싣지 못했을 때 번호가 그 앞의 날을 넘어가지 않는다.
+ */
+const changedSettledRanges = (tx: Tx, owner: MapleIdOwner, after: number) => {
+  const alive = sql`${enhancementSettledDays.deletedAt} IS NULL`
+  const days = tx
+    .select({
+      apiType: enhancementSettledDays.apiType,
+      historyDate: enhancementSettledDays.historyDate,
+      changeSeq: enhancementSettledDays.changeSeq,
+      deletedAt: enhancementSettledDays.deletedAt,
+      // 이어진 날은 날짜에서 차례를 빼면 같은 날이 된다.
+      island: sql<string>`${enhancementSettledDays.historyDate}::date
+        - (row_number() OVER (PARTITION BY ${enhancementSettledDays.apiType}, ${alive}
+           ORDER BY ${enhancementSettledDays.historyDate}))::int`.as('island'),
+    })
     .from(enhancementSettledDays)
     .innerJoin(mapleIds, eq(mapleIds.nexonAccountId, enhancementSettledDays.nexonAccountId))
     .where(
@@ -390,17 +407,42 @@ export const readEnhancementSettledDays: MapleIdReader = async (tx, owner, after
         changedAfter(enhancementSettledDays.changeSeq, enhancementSettledDays.deletedAt, after),
       ),
     )
-    .orderBy(asc(enhancementSettledDays.changeSeq))
+    .as('days')
+  return tx
+    .select({
+      apiType: days.apiType,
+      fromDate: min(days.historyDate),
+      toDate: max(days.historyDate),
+      changeSeq: min(days.changeSeq),
+      deletedAt: max(days.deletedAt),
+    })
+    .from(days)
+    .groupBy(days.apiType, sql`${days.deletedAt} IS NULL`, days.island)
+}
+
+export const countEnhancementSettledDays: MapleIdCounter = (tx, owner, after) =>
+  countRows(tx, changedSettledRanges(tx, owner, after))
+
+/** 굳은 날 구간을 읽는다. 응답에는 그 메이플 ID 해시를 싣는다. 넥슨 계정의 것이라 그 계정의 메이플 ID 마다 같은 구간이 실린다. */
+export const readEnhancementSettledDays: MapleIdReader = async (tx, owner, after, limit) => {
+  const ranges = await changedSettledRanges(tx, owner, after)
+    .orderBy(({ changeSeq }) => asc(changeSeq))
     .limit(limit)
-  return rows.map((row) => ({
+  return ranges.map((range) => ({
     table: 'enhancementSettledDays' as const,
-    changeSeq: row.changeSeq,
-    row: { ...omit(row, ['nexonAccountId']), mapleId: owner.hash },
+    changeSeq: Number(range.changeSeq),
+    row: {
+      mapleId: owner.hash,
+      apiType: range.apiType,
+      fromDate: range.fromDate,
+      toDate: range.toDate,
+      deletedAt: range.deletedAt,
+    },
   }))
 }
 
-export const readAccountSettings: NexonAccountReader = async (tx, nexonAccountId, after, limit) => {
-  const rows = await tx
+const changedAccountSettings = (tx: Tx, nexonAccountId: string, after: number) =>
+  tx
     .select()
     .from(accountSettings)
     .where(
@@ -409,6 +451,12 @@ export const readAccountSettings: NexonAccountReader = async (tx, nexonAccountId
         changedAfter(accountSettings.changeSeq, null, after),
       ),
     )
+
+export const countAccountSettings: NexonAccountCounter = (tx, nexonAccountId, after) =>
+  countRows(tx, changedAccountSettings(tx, nexonAccountId, after))
+
+export const readAccountSettings: NexonAccountReader = async (tx, nexonAccountId, after, limit) => {
+  const rows = await changedAccountSettings(tx, nexonAccountId, after)
     .orderBy(asc(accountSettings.changeSeq))
     .limit(limit)
   return rows.map((row) => ({
@@ -418,13 +466,8 @@ export const readAccountSettings: NexonAccountReader = async (tx, nexonAccountId
   }))
 }
 
-export const readBottomBarSubPageOrders: NexonAccountReader = async (
-  tx,
-  nexonAccountId,
-  after,
-  limit,
-) => {
-  const rows = await tx
+const changedBottomBarSubPageOrders = (tx: Tx, nexonAccountId: string, after: number) =>
+  tx
     .select()
     .from(bottomBarSubPageOrders)
     .where(
@@ -433,6 +476,17 @@ export const readBottomBarSubPageOrders: NexonAccountReader = async (
         changedAfter(bottomBarSubPageOrders.changeSeq, null, after),
       ),
     )
+
+export const countBottomBarSubPageOrders: NexonAccountCounter = (tx, nexonAccountId, after) =>
+  countRows(tx, changedBottomBarSubPageOrders(tx, nexonAccountId, after))
+
+export const readBottomBarSubPageOrders: NexonAccountReader = async (
+  tx,
+  nexonAccountId,
+  after,
+  limit,
+) => {
+  const rows = await changedBottomBarSubPageOrders(tx, nexonAccountId, after)
     .orderBy(asc(bottomBarSubPageOrders.changeSeq))
     .limit(limit)
   return rows.map((row) => ({
@@ -448,13 +502,8 @@ const characterHashes = {
   ocid: characters.ocid,
 }
 
-export const readTrackedCharacters: NexonAccountReader = async (
-  tx,
-  nexonAccountId,
-  after,
-  limit,
-) => {
-  const rows = await tx
+const changedTrackedCharacters = (tx: Tx, nexonAccountId: string, after: number) =>
+  tx
     .select({ row: getTableColumns(trackedCharacters), ...characterHashes })
     .from(trackedCharacters)
     .innerJoin(characters, eq(characters.id, trackedCharacters.characterId))
@@ -465,6 +514,17 @@ export const readTrackedCharacters: NexonAccountReader = async (
         changedAfter(trackedCharacters.changeSeq, trackedCharacters.deletedAt, after),
       ),
     )
+
+export const countTrackedCharacters: NexonAccountCounter = (tx, nexonAccountId, after) =>
+  countRows(tx, changedTrackedCharacters(tx, nexonAccountId, after))
+
+export const readTrackedCharacters: NexonAccountReader = async (
+  tx,
+  nexonAccountId,
+  after,
+  limit,
+) => {
+  const rows = await changedTrackedCharacters(tx, nexonAccountId, after)
     .orderBy(asc(trackedCharacters.changeSeq))
     .limit(limit)
   return rows.map(({ row, mapleId, ocid }) => ({
@@ -474,14 +534,8 @@ export const readTrackedCharacters: NexonAccountReader = async (
   }))
 }
 
-/** 약속을 보스 · 예외와 함께 읽는다. 올리기의 몸과 같은 꼴이다. */
-export const readPartyAppointments: NexonAccountReader = async (
-  tx,
-  nexonAccountId,
-  after,
-  limit,
-) => {
-  const rows = await tx
+const changedPartyAppointments = (tx: Tx, nexonAccountId: string, after: number) =>
+  tx
     .select()
     .from(partyAppointments)
     .where(
@@ -490,6 +544,18 @@ export const readPartyAppointments: NexonAccountReader = async (
         changedAfter(partyAppointments.changeSeq, partyAppointments.deletedAt, after),
       ),
     )
+
+export const countPartyAppointments: NexonAccountCounter = (tx, nexonAccountId, after) =>
+  countRows(tx, changedPartyAppointments(tx, nexonAccountId, after))
+
+/** 약속을 보스 · 예외와 함께 읽는다. 올리기의 몸과 같은 꼴이다. */
+export const readPartyAppointments: NexonAccountReader = async (
+  tx,
+  nexonAccountId,
+  after,
+  limit,
+) => {
+  const rows = await changedPartyAppointments(tx, nexonAccountId, after)
     .orderBy(asc(partyAppointments.changeSeq))
     .limit(limit)
   if (rows.length === 0) return []
@@ -532,14 +598,8 @@ export const readPartyAppointments: NexonAccountReader = async (
   }))
 }
 
-/** 계산기 기록을 캐릭터 · 보스와 함께 읽는다. 올리기의 몸과 같은 꼴이다. */
-export const readBossProfitCalculatorRecords: NexonAccountReader = async (
-  tx,
-  nexonAccountId,
-  after,
-  limit,
-) => {
-  const rows = await tx
+const changedBossProfitCalculatorRecords = (tx: Tx, nexonAccountId: string, after: number) =>
+  tx
     .select()
     .from(bossProfitCalculatorRecords)
     .where(
@@ -552,6 +612,18 @@ export const readBossProfitCalculatorRecords: NexonAccountReader = async (
         ),
       ),
     )
+
+export const countBossProfitCalculatorRecords: NexonAccountCounter = (tx, nexonAccountId, after) =>
+  countRows(tx, changedBossProfitCalculatorRecords(tx, nexonAccountId, after))
+
+/** 계산기 기록을 캐릭터 · 보스와 함께 읽는다. 올리기의 몸과 같은 꼴이다. */
+export const readBossProfitCalculatorRecords: NexonAccountReader = async (
+  tx,
+  nexonAccountId,
+  after,
+  limit,
+) => {
+  const rows = await changedBossProfitCalculatorRecords(tx, nexonAccountId, after)
     .orderBy(asc(bossProfitCalculatorRecords.changeSeq))
     .limit(limit)
   if (rows.length === 0) return []

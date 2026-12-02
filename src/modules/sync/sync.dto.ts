@@ -467,6 +467,8 @@ export const pullBody = z.object({
       mapleIds: z.record(mapleId, changeSeq).default({}),
     })
     .default({ mapleIds: {} }),
+  /** 응답에 표마다 남은 줄 수를 싣는다. 로그인 뒤 받기가 진행을 보이려고 묻는다. */
+  count: z.boolean().optional(),
 })
 export type PullBody = z.infer<typeof pullBody>
 

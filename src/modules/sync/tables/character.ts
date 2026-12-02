@@ -57,7 +57,15 @@ import {
   type SharedContentProgressRow,
   sharedContentProgressRow,
 } from '../sync.dto'
-import { changedAfter, defineTable, type MapleIdReader, mapleIdOwner } from '../sync-table'
+import {
+  changedAfter,
+  countRows,
+  defineTable,
+  type MapleIdCounter,
+  type MapleIdOwner,
+  type MapleIdReader,
+  mapleIdOwner,
+} from '../sync-table'
 import { assertTarget, RecordRejected, sameContent, writeDeviceRow } from '../sync-write'
 
 /** 강화 합계가 같은 기록인지 견주는 칸. 금액은 올린 기기가 그때의 비용표로 매긴 값이다. */
@@ -576,8 +584,8 @@ export const representativeCharacterMotionsTable = defineTable<
   },
 })
 
-export const readEnhancementTotals: MapleIdReader = async (tx, owner, after, limit) => {
-  const rows = await tx
+const changedEnhancementTotals = (tx: Tx, owner: MapleIdOwner, after: number) =>
+  tx
     .select({ row: getTableColumns(enhancementTotals), ocid: characters.ocid })
     .from(enhancementTotals)
     .innerJoin(characters, eq(characters.id, enhancementTotals.characterId))
@@ -587,6 +595,12 @@ export const readEnhancementTotals: MapleIdReader = async (tx, owner, after, lim
         changedAfter(enhancementTotals.changeSeq, enhancementTotals.deletedAt, after),
       ),
     )
+
+export const countEnhancementTotals: MapleIdCounter = (tx, owner, after) =>
+  countRows(tx, changedEnhancementTotals(tx, owner, after))
+
+export const readEnhancementTotals: MapleIdReader = async (tx, owner, after, limit) => {
+  const rows = await changedEnhancementTotals(tx, owner, after)
     .orderBy(asc(enhancementTotals.changeSeq))
     .limit(limit)
   return rows.map(({ row, ocid }) => ({
@@ -596,8 +610,8 @@ export const readEnhancementTotals: MapleIdReader = async (tx, owner, after, lim
   }))
 }
 
-export const readRememberedLevels: MapleIdReader = async (tx, owner, after, limit) => {
-  const rows = await tx
+const changedRememberedLevels = (tx: Tx, owner: MapleIdOwner, after: number) =>
+  tx
     .select({ row: getTableColumns(rememberedLevels), ocid: characters.ocid })
     .from(rememberedLevels)
     .innerJoin(characters, eq(characters.id, rememberedLevels.characterId))
@@ -607,6 +621,12 @@ export const readRememberedLevels: MapleIdReader = async (tx, owner, after, limi
         changedAfter(rememberedLevels.changeSeq, rememberedLevels.deletedAt, after),
       ),
     )
+
+export const countRememberedLevels: MapleIdCounter = (tx, owner, after) =>
+  countRows(tx, changedRememberedLevels(tx, owner, after))
+
+export const readRememberedLevels: MapleIdReader = async (tx, owner, after, limit) => {
+  const rows = await changedRememberedLevels(tx, owner, after)
     .orderBy(asc(rememberedLevels.changeSeq))
     .limit(limit)
   return rows.map(({ row, ocid }) => ({
@@ -616,8 +636,8 @@ export const readRememberedLevels: MapleIdReader = async (tx, owner, after, limi
   }))
 }
 
-export const readMvpGradeHistory: MapleIdReader = async (tx, owner, after, limit) => {
-  const rows = await tx
+const changedMvpGradeHistory = (tx: Tx, owner: MapleIdOwner, after: number) =>
+  tx
     .select()
     .from(mvpGradeHistory)
     .where(
@@ -626,6 +646,12 @@ export const readMvpGradeHistory: MapleIdReader = async (tx, owner, after, limit
         changedAfter(mvpGradeHistory.changeSeq, mvpGradeHistory.deletedAt, after),
       ),
     )
+
+export const countMvpGradeHistory: MapleIdCounter = (tx, owner, after) =>
+  countRows(tx, changedMvpGradeHistory(tx, owner, after))
+
+export const readMvpGradeHistory: MapleIdReader = async (tx, owner, after, limit) => {
+  const rows = await changedMvpGradeHistory(tx, owner, after)
     .orderBy(asc(mvpGradeHistory.changeSeq))
     .limit(limit)
   return rows.map((row) => ({
@@ -635,9 +661,8 @@ export const readMvpGradeHistory: MapleIdReader = async (tx, owner, after, limit
   }))
 }
 
-/** 리프는 옛 ocid 와 캐릭터 줄의 지금 ocid 를 싣는다. 이어진 리프는 모두 마지막 ocid 를 가리킨다. */
-export const readCharacterWorldLeaps: MapleIdReader = async (tx, owner, after, limit) => {
-  const rows = await tx
+const changedCharacterWorldLeaps = (tx: Tx, owner: MapleIdOwner, after: number) =>
+  tx
     .select({ row: getTableColumns(characterWorldLeaps), ocid: characters.ocid })
     .from(characterWorldLeaps)
     .innerJoin(characters, eq(characters.id, characterWorldLeaps.characterId))
@@ -647,6 +672,13 @@ export const readCharacterWorldLeaps: MapleIdReader = async (tx, owner, after, l
         changedAfter(characterWorldLeaps.changeSeq, characterWorldLeaps.deletedAt, after),
       ),
     )
+
+export const countCharacterWorldLeaps: MapleIdCounter = (tx, owner, after) =>
+  countRows(tx, changedCharacterWorldLeaps(tx, owner, after))
+
+/** 리프는 옛 ocid 와 캐릭터 줄의 지금 ocid 를 싣는다. 이어진 리프는 모두 마지막 ocid 를 가리킨다. */
+export const readCharacterWorldLeaps: MapleIdReader = async (tx, owner, after, limit) => {
+  const rows = await changedCharacterWorldLeaps(tx, owner, after)
     .orderBy(asc(characterWorldLeaps.changeSeq))
     .limit(limit)
   return rows.map(({ row, ocid }) => ({
@@ -656,8 +688,8 @@ export const readCharacterWorldLeaps: MapleIdReader = async (tx, owner, after, l
   }))
 }
 
-export const readManualTrackedItems: MapleIdReader = async (tx, owner, after, limit) => {
-  const rows = await tx
+const changedManualTrackedItems = (tx: Tx, owner: MapleIdOwner, after: number) =>
+  tx
     .select({ row: getTableColumns(manualTrackedItems), ocid: characters.ocid })
     .from(manualTrackedItems)
     .innerJoin(characters, eq(characters.id, manualTrackedItems.characterId))
@@ -667,6 +699,12 @@ export const readManualTrackedItems: MapleIdReader = async (tx, owner, after, li
         changedAfter(manualTrackedItems.changeSeq, manualTrackedItems.deletedAt, after),
       ),
     )
+
+export const countManualTrackedItems: MapleIdCounter = (tx, owner, after) =>
+  countRows(tx, changedManualTrackedItems(tx, owner, after))
+
+export const readManualTrackedItems: MapleIdReader = async (tx, owner, after, limit) => {
+  const rows = await changedManualTrackedItems(tx, owner, after)
     .orderBy(asc(manualTrackedItems.changeSeq))
     .limit(limit)
   return rows.map(({ row, ocid }) => ({
@@ -676,8 +714,8 @@ export const readManualTrackedItems: MapleIdReader = async (tx, owner, after, li
   }))
 }
 
-export const readSharedContentProgress: MapleIdReader = async (tx, owner, after, limit) => {
-  const rows = await tx
+const changedSharedContentProgress = (tx: Tx, owner: MapleIdOwner, after: number) =>
+  tx
     .select()
     .from(sharedContentProgress)
     .where(
@@ -686,6 +724,12 @@ export const readSharedContentProgress: MapleIdReader = async (tx, owner, after,
         changedAfter(sharedContentProgress.changeSeq, sharedContentProgress.deletedAt, after),
       ),
     )
+
+export const countSharedContentProgress: MapleIdCounter = (tx, owner, after) =>
+  countRows(tx, changedSharedContentProgress(tx, owner, after))
+
+export const readSharedContentProgress: MapleIdReader = async (tx, owner, after, limit) => {
+  const rows = await changedSharedContentProgress(tx, owner, after)
     .orderBy(asc(sharedContentProgress.changeSeq))
     .limit(limit)
   return rows.map((row) => ({
@@ -695,8 +739,8 @@ export const readSharedContentProgress: MapleIdReader = async (tx, owner, after,
   }))
 }
 
-export const readMapleIdNames: MapleIdReader = async (tx, owner, after, limit) => {
-  const rows = await tx
+const changedMapleIdNames = (tx: Tx, owner: MapleIdOwner, after: number) =>
+  tx
     .select()
     .from(mapleIdNames)
     .where(
@@ -705,6 +749,12 @@ export const readMapleIdNames: MapleIdReader = async (tx, owner, after, limit) =
         changedAfter(mapleIdNames.changeSeq, mapleIdNames.deletedAt, after),
       ),
     )
+
+export const countMapleIdNames: MapleIdCounter = (tx, owner, after) =>
+  countRows(tx, changedMapleIdNames(tx, owner, after))
+
+export const readMapleIdNames: MapleIdReader = async (tx, owner, after, limit) => {
+  const rows = await changedMapleIdNames(tx, owner, after)
     .orderBy(asc(mapleIdNames.changeSeq))
     .limit(limit)
   return rows.map((row) => ({
@@ -714,13 +764,8 @@ export const readMapleIdNames: MapleIdReader = async (tx, owner, after, limit) =
   }))
 }
 
-export const readRepresentativeCharacterMotions: MapleIdReader = async (
-  tx,
-  owner,
-  after,
-  limit,
-) => {
-  const rows = await tx
+const changedRepresentativeCharacterMotions = (tx: Tx, owner: MapleIdOwner, after: number) =>
+  tx
     .select({ row: getTableColumns(representativeCharacterMotions), ocid: characters.ocid })
     .from(representativeCharacterMotions)
     .innerJoin(characters, eq(characters.id, representativeCharacterMotions.characterId))
@@ -734,6 +779,17 @@ export const readRepresentativeCharacterMotions: MapleIdReader = async (
         ),
       ),
     )
+
+export const countRepresentativeCharacterMotions: MapleIdCounter = (tx, owner, after) =>
+  countRows(tx, changedRepresentativeCharacterMotions(tx, owner, after))
+
+export const readRepresentativeCharacterMotions: MapleIdReader = async (
+  tx,
+  owner,
+  after,
+  limit,
+) => {
+  const rows = await changedRepresentativeCharacterMotions(tx, owner, after)
     .orderBy(asc(representativeCharacterMotions.changeSeq))
     .limit(limit)
   return rows.map(({ row, ocid }) => ({

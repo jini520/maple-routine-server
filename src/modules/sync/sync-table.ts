@@ -1,4 +1,4 @@
-import { and, gt, isNull, type SQL } from 'drizzle-orm'
+import { and, gt, isNull, type SQL, sql, type SQLWrapper } from 'drizzle-orm'
 import type { PgColumn } from 'drizzle-orm/pg-core'
 import type { z } from 'zod'
 
@@ -33,6 +33,32 @@ export type NexonAccountReader = (
   after: number,
   limit: number,
 ) => Promise<PulledRow[]>
+
+/** read 가 상한 없이 실을 줄 수. 딸린 줄은 세지 않는다. */
+export type MapleIdCounter = (tx: Tx, owner: MapleIdOwner, after: number) => Promise<number>
+export type NexonAccountCounter = (tx: Tx, nexonAccountId: string, after: number) => Promise<number>
+
+/** 메이플 ID 가 주인인 표 하나의 받기. 남은 줄 수를 묻는 받기는 count 로 센다. */
+export interface MapleIdTableReader {
+  table: SyncTableName
+  read: MapleIdReader
+  count: MapleIdCounter
+}
+
+/** 사람(넥슨 계정 줄)이 주인인 표 하나의 받기 */
+export interface NexonAccountTableReader {
+  table: SyncTableName
+  read: NexonAccountReader
+  count: NexonAccountCounter
+}
+
+/** 쿼리가 돌려줄 줄 수. 읽기와 같은 쿼리로 세야 남은 줄 수가 받을 줄 수와 어긋나지 않는다. */
+export async function countRows(tx: Tx, query: SQLWrapper): Promise<number> {
+  const result = await tx.execute<{ n: number }>(
+    sql`SELECT count(*)::int AS n FROM (${query}) AS changed`,
+  )
+  return result.rows[0]?.n ?? 0
+}
 
 /** 변경 번호가 after 보다 큰 줄. after 가 0 이면 지운 줄은 뺀다. */
 export function changedAfter(changeSeq: PgColumn, deletedAt: PgColumn | null, after: number): SQL {

@@ -30,7 +30,15 @@ import {
   type InventoryItemRow,
   inventoryItemRow,
 } from '../sync.dto'
-import { changedAfter, defineTable, type MapleIdReader, mapleIdOwner } from '../sync-table'
+import {
+  changedAfter,
+  countRows,
+  defineTable,
+  type MapleIdCounter,
+  type MapleIdOwner,
+  type MapleIdReader,
+  mapleIdOwner,
+} from '../sync-table'
 import {
   assertTarget,
   RecordRejected,
@@ -257,12 +265,8 @@ export const inventoryItemsTable = defineTable<InventoryItemRow, DeleteById>({
   remove: (ctx, row) => markMapleRowDeleted(ctx, inventoryItems, row.id),
 })
 
-/**
- * 가계부 기록을 딸린 줄과 함께 읽는다. 받는 캐릭터 · 조각을 가져온 캐릭터는 ocid 해시로 싣는다. 받는 캐릭터의 메이플 ID 를 싣지
- * 않는 것 말고는 올리기의 몸과 같은 꼴이다. 기기는 받는 캐릭터를 ocid 로만 둔다.
- */
-export const readCashbookEntries: MapleIdReader = async (tx, owner, after, limit) => {
-  const entries = await tx
+const changedCashbookEntries = (tx: Tx, owner: MapleIdOwner, after: number) =>
+  tx
     .select({ row: getTableColumns(cashbookEntries), ocid: characters.ocid })
     .from(cashbookEntries)
     .leftJoin(characters, eq(characters.id, cashbookEntries.characterId))
@@ -272,6 +276,16 @@ export const readCashbookEntries: MapleIdReader = async (tx, owner, after, limit
         changedAfter(cashbookEntries.changeSeq, cashbookEntries.deletedAt, after),
       ),
     )
+
+export const countCashbookEntries: MapleIdCounter = (tx, owner, after) =>
+  countRows(tx, changedCashbookEntries(tx, owner, after))
+
+/**
+ * 가계부 기록을 딸린 줄과 함께 읽는다. 받는 캐릭터 · 조각을 가져온 캐릭터는 ocid 해시로 싣는다. 받는 캐릭터의 메이플 ID 를 싣지
+ * 않는 것 말고는 올리기의 몸과 같은 꼴이다. 기기는 받는 캐릭터를 ocid 로만 둔다.
+ */
+export const readCashbookEntries: MapleIdReader = async (tx, owner, after, limit) => {
+  const entries = await changedCashbookEntries(tx, owner, after)
     .orderBy(asc(cashbookEntries.changeSeq))
     .limit(limit)
   if (entries.length === 0) return []
@@ -328,8 +342,8 @@ export const readCashbookEntries: MapleIdReader = async (tx, owner, after, limit
   })
 }
 
-export const readInventoryItems: MapleIdReader = async (tx, owner, after, limit) => {
-  const rows = await tx
+const changedInventoryItems = (tx: Tx, owner: MapleIdOwner, after: number) =>
+  tx
     .select()
     .from(inventoryItems)
     .where(
@@ -338,6 +352,12 @@ export const readInventoryItems: MapleIdReader = async (tx, owner, after, limit)
         changedAfter(inventoryItems.changeSeq, inventoryItems.deletedAt, after),
       ),
     )
+
+export const countInventoryItems: MapleIdCounter = (tx, owner, after) =>
+  countRows(tx, changedInventoryItems(tx, owner, after))
+
+export const readInventoryItems: MapleIdReader = async (tx, owner, after, limit) => {
+  const rows = await changedInventoryItems(tx, owner, after)
     .orderBy(asc(inventoryItems.changeSeq))
     .limit(limit)
   return rows.map((row) => ({

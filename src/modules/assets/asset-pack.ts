@@ -46,25 +46,39 @@ function packBytes(entries: Array<{ file: string; bytes: Buffer }>): Buffer {
  * 작은 그림을 한 파일로 묶어 그림 디렉터리에 두는 곳. 게임 데이터 응답을 다시 만들 때 부른다.
  *
  * 앱은 묶음 안의 그림을 한 장씩 해시로 확인하지 않는다. 그래서 묶을 때 파일마다 해시와 크기를 목록과 견주고, 하나라도
- * 어긋나면 묶음을 내지 않는다. 옛 묶음은 지우지 않는다. 옛 목록을 받은 앱이 아직 그 묶음을 받는 중일 수 있다.
+ * 어긋나면 묶음을 내지 않는다. 파일을 읽거나 묶음을 쓰지 못해도 던지지 않고 묶음을 내지 않는다. 묶음 때문에 게임 데이터
+ * 응답이 실패하면 처음 켠 앱이 잠금 화면을 넘지 못한다. 옛 묶음은 지우지 않는다. 옛 목록을 받은 앱이 아직 그 묶음을 받는
+ * 중일 수 있다.
  */
 @Injectable()
 export class AssetPacks {
   private readonly logger = new Logger(AssetPacks.name)
-  /** 지난번에 만든 묶음과 그 파일 목록. 목록이 같으면 1,400여 파일을 다시 읽지 않는다 */
+  /** 지난번에 만든 묶음과 그 파일 목록. 목록이 같으면 파일을 다시 읽지 않는다 */
   private last: { key: string; view: AssetPackView } | null = null
 
   constructor(private readonly store: AssetStore) {}
 
-  /** 그림 목록의 묶음. 묶을 파일이 없거나 디스크의 파일이 목록과 다르면 `null` */
+  /** 그림 목록의 묶음. 묶을 파일이 없거나 디스크의 파일이 목록과 다르거나 디스크 오류가 나면 `null` */
   async packOf(files: AssetFileView[]): Promise<AssetPackView | null> {
     const members = membersOf(files)
     if (members.length === 0) return null
     const key = members.map((member) => member.file).join(',')
     if (this.last?.key === key) return this.last.view
 
+    try {
+      const view = await this.build(members)
+      if (view !== null) this.last = { key, view }
+      return view
+    } catch (error) {
+      this.logger.warn(`그림 묶음을 만들지 못했습니다. 디스크 오류: ${(error as Error).message}`)
+      return null
+    }
+  }
+
+  /** 파일을 읽어 목록과 견준 뒤 묶어 쓴 묶음. 디스크의 파일이 목록과 다르면 `null`, 디스크 오류는 던진다 */
+  private async build(members: AssetFileView[]): Promise<AssetPackView | null> {
     const entries: Array<{ file: string; bytes: Buffer }> = []
-    // 한꺼번에 열면 파일 1,400여 개를 동시에 열어 프로세스의 파일 수 한도에 닿는다.
+    // 한꺼번에 열면 묶을 파일을 모두 동시에 열어 프로세스의 파일 수 한도에 닿는다.
     for (const member of members) {
       const bytes = await this.store.read(member.file)
       if (
@@ -90,7 +104,6 @@ export class AssetPacks {
       maxFileBytes: PACK_MAX_FILE_BYTES,
     }
     await this.store.write(view.file, pack)
-    this.last = { key, view }
     return view
   }
 }

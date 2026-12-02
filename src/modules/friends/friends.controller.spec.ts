@@ -4,6 +4,7 @@ import { Test } from '@nestjs/testing'
 import { gunzipSync } from 'node:zlib'
 
 import { NexonFriendsClient } from '../../clients/nexon-friends.client'
+import { enableWebCors } from '../../common/web-cors'
 import type { Env } from '../../config/env.schema'
 import { SessionGuard } from '../auth/session.guard'
 import { SessionsRepository } from '../auth/sessions.repository'
@@ -13,6 +14,8 @@ import { FriendsService } from './friends.service'
 import { RunSlots } from './run-slots'
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+
+const WEB = 'http://localhost:3000'
 
 const ENV: Partial<Env> = {
   FRIENDS_MAX_RUNS: 1,
@@ -52,6 +55,8 @@ describe('FriendsController', () => {
       ],
     }).compile()
     app = moduleRef.createNestApplication<NestFastifyApplication>(new FastifyAdapter())
+    // `main.ts` 와 같이 켠다. 스트림은 헤더를 직접 써서 CORS 헤더가 빠지기 쉽다.
+    enableWebCors(app, [WEB])
     await app.init()
     await app.getHttpAdapter().getInstance().ready()
     slots = app.get(RunSlots)
@@ -141,11 +146,13 @@ describe('FriendsController', () => {
     const res = await app.inject({
       method: 'POST',
       url: '/v1/friends/stream',
-      headers: bearer,
+      headers: { ...bearer, origin: WEB },
       payload: body,
     })
 
     expect(res.statusCode).toBe(200)
+    // 이 헤더가 없으면 브라우저가 응답을 막아 웹 로그인이 캐릭터 목록에서 실패한다.
+    expect(res.headers['access-control-allow-origin']).toBe(WEB)
     expect(res.headers['content-type']).toBe('application/x-ndjson')
     expect(res.headers['content-encoding']).toBe('gzip')
     expect(res.headers['x-accel-buffering']).toBe('no')

@@ -25,13 +25,13 @@ async function appWith(origins: readonly string[]): Promise<NestFastifyApplicati
 }
 
 /** 브라우저가 Authorization 을 싣는 요청 전에 보내는 물음. */
-function preflight(app: NestFastifyApplication, origin: string) {
+function preflight(app: NestFastifyApplication, origin: string, method = 'POST') {
   return app.inject({
     method: 'OPTIONS',
     url: '/v1/ping',
     headers: {
       origin,
-      'access-control-request-method': 'POST',
+      'access-control-request-method': method,
       'access-control-request-headers': 'authorization,content-type,x-maple-id-hash',
     },
   })
@@ -50,6 +50,18 @@ describe('enableWebCors', () => {
     const res = await app.inject({ method: 'GET', url: '/v1/ping', headers: { origin: WEB } })
     expect(res.json()).toEqual({ ok: true })
     expect(res.headers['access-control-allow-origin']).toBe(WEB)
+    await app.close()
+  })
+
+  // 메이플 ID 목록 올리기는 PUT, 로그아웃 · 계정 삭제는 DELETE 다. 허락 목록에 없으면 브라우저가 본 요청을 보내지 않는다.
+  it('웹이 쓰는 PUT · DELETE 도 물음에 허락한다', async () => {
+    const app = await appWith([WEB])
+
+    for (const method of ['PUT', 'DELETE']) {
+      const asked = await preflight(app, WEB, method)
+      expect(asked.statusCode).toBe(204)
+      expect(String(asked.headers['access-control-allow-methods']).split(/,\s*/)).toContain(method)
+    }
     await app.close()
   })
 

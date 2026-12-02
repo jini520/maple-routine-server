@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { access, mkdir, rename, writeFile } from 'node:fs/promises'
+import { access, mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
 import { Injectable } from '@nestjs/common'
@@ -28,6 +28,16 @@ export class AssetStore {
     const temp = `${target}.${randomUUID()}.tmp`
     await writeFile(temp, bytes)
     await rename(temp, target)
+  }
+
+  /** 파일의 바이트. 없으면 `null` */
+  async read(fileName: string): Promise<Buffer | null> {
+    try {
+      return await readFile(join(this.dir, fileName))
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null
+      throw error
+    }
   }
 }
 

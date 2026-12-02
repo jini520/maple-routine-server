@@ -31,7 +31,10 @@ import {
 import { clearedEntryOf, markDropsDeleted, settleClearedDrops } from './cleared-drops'
 import {
   changedAfter,
+  countRows,
   defineTable,
+  type MapleIdCounter,
+  type MapleIdOwner,
   type MapleIdReader,
   mapleIdOwner,
   type PulledRow,
@@ -501,9 +504,8 @@ export const bossSplitSettingsTable = defineTable<BossSplitSettingRow, DeleteByI
   },
 })
 
-/** 수익 건 · 분배 설정을 그 메이플 ID 의 캐릭터에서 읽는다. 수익 건의 보스 줄 id 는 기기에 없어 싣지 않는다. */
-export const readBossProfitEntries: MapleIdReader = async (tx, owner, after, limit) => {
-  const rows = await tx
+const changedBossProfitEntries = (tx: Tx, owner: MapleIdOwner, after: number) =>
+  tx
     .select({ row: getTableColumns(bossProfitEntries), ocid: characters.ocid })
     .from(bossProfitEntries)
     .innerJoin(characters, eq(characters.id, bossProfitEntries.characterId))
@@ -513,6 +515,13 @@ export const readBossProfitEntries: MapleIdReader = async (tx, owner, after, lim
         changedAfter(bossProfitEntries.changeSeq, bossProfitEntries.deletedAt, after),
       ),
     )
+
+export const countBossProfitEntries: MapleIdCounter = (tx, owner, after) =>
+  countRows(tx, changedBossProfitEntries(tx, owner, after))
+
+/** 수익 건 · 분배 설정을 그 메이플 ID 의 캐릭터에서 읽는다. 수익 건의 보스 줄 id 는 기기에 없어 싣지 않는다. */
+export const readBossProfitEntries: MapleIdReader = async (tx, owner, after, limit) => {
+  const rows = await changedBossProfitEntries(tx, owner, after)
     .orderBy(asc(bossProfitEntries.changeSeq))
     .limit(limit)
   return rows.map(({ row, ocid }): PulledRow => ({
@@ -522,8 +531,8 @@ export const readBossProfitEntries: MapleIdReader = async (tx, owner, after, lim
   }))
 }
 
-export const readBossSplitSettings: MapleIdReader = async (tx, owner, after, limit) => {
-  const rows = await tx
+const changedBossSplitSettings = (tx: Tx, owner: MapleIdOwner, after: number) =>
+  tx
     .select({ row: getTableColumns(bossSplitSettings), ocid: characters.ocid })
     .from(bossSplitSettings)
     .innerJoin(characters, eq(characters.id, bossSplitSettings.characterId))
@@ -533,6 +542,12 @@ export const readBossSplitSettings: MapleIdReader = async (tx, owner, after, lim
         changedAfter(bossSplitSettings.changeSeq, bossSplitSettings.deletedAt, after),
       ),
     )
+
+export const countBossSplitSettings: MapleIdCounter = (tx, owner, after) =>
+  countRows(tx, changedBossSplitSettings(tx, owner, after))
+
+export const readBossSplitSettings: MapleIdReader = async (tx, owner, after, limit) => {
+  const rows = await changedBossSplitSettings(tx, owner, after)
     .orderBy(asc(bossSplitSettings.changeSeq))
     .limit(limit)
   return rows.map(({ row, ocid }): PulledRow => ({
@@ -542,9 +557,8 @@ export const readBossSplitSettings: MapleIdReader = async (tx, owner, after, lim
   }))
 }
 
-/** 드롭을 그 메이플 ID 의 캐릭터의 수익 건에서 읽는다. 주인은 수익 건이 말해 싣지 않는다. */
-export const readBossDrops: MapleIdReader = async (tx, owner, after, limit) => {
-  const rows = await tx
+const changedBossDrops = (tx: Tx, owner: MapleIdOwner, after: number) =>
+  tx
     .select({ row: getTableColumns(bossDrops) })
     .from(bossDrops)
     .innerJoin(bossProfitEntries, eq(bossProfitEntries.id, bossDrops.profitEntryId))
@@ -555,6 +569,13 @@ export const readBossDrops: MapleIdReader = async (tx, owner, after, limit) => {
         changedAfter(bossDrops.changeSeq, bossDrops.deletedAt, after),
       ),
     )
+
+export const countBossDrops: MapleIdCounter = (tx, owner, after) =>
+  countRows(tx, changedBossDrops(tx, owner, after))
+
+/** 드롭을 그 메이플 ID 의 캐릭터의 수익 건에서 읽는다. 주인은 수익 건이 말해 싣지 않는다. */
+export const readBossDrops: MapleIdReader = async (tx, owner, after, limit) => {
+  const rows = await changedBossDrops(tx, owner, after)
     .orderBy(asc(bossDrops.changeSeq))
     .limit(limit)
   return rows.map(({ row }): PulledRow => ({ table: 'bossDrops', changeSeq: row.changeSeq, row }))

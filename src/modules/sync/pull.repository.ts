@@ -31,6 +31,11 @@ export interface PullResponse {
   hasMore: boolean
   /** 표마다 바뀐 줄. 줄이 있는 표만 SYNC_TABLE_NAMES 의 차례로 싣는다. 지운 줄은 deletedAt 이 차 있다. */
   records: Partial<Record<SyncTableName, Record<string, unknown>[]>>
+  /**
+   * count 를 준 받기에만 싣는다. 표마다 보낸 번호 뒤에 이 받기와 이어 받기가 실을 줄 수이고, 남은 줄이 있는 표만 싣는다. 상한을
+   * 세는 법과 같아 딸린 줄과 함께 싣는 줄은 세지 않는다.
+   */
+  remaining?: Partial<Record<SyncTableName, number>>
 }
 
 /** 지금까지 나눠 준 변경 번호의 끝. 순번을 아직 한 번도 쓰지 않았으면 0 이다. 처음 값 1 은 아직 어느 줄에도 없다. */
@@ -126,6 +131,31 @@ async function attachReferenced(
   return extra
 }
 
+/** 주인마다 보낸 번호 뒤의 줄 수를 표마다 더한다. 남은 줄이 없는 표는 뺀다. */
+async function countRemaining(
+  tx: Tx,
+  nexonAccountId: string,
+  accountAfter: number,
+  owned: readonly MapleIdOwner[],
+  body: PullBody,
+): Promise<NonNullable<PullResponse['remaining']>> {
+  const counts = new Map<SyncTableName, number>()
+  const add = (table: SyncTableName, n: number) => counts.set(table, (counts.get(table) ?? 0) + n)
+  for (const reader of NEXON_ACCOUNT_READERS) {
+    add(reader.table, await reader.count(tx, nexonAccountId, accountAfter))
+  }
+  for (const owner of owned) {
+    const after = body.cursors.mapleIds[owner.hash] ?? 0
+    for (const reader of MAPLE_ID_READERS) add(reader.table, await reader.count(tx, owner, after))
+  }
+  const remaining: NonNullable<PullResponse['remaining']> = {}
+  for (const table of SYNC_TABLE_NAMES) {
+    const n = counts.get(table) ?? 0
+    if (n > 0) remaining[table] = n
+  }
+  return remaining
+}
+
 /**
  * 동기화의 받기. 주인(사람과 메이플 ID)마다 기기가 보낸 번호보다 큰 줄을 번호 차례로 돌려준다. 사람 먼저, 메이플 ID 는 해시
  * 차례다. 한 번에 PULL_ROW_LIMIT 줄까지 싣고 상한에 닿은 주인은 마지막으로 실은 줄의 번호를 돌려준다.
@@ -176,8 +206,8 @@ export class SyncPullRepository {
       const accountAfter = account?.id === identity.nexonAccountId ? account.changeSeq : 0
       const accountNext = await take(accountAfter, async (limit) => {
         const rows: PulledRow[] = []
-        for (const read of NEXON_ACCOUNT_READERS) {
-          rows.push(...(await read(tx, identity.nexonAccountId, accountAfter, limit)))
+        for (const reader of NEXON_ACCOUNT_READERS) {
+          rows.push(...(await reader.read(tx, identity.nexonAccountId, accountAfter, limit)))
         }
         return rows
       })
@@ -188,7 +218,9 @@ export class SyncPullRepository {
         const start = pulled.length
         mapleIdCursors[owner.hash] = await take(after, async (limit) => {
           const rows: PulledRow[] = []
-          for (const read of MAPLE_ID_READERS) rows.push(...(await read(tx, owner, after, limit)))
+          for (const reader of MAPLE_ID_READERS) {
+            rows.push(...(await reader.read(tx, owner, after, limit)))
+          }
           return rows
         })
         pulled.push(...(await attachReferenced(tx, owner, after, pulled.slice(start))))
@@ -199,6 +231,9 @@ export class SyncPullRepository {
         const rows = pulled.filter((row) => row.table === table).map((row) => row.row)
         if (rows.length > 0) records[table] = rows
       }
+      const remaining = body.count
+        ? await countRemaining(tx, identity.nexonAccountId, accountAfter, owned, body)
+        : undefined
       return {
         mapleIds: owned.map((owner) => owner.hash),
         cursors: {
@@ -209,6 +244,7 @@ export class SyncPullRepository {
         purgedChangeSeq: await this.deletedRows.purgedChangeSeq(tx),
         hasMore,
         records,
+        ...(remaining === undefined ? {} : { remaining }),
       }
     })
   }

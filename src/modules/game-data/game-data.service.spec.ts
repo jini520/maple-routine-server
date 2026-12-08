@@ -1,5 +1,7 @@
 import { createHash } from 'node:crypto'
 
+import { Logger } from '@nestjs/common'
+
 import type { Db } from '../../database/database.module'
 import type { AppImagesRepository } from '../app-images/app-images.repository'
 import type { AssetPacks, AssetPackView } from '../assets/asset-pack'
@@ -339,5 +341,50 @@ describe('GameDataService.response', () => {
     const { body, etag } = await sut.response()
 
     expect(etag).toBe(`"${createHash('sha1').update(body).digest('hex')}"`)
+  })
+})
+
+// 다시 켠 뒤 첫 요청이 만들기를 기다리면, 그림을 다시 자르던 때 DB 박스에서 14초가 걸려 앱의 받기 시간 제한 15초에 닿았다.
+describe('GameDataService.onApplicationBootstrap', () => {
+  afterEach(() => jest.restoreAllMocks())
+
+  it('켜지면 곧바로 응답을 만들고, 만드는 사이에 온 요청은 그 만들기를 함께 기다린다', async () => {
+    let release: (value: BossesSection) => void = () => undefined
+    const bosses = {
+      section: jest.fn(
+        () =>
+          new Promise<BossesSection>((resolve) => {
+            release = resolve
+          }),
+      ),
+    }
+    const sut = service(bosses, stampDb('a').db)
+
+    sut.onApplicationBootstrap()
+    await new Promise((resolve) => setImmediate(resolve))
+    expect(bosses.section).toHaveBeenCalledTimes(1)
+
+    const request = sut.response()
+    release(catalog)
+    expect(JSON.parse((await request).body)).toMatchObject({ bosses: catalog })
+    expect(bosses.section).toHaveBeenCalledTimes(1)
+  })
+
+  it('켜면서 만들지 못하면 경고만 남기고 다음 요청이 다시 만든다', async () => {
+    const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined)
+    const bosses = {
+      section: jest
+        .fn()
+        .mockRejectedValueOnce(new Error('DB 가 아직 안 떴다'))
+        .mockResolvedValue(catalog),
+    }
+    const sut = service(bosses, stampDb('a').db)
+
+    sut.onApplicationBootstrap()
+    await new Promise((resolve) => setImmediate(resolve))
+    expect(warn).toHaveBeenCalledTimes(1)
+
+    expect(JSON.parse((await sut.response()).body)).toMatchObject({ bosses: catalog })
+    expect(bosses.section).toHaveBeenCalledTimes(2)
   })
 })

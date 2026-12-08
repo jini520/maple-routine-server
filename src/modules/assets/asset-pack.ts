@@ -42,6 +42,33 @@ function packBytes(entries: Array<{ file: string; bytes: Buffer }>): Buffer {
   return Buffer.concat([MAGIC, length, header, ...entries.map((entry) => entry.bytes)])
 }
 
+/** 지난번 묶음을 적어 두는 그림 디렉터리의 파일. 다시 켠 서버가 읽는다 */
+const RECORD_FILE = 'asset-pack.json'
+
+/** 기록 파일의 모양. `key` 는 묶은 파일 이름 목록의 sha256 이다 */
+interface PackRecord {
+  key: string
+  view: AssetPackView
+}
+
+const sha256Of = (text: string | Buffer) => createHash('sha256').update(text).digest('hex')
+
+/** 기록 파일의 글. 모양을 어기면 던진다 */
+function parseRecord(text: string): PackRecord {
+  const record = JSON.parse(text) as Partial<PackRecord>
+  const view = record.view as Partial<AssetPackView> | undefined
+  if (
+    typeof record.key !== 'string' ||
+    typeof view?.file !== 'string' ||
+    typeof view.sha256 !== 'string' ||
+    typeof view.sizeBytes !== 'number' ||
+    typeof view.count !== 'number' ||
+    typeof view.maxFileBytes !== 'number'
+  )
+    throw new Error('모양이 다르다')
+  return record as PackRecord
+}
+
 /**
  * 작은 그림을 한 파일로 묶어 그림 디렉터리에 두는 곳. 게임 데이터 응답을 다시 만들 때 부른다.
  *
@@ -49,12 +76,17 @@ function packBytes(entries: Array<{ file: string; bytes: Buffer }>): Buffer {
  * 어긋나면 묶음을 내지 않는다. 파일을 읽거나 묶음을 쓰지 못해도 던지지 않고 묶음을 내지 않는다. 묶음 때문에 게임 데이터
  * 응답이 실패하면 처음 켠 앱이 잠금 화면을 넘지 못한다. 옛 묶음은 지우지 않는다. 옛 목록을 받은 앱이 아직 그 묶음을 받는
  * 중일 수 있다.
+ *
+ * 지난번 묶음은 그림 디렉터리의 기록 파일에도 적어, 다시 켠 뒤에는 묶음 파일의 해시만 확인하고 묶을 파일을 다시 읽지 않는다.
+ * 기록은 빠르게 할 뿐이라, 읽거나 쓰지 못하면 경고만 남기고 묶는다.
  */
 @Injectable()
 export class AssetPacks {
   private readonly logger = new Logger(AssetPacks.name)
   /** 지난번에 만든 묶음과 그 파일 목록. 목록이 같으면 파일을 다시 읽지 않는다 */
   private last: { key: string; view: AssetPackView } | null = null
+  /** 기록 파일의 묶음. 처음 한 번만 읽는다 */
+  private recorded: PackRecord | null | undefined = undefined
 
   constructor(private readonly store: AssetStore) {}
 
@@ -65,13 +97,70 @@ export class AssetPacks {
     const key = members.map((member) => member.file).join(',')
     if (this.last?.key === key) return this.last.view
 
+    const recorded = await this.verified(key, members.length)
+    if (recorded !== null) {
+      this.last = { key, view: recorded }
+      return recorded
+    }
+
     try {
       const view = await this.build(members)
-      if (view !== null) this.last = { key, view }
+      if (view !== null) {
+        this.last = { key, view }
+        await this.writeRecord(key, view)
+      }
       return view
     } catch (error) {
       this.logger.warn(`그림 묶음을 만들지 못했습니다. 디스크 오류: ${(error as Error).message}`)
       return null
+    }
+  }
+
+  /** 기록한 묶음. 묶을 목록이 다르거나 묶음 파일이 없거나 해시 · 크기가 다르면 `null` 이라 다시 묶는다 */
+  private async verified(key: string, count: number): Promise<AssetPackView | null> {
+    const record = await this.readRecord()
+    if (record === null || record.key !== sha256Of(key)) return null
+    const { view } = record
+    if (view.count !== count || view.maxFileBytes !== PACK_MAX_FILE_BYTES) return null
+    try {
+      const bytes = await this.store.read(view.file)
+      if (
+        bytes === null ||
+        bytes.length !== view.sizeBytes ||
+        sha256Of(bytes) !== view.sha256 ||
+        view.file !== `${view.sha256}.pack`
+      )
+        return null
+      return view
+    } catch {
+      return null
+    }
+  }
+
+  /** 기록 파일의 묶음. 없거나 읽지 못하면 `null` 이고, 없다는 것 밖의 실패는 경고한다 */
+  private async readRecord(): Promise<PackRecord | null> {
+    if (this.recorded !== undefined) return this.recorded
+    this.recorded = null
+    try {
+      const text = await this.store.readRecord(RECORD_FILE)
+      if (text !== null) this.recorded = parseRecord(text)
+    } catch (error) {
+      this.logger.warn(
+        `그림 묶음 기록을 읽지 못해 다시 묶습니다: ${RECORD_FILE} ${(error as Error).message}`,
+      )
+    }
+    return this.recorded
+  }
+
+  private async writeRecord(key: string, view: AssetPackView): Promise<void> {
+    const record: PackRecord = { key: sha256Of(key), view }
+    try {
+      await this.store.writeRecord(RECORD_FILE, JSON.stringify(record))
+      this.recorded = record
+    } catch (error) {
+      this.logger.warn(
+        `그림 묶음 기록을 쓰지 못했습니다: ${RECORD_FILE} ${(error as Error).message}`,
+      )
     }
   }
 
@@ -84,7 +173,7 @@ export class AssetPacks {
       if (
         bytes === null ||
         bytes.length !== member.sizeBytes ||
-        createHash('sha256').update(bytes).digest('hex') !== member.sha256
+        sha256Of(bytes) !== member.sha256
       ) {
         this.logger.warn(
           `그림 묶음을 만들지 못했습니다. 디스크의 파일이 목록과 다릅니다: ${member.file}`,
@@ -95,7 +184,7 @@ export class AssetPacks {
     }
 
     const pack = packBytes(entries)
-    const sha256 = createHash('sha256').update(pack).digest('hex')
+    const sha256 = sha256Of(pack)
     const view: AssetPackView = {
       file: `${sha256}.pack`,
       sha256,

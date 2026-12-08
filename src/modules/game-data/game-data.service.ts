@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 
-import { Inject, Injectable } from '@nestjs/common'
+import { Inject, Injectable, Logger, type OnApplicationBootstrap } from '@nestjs/common'
 
 import { DB, type Db } from '../../database/database.module'
 import { AppImagesRepository, type AppImagesSection } from '../app-images/app-images.repository'
@@ -92,8 +92,14 @@ interface Built {
   etag: string
 }
 
+/**
+ * 게임 데이터 응답을 만들어 담아 두는 곳.
+ *
+ * 켜지면 곧바로 한 번 만든다. 다시 켠 뒤 처음 온 요청이 만들기를 다 기다리면 앱의 받기 시간 제한(15초)에 닿을 수 있다.
+ */
 @Injectable()
-export class GameDataService {
+export class GameDataService implements OnApplicationBootstrap {
+  private readonly logger = new Logger(GameDataService.name)
   private built: Built | null = null
   private building: Promise<Built> | null = null
 
@@ -122,6 +128,15 @@ export class GameDataService {
     private readonly cuts: ImageCuts,
     @Inject(DB) private readonly db: Db,
   ) {}
+
+  /** 켜면서 응답을 만드는 함수. 기다리지 않아 다른 경로는 곧바로 받고, 그사이 온 game-data 요청은 이 만들기를 함께 기다린다 */
+  onApplicationBootstrap(): void {
+    this.response().catch((error: unknown) => {
+      this.logger.warn(
+        `켜면서 게임 데이터 응답을 만들지 못했습니다. 다음 요청이 다시 만듭니다: ${(error as Error).message}`,
+      )
+    })
+  }
 
   /**
    * 응답 몸 JSON 과 그 해시 ETag. 칸 시각이 같고 담은 지 5분 안이면 담아 둔 것을 낸다.

@@ -113,18 +113,75 @@ async function cutBytes(
 
 type CutFile = Omit<AssetFileView, 'id'>
 
+/** 자른 그림의 줄을 적어 두는 그림 디렉터리의 파일. 다시 켠 서버가 읽는다 */
+const RECORD_FILE = 'image-cuts.json'
+
+/** 기록 파일의 모양. 줄은 응답의 그림 목록 차례다 */
+interface CutRecord {
+  cuts: Array<[string, CutFile]>
+}
+
+function isCutFile(value: unknown): value is CutFile {
+  if (typeof value !== 'object' || value === null) return false
+  const file = value as Record<string, unknown>
+  return (
+    typeof file.file === 'string' &&
+    typeof file.sha256 === 'string' &&
+    typeof file.sizeBytes === 'number' &&
+    typeof file.width === 'number' &&
+    typeof file.height === 'number'
+  )
+}
+
+/** 기록 파일의 줄. 모양을 어기면 던진다 */
+function parseRecord(text: string): Map<string, CutFile> {
+  const record = JSON.parse(text) as Partial<CutRecord>
+  if (!Array.isArray(record.cuts)) throw new Error('cuts 가 배열이 아니다')
+  const cuts = new Map<string, CutFile>()
+  for (const entry of record.cuts) {
+    if (!Array.isArray(entry) || typeof entry[0] !== 'string' || !isCutFile(entry[1]))
+      throw new Error('줄의 모양이 다르다')
+    cuts.set(entry[0], entry[1])
+  }
+  return cuts
+}
+
+/** 자른 결과를 가리는 키. 원본 해시 · 크롭 종류 · 기준 상자 · 품질 · 크롭 숫자 가운데 하나라도 다르면 다른 그림이다 */
+function cutKey(sha256: string, type: ImageCropType, crop: ImageCrop | null): string {
+  const box = CUT_BOXES[type]
+  return [
+    sha256,
+    type,
+    box.width,
+    box.height,
+    box.size,
+    WEBP_QUALITY,
+    crop?.widthPercent,
+    crop?.positionXPercent,
+    crop?.positionYPercent,
+  ].join(':')
+}
+
 /**
  * 크롭으로 잘라 쓰는 그림을 쓰는 곳 크기로 잘라 그림 디렉터리에 두는 곳. 게임 데이터 응답을 다시 만들 때 묶음보다 먼저 부른다.
  *
  * 앱 · 웹은 원본을 상자보다 훨씬 크게 키워 한 곳만 보였다. 그래서 보이는 만큼만 잘라 싣고, 잘라 쓰기만 하는 원본은 목록에서
  * 뺀다. 자르지 못한 그림은 원본을 남기고 경고한다. 그림 하나 때문에 응답이 실패하면 처음 켠 앱이 잠금 화면을 넘지 못한다.
  * 옛 자른 그림은 지우지 않는다. 옛 목록을 받은 앱이 아직 받는 중일 수 있다.
+ *
+ * 자른 줄은 그림 디렉터리의 기록 파일에도 적어, 다시 켠 뒤에는 자른 파일의 해시만 확인하고 다시 자르지 않는다. 다시 켤 때마다
+ * 모두 자르면 작은 박스에서는 첫 응답이 앱의 받기 시간 제한(15초)에 닿는다. 기록은 빠르게 할 뿐이라, 읽거나 쓰지 못하면 경고만
+ * 남기고 자른다.
  */
 @Injectable()
 export class ImageCuts {
   private readonly logger = new Logger(ImageCuts.name)
-  /** 지난번 목록의 자른 그림. 키는 원본 해시 · 크롭 종류 · 크롭 숫자라, 같으면 다시 자르지 않는다 */
+  /** 지난번 목록의 자른 그림. 이 프로세스가 자르거나 해시로 확인한 것이다 */
   private made = new Map<string, CutFile>()
+  /** 기록 파일에서 읽은 줄. 응답에 싣기 전에 자른 파일을 읽어 해시를 확인한다. 처음 한 번만 읽는다 */
+  private recorded: Map<string, CutFile> | null = null
+  /** 기록 파일에 있는 글. 같으면 다시 쓰지 않는다 */
+  private recordText: string | null = null
 
   constructor(private readonly store: AssetStore) {}
 
@@ -140,6 +197,7 @@ export class ImageCuts {
     needs: Map<string, AssetNeeds>,
   ): Promise<AssetFileView[]> {
     const cropOf = new Map(crops.map((crop) => [`${crop.type}/${crop.assetId}`, crop]))
+    const recorded = await this.readRecord()
     const made = new Map<string, CutFile>()
     const out: AssetFileView[] = []
     // 한꺼번에 자르면 원본을 모두 동시에 풀어 박스의 메모리를 넘는다.
@@ -150,14 +208,12 @@ export class ImageCuts {
       const cuts: AssetFileView[] = []
       for (const type of need.cutTypes) {
         const crop = cropOf.get(`${type}/${file.id}`) ?? null
-        const key = [
-          file.sha256,
-          type,
-          crop?.widthPercent,
-          crop?.positionXPercent,
-          crop?.positionYPercent,
-        ].join(':')
-        const cut = made.get(key) ?? this.made.get(key) ?? (await this.cut(file, type, crop))
+        const key = cutKey(file.sha256, type, crop)
+        const cut =
+          made.get(key) ??
+          this.made.get(key) ??
+          (await this.verified(recorded.get(key))) ??
+          (await this.cut(file, type, crop))
         if (cut === null) {
           whole = true
           continue
@@ -169,7 +225,59 @@ export class ImageCuts {
       out.push(...cuts)
     }
     this.made = made
+    await this.writeRecord(made)
     return out
+  }
+
+  /** 기록 파일의 줄. 없거나 읽지 못하면 빈 줄이고, 없다는 것 밖의 실패는 경고한다 */
+  private async readRecord(): Promise<Map<string, CutFile>> {
+    if (this.recorded !== null) return this.recorded
+    this.recorded = new Map()
+    try {
+      const text = await this.store.readRecord(RECORD_FILE)
+      if (text !== null) {
+        this.recorded = parseRecord(text)
+        this.recordText = text
+      }
+    } catch (error) {
+      this.logger.warn(
+        `자른 그림 기록을 읽지 못해 처음부터 자릅니다: ${RECORD_FILE} ${(error as Error).message}`,
+      )
+    }
+    return this.recorded
+  }
+
+  /** 이번 목록의 자른 줄을 기록 파일에 적는 함수. 지난번과 같으면 쓰지 않는다 */
+  private async writeRecord(made: Map<string, CutFile>): Promise<void> {
+    const record: CutRecord = { cuts: [...made] }
+    const text = JSON.stringify(record)
+    if (text === this.recordText) return
+    try {
+      await this.store.writeRecord(RECORD_FILE, text)
+      this.recordText = text
+    } catch (error) {
+      this.logger.warn(
+        `자른 그림 기록을 쓰지 못했습니다: ${RECORD_FILE} ${(error as Error).message}`,
+      )
+    }
+  }
+
+  /** 기록의 자른 그림. 파일이 없거나 해시 · 크기가 다르면 `null` 이라 다시 자른다 */
+  private async verified(cut: CutFile | undefined): Promise<CutFile | null> {
+    if (cut === undefined) return null
+    try {
+      const bytes = await this.store.read(cut.file)
+      if (
+        bytes === null ||
+        bytes.length !== cut.sizeBytes ||
+        sha256Of(bytes) !== cut.sha256 ||
+        cut.file !== `${cut.sha256}.webp`
+      )
+        return null
+      return cut
+    } catch {
+      return null
+    }
   }
 
   /** 자른 그림을 디렉터리에 둔 줄. 원본이 없거나 목록과 다르거나 자르지 못하면 `null` 이고 경고한다 */

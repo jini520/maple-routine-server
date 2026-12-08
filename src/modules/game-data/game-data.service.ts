@@ -1,12 +1,13 @@
 import { createHash } from 'node:crypto'
 
-import { Inject, Injectable } from '@nestjs/common'
+import { Inject, Injectable, Logger, type OnApplicationBootstrap } from '@nestjs/common'
 
 import { DB, type Db } from '../../database/database.module'
 import { AppImagesRepository, type AppImagesSection } from '../app-images/app-images.repository'
 import { AssetPacks, type AssetPackView } from '../assets/asset-pack'
 import { AssetsRepository, type AssetsSection } from '../assets/assets.repository'
 import { ImageCropsRepository, type ImageCropsSection } from '../assets/image-crops.repository'
+import { ImageCuts } from '../assets/image-cuts'
 import { BossDropsRepository, type BossDropsSection } from '../boss-drops/boss-drops.repository'
 import { BossesRepository, type BossesSection } from '../bosses/bosses.repository'
 import {
@@ -44,7 +45,10 @@ import { WorldsRepository, type WorldsSection } from '../worlds/worlds.repositor
 import { GameRulesRepository, type GameRulesSection } from '../game-rules/game-rules.repository'
 import { gameDataStamp } from './sections'
 
-/** `assets` 칸. 그림 목록에 작은 그림 묶음을 더한다. 묶음을 만들지 못하면 `pack` 은 `null` 이고 앱은 한 장씩 받는다 */
+/**
+ * `assets` 칸. 그림 목록은 크롭으로 잘라 쓰는 그림을 자른 그림으로 바꾸고 쓰는 곳 없는 그림을 뺀 것이고, 작은 그림 묶음을 더한다.
+ * 묶음을 만들지 못하면 `pack` 은 `null` 이고 앱은 한 장씩 받는다
+ */
 export interface GameDataAssetsSection extends AssetsSection {
   pack: AssetPackView | null
 }
@@ -88,8 +92,14 @@ interface Built {
   etag: string
 }
 
+/**
+ * 게임 데이터 응답을 만들어 담아 두는 곳.
+ *
+ * 켜지면 곧바로 한 번 만든다. 다시 켠 뒤 처음 온 요청이 만들기를 다 기다리면 앱의 받기 시간 제한(15초)에 닿을 수 있다.
+ */
 @Injectable()
-export class GameDataService {
+export class GameDataService implements OnApplicationBootstrap {
+  private readonly logger = new Logger(GameDataService.name)
   private built: Built | null = null
   private building: Promise<Built> | null = null
 
@@ -115,8 +125,18 @@ export class GameDataService {
     private readonly appImages: AppImagesRepository,
     private readonly items: ItemsRepository,
     private readonly packs: AssetPacks,
+    private readonly cuts: ImageCuts,
     @Inject(DB) private readonly db: Db,
   ) {}
+
+  /** 켜면서 응답을 만드는 함수. 기다리지 않아 다른 경로는 곧바로 받고, 그사이 온 game-data 요청은 이 만들기를 함께 기다린다 */
+  onApplicationBootstrap(): void {
+    this.response().catch((error: unknown) => {
+      this.logger.warn(
+        `켜면서 게임 데이터 응답을 만들지 못했습니다. 다음 요청이 다시 만듭니다: ${(error as Error).message}`,
+      )
+    })
+  }
 
   /**
    * 응답 몸 JSON 과 그 해시 ETag. 칸 시각이 같고 담은 지 5분 안이면 담아 둔 것을 낸다.
@@ -175,6 +195,7 @@ export class GameDataService {
       imageCrops,
       appImages,
       items,
+      needs,
     ] = await Promise.all([
       this.bosses.section(),
       this.gameRules.section(),
@@ -196,7 +217,10 @@ export class GameDataService {
       this.imageCrops.section(),
       this.appImages.section(),
       this.items.section(),
+      this.assets.needs(),
     ])
+    // 묶음이 자른 그림을 담아야 하므로 자르기가 먼저다.
+    const files = await this.cuts.filesOf(assets.files, imageCrops.imageCrops, needs)
     return {
       bosses,
       gameRules,
@@ -214,7 +238,7 @@ export class GameDataService {
       huntLoot,
       hexaMatrix,
       faqs,
-      assets: { ...assets, pack: await this.packs.packOf(assets.files) },
+      assets: { ...assets, files, pack: await this.packs.packOf(files) },
       imageCrops,
       appImages,
       items,

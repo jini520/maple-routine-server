@@ -112,7 +112,9 @@ docker run --rm -it --env-file ~/.config/maple-routine-server/db.env postgres:16
   ```
 
   - 올리기는 맥에서 `deploy/deploy.sh ubuntu@152.69.225.126` 이다. 맥에서 빌드하고 `npm ci --omit=dev` 로 받은 `node_modules` 를 함께
-    올린다(운영 의존성이 모두 순수 JS 다). 마이그레이션을 서비스와 같은 사용자 · 환경 파일로 돌린 뒤 판을 바꾸고 다시 켠다.
+    올린다. 운영 의존성 가운데 그림을 자르는 `sharp` 만 네이티브 파일이 플랫폼마다 달라, 박스의 플랫폼(linux · x64 · glibc)을
+    `npm ci` 에 주어 받는다(앱 저장소 `ADR-020` 결정 19). 마이그레이션을 서비스와 같은 사용자 · 환경 파일로 돌린 뒤 판을 바꾸고
+    다시 켠다.
   - DB 박스 서버의 값은 운영과 다르다. DB 는 `maple_routine_next`(운영 DB 를 떠서 옮긴 사본, 역할 `mapleroutine` 이 유닉스 소켓의
     peer 로 붙는다), `HOST=127.0.0.1`, `DATABASE_POOL_MAX=3`(Postgres 연결 상한 20 을 운영 서버와 나눈다. 처음 올리기의 동시 상한
     `SYNC_IMPORT_MAX_RUNS` 는 기본 2 그대로다. 풀보다 작지 않으면 서버가 뜨지 않는다), `FRIENDS_NEXON_RPS=50`,
@@ -177,7 +179,10 @@ docker run --rm -it --env-file ~/.config/maple-routine-server/db.env postgres:16
   표 `assets` 의 한 줄이 분류(`category`) · 파일 이름(`file_name`) · 확장자(`extension`)와 해시를 잇는다(앱 저장소 `ADR-099` 결정 61).
   옛 해시 파일은 지우지 않는다. 옛 목록을 받은 앱이 아직 받는 중일 수 있다. 16KB 이하의 그림을 이은 묶음(`<sha256>.pack`)도
   서버가 게임 데이터 응답을 다시 만들 때 이 디렉터리에 쓴다. 앱이 처음 켤 때 작은 그림을 이 파일 하나로 받는다(앱 저장소
-  `ADR-020` 결정 18). 옛 묶음도 지우지 않는다. 게임 데이터 표의 그림 칸은 그림 표의 `id` 를 FK 로
+  `ADR-020` 결정 18). 크롭으로 잘라 쓰는 큰 그림을 쓰는 곳 크기로 자른 그림(`<sha256>.webp`)도 같은 때 쓴다(앱 저장소 `ADR-020`
+  결정 19). 옛 묶음 · 자른 그림도 지우지 않는다. 서버는 자른 그림과 묶음의 줄을 이 디렉터리의 기록 파일 `image-cuts.json` ·
+  `asset-pack.json` 에 적어 두고, 다시 켜면 그 기록으로 다시 자르거나 묶지 않는다. 기록 파일은 지워도 된다. 지우면 다음에 켤
+  때 다시 자르고 묶어서, DB 박스에서는 켠 뒤 응답을 만드는 데 14초쯤 걸린다. 게임 데이터 표의 그림 칸은 그림 표의 `id` 를 FK 로
   가리킨다(앱 저장소 `ADR-187` 결정 3). 그래서 쓰이는 그림은 지울 수 없다. 관리 API 는 그림 id 를 받는다. 크롭은 종류와 그림
   id 로 가리키고 폭 · 가로 · 세로 위치를 숫자(%)로 받는다(앱 저장소 `ADR-099` 결정 61 · 65). 그림 여러 장을 한 번에 올릴 때는 맥에서
   `npm run build && ADMIN_AUTH=아이디:비밀번호 node dist/cli/seed-assets.js https://admin.mapleroutine.store <그림 폴더>` 이다. 관리 화면은

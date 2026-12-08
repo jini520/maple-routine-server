@@ -1,10 +1,14 @@
 import { createHash } from 'node:crypto'
 
+import { Logger } from '@nestjs/common'
+
 import type { Db } from '../../database/database.module'
 import type { AppImagesRepository } from '../app-images/app-images.repository'
 import type { AssetPacks, AssetPackView } from '../assets/asset-pack'
+import type { AssetNeeds } from '../assets/asset-uses'
 import type { AssetsRepository } from '../assets/assets.repository'
 import type { ImageCropsRepository } from '../assets/image-crops.repository'
+import type { ImageCuts } from '../assets/image-cuts'
 import type { BossDropsRepository } from '../boss-drops/boss-drops.repository'
 import type { GameRulesRepository, GameRulesSection } from '../game-rules/game-rules.repository'
 import type { BossesRepository, BossesSection } from '../bosses/bosses.repository'
@@ -41,12 +45,17 @@ function stampDb(initial: string): { db: Db; set: (stamp: string) => void } {
 }
 
 const NO_PACK = { packOf: () => Promise.resolve(null) }
+/** 자르지 않고 받은 목록을 그대로 낸다 */
+const NO_CUTS = { filesOf: (files: object[]) => Promise.resolve(files) }
 
 function service(
   bosses: { section: jest.Mock },
   db: Db = stampDb('a').db,
   packs: { packOf: AssetPacks['packOf'] } = NO_PACK,
   files: object[] = [],
+  cuts: { filesOf: jest.Mock | typeof NO_CUTS.filesOf } = NO_CUTS,
+  crops: object[] = [],
+  needs: Map<string, AssetNeeds> = new Map(),
 ): GameDataService {
   return new GameDataService(
     bosses as unknown as BossesRepository,
@@ -95,8 +104,11 @@ function service(
       cashbookCategories: [],
       cashbookItemTypes: [],
     }) as unknown as CashbookCategoriesRepository,
-    empty({ files }) as unknown as AssetsRepository,
-    empty({ crops: [] }) as unknown as ImageCropsRepository,
+    {
+      ...empty({ files }),
+      needs: jest.fn().mockResolvedValue(needs),
+    } as unknown as AssetsRepository,
+    empty({ imageCrops: crops }) as unknown as ImageCropsRepository,
     empty({ images: [] }) as unknown as AppImagesRepository,
     empty({
       items: [],
@@ -105,6 +117,7 @@ function service(
       sameItemLinks: [],
     }) as unknown as ItemsRepository,
     packs as unknown as AssetPacks,
+    cuts as unknown as ImageCuts,
     db,
   )
 }
@@ -131,7 +144,7 @@ const catalog: BossesSection = {
 }
 
 describe('GameDataService', () => {
-  it('표마다 칸 하나다. bosses 칸은 보스 리포지토리의 section 그대로이고 나머지 열여덟은 각 리포지토리의 section 이다', async () => {
+  it('표마다 칸 하나다. bosses 칸은 보스 리포지토리의 section 그대로이고 나머지 열아홉은 각 리포지토리의 section 이다', async () => {
     const bosses = { section: jest.fn().mockResolvedValue(catalog) }
 
     await expect(service(bosses).snapshot()).resolves.toEqual({
@@ -179,7 +192,7 @@ describe('GameDataService', () => {
       },
       faqs: { updatedAt: null, sheets: [], items: [] },
       assets: { updatedAt: null, files: [], pack: null },
-      imageCrops: { updatedAt: null, crops: [] },
+      imageCrops: { updatedAt: null, imageCrops: [] },
       appImages: { updatedAt: null, images: [] },
       items: { updatedAt: null, items: [], itemGroups: [], ringLevelItems: [], sameItemLinks: [] },
     })
@@ -213,6 +226,42 @@ describe('GameDataService', () => {
 
     expect(packs.packOf).toHaveBeenCalledWith(files)
     expect(snapshot.assets).toEqual({ updatedAt: null, files, pack })
+  })
+
+  // 앱은 assets 칸의 그림을 모두 받는다. 잘라 쓰기만 하는 원본을 실으면 자른 그림과 함께 원본까지 받는다.
+  it('assets 칸의 그림 목록은 크롭과 쓰는 곳으로 자른 그림을 넣은 목록이고, 묶음도 그 목록으로 만든다', async () => {
+    const files = [{ id: 'p', file: `${'a'.repeat(64)}.webp`, sizeBytes: 50_000 }]
+    const crops = [
+      {
+        type: 'boss_portrait',
+        assetId: 'p',
+        widthPercent: 120,
+        positionXPercent: 50,
+        positionYPercent: 30,
+      },
+    ]
+    const needs = new Map<string, AssetNeeds>([
+      ['p', { cutTypes: ['boss_portrait'], whole: false }],
+    ])
+    const cut = { id: 'cut:boss_portrait:p', file: `${'c'.repeat(64)}.webp`, sizeBytes: 9_000 }
+    const cuts = { filesOf: jest.fn().mockResolvedValue([cut]) }
+    const packs = { packOf: jest.fn().mockResolvedValue(null) }
+    const bosses = { section: jest.fn().mockResolvedValue(catalog) }
+
+    const snapshot = await service(
+      bosses,
+      stampDb('a').db,
+      packs,
+      files,
+      cuts,
+      crops,
+      needs,
+    ).snapshot()
+
+    expect(cuts.filesOf).toHaveBeenCalledWith(files, crops, needs)
+    expect(packs.packOf).toHaveBeenCalledWith([cut])
+    expect(snapshot.assets).toEqual({ updatedAt: null, files: [cut], pack: null })
+    expect(snapshot.imageCrops).toEqual({ updatedAt: null, imageCrops: crops })
   })
 })
 
@@ -292,5 +341,50 @@ describe('GameDataService.response', () => {
     const { body, etag } = await sut.response()
 
     expect(etag).toBe(`"${createHash('sha1').update(body).digest('hex')}"`)
+  })
+})
+
+// 다시 켠 뒤 첫 요청이 만들기를 기다리면, 그림을 다시 자르던 때 DB 박스에서 14초가 걸려 앱의 받기 시간 제한 15초에 닿았다.
+describe('GameDataService.onApplicationBootstrap', () => {
+  afterEach(() => jest.restoreAllMocks())
+
+  it('켜지면 곧바로 응답을 만들고, 만드는 사이에 온 요청은 그 만들기를 함께 기다린다', async () => {
+    let release: (value: BossesSection) => void = () => undefined
+    const bosses = {
+      section: jest.fn(
+        () =>
+          new Promise<BossesSection>((resolve) => {
+            release = resolve
+          }),
+      ),
+    }
+    const sut = service(bosses, stampDb('a').db)
+
+    sut.onApplicationBootstrap()
+    await new Promise((resolve) => setImmediate(resolve))
+    expect(bosses.section).toHaveBeenCalledTimes(1)
+
+    const request = sut.response()
+    release(catalog)
+    expect(JSON.parse((await request).body)).toMatchObject({ bosses: catalog })
+    expect(bosses.section).toHaveBeenCalledTimes(1)
+  })
+
+  it('켜면서 만들지 못하면 경고만 남기고 다음 요청이 다시 만든다', async () => {
+    const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined)
+    const bosses = {
+      section: jest
+        .fn()
+        .mockRejectedValueOnce(new Error('DB 가 아직 안 떴다'))
+        .mockResolvedValue(catalog),
+    }
+    const sut = service(bosses, stampDb('a').db)
+
+    sut.onApplicationBootstrap()
+    await new Promise((resolve) => setImmediate(resolve))
+    expect(warn).toHaveBeenCalledTimes(1)
+
+    expect(JSON.parse((await sut.response()).body)).toMatchObject({ bosses: catalog })
+    expect(bosses.section).toHaveBeenCalledTimes(2)
   })
 })

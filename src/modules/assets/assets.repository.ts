@@ -6,7 +6,7 @@ import { assets, imageCrops } from '../../database/schema'
 import { sectionUpdatedAt, touchSection } from '../game-data/sections'
 import { autoLabels } from './asset-labels'
 import { type AssetKey, storedFileName } from './asset-paths'
-import { type AssetUse, assetUses } from './asset-uses'
+import { type AssetNeeds, type AssetUse, assetNeeds, assetUses } from './asset-uses'
 
 export interface AssetFileView {
   /** 그림 표의 id. 게임 데이터 표의 그림 칸이 이 값을 든다 */
@@ -19,7 +19,7 @@ export interface AssetFileView {
   height: number
 }
 
-/** GET /v1/game-data 의 assets 칸. 앱은 sha256 이 바뀐 그림만 다시 받는다. */
+/** 그림 표의 줄 전부. 게임 데이터 응답은 이 목록에 자른 그림을 넣고 원본과 쓰는 곳 없는 그림을 뺀 것을 낸다. */
 export interface AssetsSection {
   updatedAt: string | null
   files: AssetFileView[]
@@ -54,6 +54,11 @@ export class AssetsRepository {
       updatedAt: await sectionUpdatedAt(this.db, 'assets'),
       files: (await this.rows()).map(fileView),
     }
+  }
+
+  /** 그림 id 마다 앱이 받는 모양. 게임 데이터 응답이 자른 그림을 넣고 원본과 쓰는 곳 없는 그림을 뺀다 */
+  needs(): Promise<Map<string, AssetNeeds>> {
+    return assetNeeds(this.db)
   }
 
   async adminRows(): Promise<AssetAdminRow[]> {

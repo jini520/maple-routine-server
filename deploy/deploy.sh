@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # 도커 없이 도는 박스에 서버를 올린다. 맥에서 빌드하고 박스에서는 빌드하지 않는다. 박스의 메모리가 1GB 라 빌드가 버겁다.
-# 운영에 필요한 의존성은 모두 순수 JS 라 맥에서 받은 node_modules 를 그대로 올린다.
+# 맥에서 받은 node_modules 를 그대로 올린다. 그림을 자르는 sharp 만 네이티브 파일이 플랫폼마다 달라서, 박스의 플랫폼
+# (linux · x64 · glibc)을 주어 받는다. 맥의 것을 올리면 서버가 sharp 를 불러오다 멈춘다.
 #
 # 쓰는 법(저장소 맨 위에서): deploy/deploy.sh ubuntu@152.69.225.126
 # 박스에는 README 의 `도커 없이 돌리기` 로 사용자 · 폴더 · 환경 파일 · systemd 유닛이 먼저 있어야 한다.
@@ -19,7 +20,7 @@ npm run build
 cp -R dist package.json package-lock.json "$STAGE"/
 mkdir -p "$STAGE/src/database"
 cp -R src/database/migrations "$STAGE/src/database/"
-(cd "$STAGE" && npm ci --omit=dev --ignore-scripts --no-audit --no-fund --loglevel=error)
+(cd "$STAGE" && npm ci --omit=dev --ignore-scripts --os=linux --cpu=x64 --libc=glibc --no-audit --no-fund --loglevel=error)
 
 rsync -az --delete "$STAGE"/ "$TARGET:/tmp/maple-routine-server-$SHA/"
 

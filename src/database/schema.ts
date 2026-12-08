@@ -1164,7 +1164,7 @@ export const contents = pgTable(
     /** 카드 그림. 지도 배경과 보스 초상 중 하나다. */
     backgroundMapAssetId: uuid('background_map_asset_id').references(() => assets.id),
     backgroundPortraitAssetId: uuid('background_portrait_asset_id').references(() => assets.id),
-    /** 카드의 지역 아이콘. 지도 배경이 있는 카드가 그 옆에 세운다. */
+    /** 지역 아이콘. 카드 이름 앞과 공유 컨텐츠 · 남은 스케줄 줄 앞에 선다. 비면 줄 앞은 배경 초상의 원형 아이콘이다. */
     regionIconAssetId: uuid('region_icon_asset_id').references(() => assets.id),
     /** 컨텐츠가 참고 태그를 덮는 글자. */
     countTag: text('count_tag'),

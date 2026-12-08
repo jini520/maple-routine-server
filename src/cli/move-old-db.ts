@@ -9,7 +9,7 @@
  */
 import { randomUUID } from 'node:crypto'
 
-import { and, eq, getTableName, isNotNull, sql } from 'drizzle-orm'
+import { and, eq, getTableName, inArray, isNotNull, sql } from 'drizzle-orm'
 import { drizzle, type NodePgDatabase } from 'drizzle-orm/node-postgres'
 import type { PgTable } from 'drizzle-orm/pg-core'
 import { Pool } from 'pg'
@@ -104,6 +104,9 @@ export class UnmovedRecords extends Error {}
 
 /** 옮긴 뒤 새 DB 의 줄 수가 옛 DB 에서 센 수와 다르다. message 가 그 표들과 두 수다. */
 export class MovedCountMismatch extends Error {}
+
+/** 옛 DB 에 채울 에픽 던전 지역 아이콘 그림이 없다. message 가 `컨텐츠 key · 그림 경로` 다. */
+export class MissingRegionIcon extends Error {}
 
 /** 2026-11-17 운영에 줄이 없어 옮기지 않는 옛 기록 표. 1.0.14 까지의 앱이 올리지 않는 표다. */
 const EMPTY_OLD_RECORD_TABLES = [
@@ -1110,16 +1113,41 @@ const BOTH_CONTENTS = ['weekly_quest_faithful_investigation_reward', 'monster_pa
 const COUNT_CONTENTS = ['guild_weekly_mission_points']
 
 /**
+ * 에픽 던전 줄의 지역 아이콘 그림 경로. 운영 관리 화면에 이 칸이 없고 저장할 때 지도 배경의 이름으로 채워서, 지도가 없는 에픽
+ * 던전은 옛 DB 에서 늘 비어 있다. 새 DB 에만 넣은 값이 다시 옮길 때 비지 않게 옮기면서 채운다.
+ */
+const EPIC_DUNGEON_REGION_ICONS: Readonly<Record<string, string>> = {
+  epic_dungeon_high_mountain: 'maps/icons/highMountain.png',
+  epic_dungeon_angler_company: 'maps/icons/anglerCompany.png',
+  epic_dungeon_nightmare_paradise: 'maps/icons/nightmareParadise.png',
+  epic_dungeon_aurum_regis: 'maps/icons/aurumRegis.webp',
+}
+
+/**
  * 컨텐츠 표 둘의 새 줄. 줄 id 는 그대로다. 완료 조건은 지금 앱이 컨텐츠 key 와 분류로 가르던 것을 표에 적는다. 표에 적힌 key 가
  * 아니면 넥슨 type 으로 정해, 전환 전에 생긴 새 컨텐츠도 정해진다. 최대 횟수는 횟수로 세는 줄에만 남기고, 넥슨 오류를 덮던 값이
  * 있으면 그 값을 쓴다. 공유 줄의 짧은 이름 자리에는 공유 위젯의 글자를 적는다. 공유 줄의 지금 짧은 이름은 그리는 곳이 없다.
+ * 비어 있는 에픽 던전 지역 아이콘은 `EPIC_DUNGEON_REGION_ICONS` 로 채운다.
  */
 async function contentRows(oldDb: OldDb) {
-  const [categories, rows] = await Promise.all([
+  const [categories, rows, icons] = await Promise.all([
     oldDb.select().from(oldSchema.contentCategories),
     oldDb.select().from(oldSchema.contents),
+    oldDb
+      .select({ id: oldSchema.assets.id, path: oldSchema.assets.path })
+      .from(oldSchema.assets)
+      .where(inArray(oldSchema.assets.path, Object.values(EPIC_DUNGEON_REGION_ICONS))),
   ])
   const categoryKey = new Map(categories.map((c) => [c.id, c.key]))
+  const iconIdOf = new Map(icons.map((i) => [i.path, i.id]))
+  // 옛 DB 에 값이 있으면 운영자가 고른 것이라 그 값을 둔다.
+  const regionIconOf = (c: (typeof rows)[number]): string | null => {
+    const path = EPIC_DUNGEON_REGION_ICONS[c.key]
+    if (c.regionIconAssetId !== null || path === undefined) return c.regionIconAssetId
+    const id = iconIdOf.get(path)
+    if (id === undefined) throw new MissingRegionIcon(`${c.key} · ${path}`)
+    return id
+  }
   const checkTypeOf = (
     c: (typeof rows)[number],
   ): (typeof schema.contentCheckTypeEnum.enumValues)[number] => {
@@ -1152,7 +1180,7 @@ async function contentRows(oldDb: OldDb) {
         shortName: c.shareScope === 'character' ? c.shortName : (c.sharedShortName ?? c.shortName),
         backgroundMapAssetId: c.backgroundMapAssetId,
         backgroundPortraitAssetId: c.backgroundPortraitAssetId,
-        regionIconAssetId: c.regionIconAssetId,
+        regionIconAssetId: regionIconOf(c),
         countTag: c.countTag,
         type: c.type,
         checkType,

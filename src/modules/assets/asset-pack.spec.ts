@@ -125,4 +125,61 @@ describe('AssetPacks', () => {
     expect(second).toEqual(first)
     expect(read).toHaveBeenCalledTimes(1)
   })
+
+  // 다시 켤 때마다 묶을 파일 1,468장을 다시 읽으면 첫 응답이 그만큼 늦다.
+  it('다시 켜도 기록한 묶음을 해시로 확인해 쓰고 묶을 파일을 다시 읽지 않는다', async () => {
+    const a = await put(dir, 'a', Buffer.from('small-a'))
+    const b = await put(dir, 'b', Buffer.from('small-b'))
+    const first = await packs.packOf([a, b])
+    const store = (packs as unknown as { store: AssetStore }).store
+
+    const read = jest.spyOn(store, 'read')
+    const write = jest.spyOn(store, 'write')
+    const writeRecord = jest.spyOn(store, 'writeRecord')
+    const restarted = await new AssetPacks(store).packOf([a, b])
+
+    expect(restarted).toEqual(first)
+    expect(read.mock.calls).toEqual([[first!.file]])
+    expect(write).not.toHaveBeenCalled()
+    expect(writeRecord).not.toHaveBeenCalled()
+  })
+
+  it('기록한 묶음 파일이 없거나 바뀌었거나 묶을 목록이 다르면 다시 묶고 기록을 바꾼다', async () => {
+    const a = await put(dir, 'a', Buffer.from('small-a'))
+    const b = await put(dir, 'b', Buffer.from('small-b'))
+    const store = (packs as unknown as { store: AssetStore }).store
+    const first = await packs.packOf([a, b])
+    await rm(join(dir, first!.file))
+
+    const rebuilt = await new AssetPacks(store).packOf([a, b])
+    expect(rebuilt).toEqual(first)
+    expect(sha(await readFile(join(dir, first!.file)))).toBe(first!.sha256)
+
+    await writeFile(join(dir, first!.file), Buffer.from('바뀐 묶음'))
+    await expect(new AssetPacks(store).packOf([a, b])).resolves.toEqual(first)
+    expect(sha(await readFile(join(dir, first!.file)))).toBe(first!.sha256)
+
+    const onlyA = await new AssetPacks(store).packOf([a])
+    expect(onlyA?.count).toBe(1)
+    const read = jest.spyOn(store, 'read')
+    await expect(new AssetPacks(store).packOf([a])).resolves.toEqual(onlyA)
+    expect(read.mock.calls).toEqual([[onlyA!.file]])
+  })
+
+  // 기록은 다시 켠 뒤를 빠르게 할 뿐이다. 기록 때문에 응답이 실패하면 처음 켠 앱이 잠금 화면을 넘지 못한다.
+  it('기록 파일이 깨졌거나 기록을 쓰지 못해도 묶음을 내고 경고한다', async () => {
+    const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined)
+    const a = await put(dir, 'a', Buffer.from('small-a'))
+    const store = (packs as unknown as { store: AssetStore }).store
+    await writeFile(join(dir, 'asset-pack.json'), '{ 깨진')
+    jest
+      .spyOn(store, 'writeRecord')
+      .mockRejectedValueOnce(Object.assign(new Error('ENOSPC'), { code: 'ENOSPC' }))
+
+    const view = await packs.packOf([a])
+
+    expect(view?.count).toBe(1)
+    // 깨진 기록 하나 · 쓰지 못한 기록 하나
+    expect(warn).toHaveBeenCalledTimes(2)
+  })
 })

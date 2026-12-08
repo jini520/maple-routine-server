@@ -204,8 +204,96 @@ describe('ImageCuts', () => {
     expect(read).not.toHaveBeenCalled()
     expect(second).toEqual(first)
 
-    const again = await new ImageCuts(store).filesOf([portrait], crops, needs)
-    expect(again).toEqual(first)
+    // 기록 파일이 없는 다른 디렉터리에서 처음부터 자른다.
+    const otherDir = await mkdtemp(join(tmpdir(), 'cuts-'))
+    try {
+      const otherStore = new AssetStore({ get: () => otherDir } as unknown as ConfigService<
+        Env,
+        true
+      >)
+      await writeFile(join(otherDir, portrait.file), await readFile(join(dir, portrait.file)))
+      const again = await new ImageCuts(otherStore).filesOf([portrait], crops, needs)
+      expect(again).toEqual(first)
+    } finally {
+      await rm(otherDir, { recursive: true, force: true })
+    }
+  })
+
+  // 다시 켤 때마다 모두 다시 자르면 DB 박스에서 첫 응답이 14초 걸려 앱의 받기 시간 제한 15초에 닿았다.
+  it('다시 켜도 기록 파일의 자른 그림을 해시로 확인해 쓰고 다시 자르지 않는다', async () => {
+    const portrait = await put(dir, 'p', await paint(778, 556, (x, y) => [x % 256, y % 256, 128]))
+    const crops = [crop('boss_portrait', 'p', 120, 40, 30)]
+    const needs = new Map([['p', PORTRAIT]])
+    const first = await cuts.filesOf([portrait], crops, needs)
+    const record = await readFile(join(dir, 'image-cuts.json'), 'utf8')
+
+    const write = jest.spyOn(store, 'write')
+    const writeRecord = jest.spyOn(store, 'writeRecord')
+    const read = jest.spyOn(store, 'read')
+    const restarted = await new ImageCuts(store).filesOf([portrait], crops, needs)
+
+    expect(restarted).toEqual(first)
+    expect(write).not.toHaveBeenCalled()
+    expect(writeRecord).not.toHaveBeenCalled()
+    // 원본은 읽지 않고 자른 그림 둘만 읽는다.
+    expect(read.mock.calls.map(([name]) => name).sort()).toEqual(
+      first.map((file) => file.file).sort(),
+    )
+    expect(await readFile(join(dir, 'image-cuts.json'), 'utf8')).toBe(record)
+  })
+
+  it('기록의 자른 그림 파일이 없거나 바뀌었으면 다시 잘라 같은 그림을 둔다', async () => {
+    const portrait = await put(dir, 'p', await paint(778, 556, (x, y) => [x % 256, y % 256, 128]))
+    const crops = [crop('boss_portrait', 'p', 120, 40, 30)]
+    const needs = new Map([['p', PORTRAIT]])
+    const [card, icon] = await cuts.filesOf([portrait], crops, needs)
+    await rm(join(dir, card?.file ?? ''))
+    await writeFile(join(dir, icon?.file ?? ''), Buffer.from('바뀐 파일'))
+
+    const write = jest.spyOn(store, 'write')
+    const restarted = await new ImageCuts(store).filesOf([portrait], crops, needs)
+
+    expect(restarted).toEqual([card, icon])
+    expect(write).toHaveBeenCalledTimes(2)
+    const cardBytes = await readFile(join(dir, card?.file ?? ''))
+    expect(sha(cardBytes)).toBe(card?.sha256)
+  })
+
+  it('목록에서 빠진 짝은 기록에서도 빠진다', async () => {
+    const portrait = await put(dir, 'p', await paint(400, 200, () => BLUE))
+    const map = await put(dir, 'm', await paint(400, 200, () => RED))
+    await cuts.filesOf(
+      [portrait, map],
+      [],
+      new Map([
+        ['p', PORTRAIT],
+        ['m', MAP],
+      ]),
+    )
+
+    await cuts.filesOf([map], [], new Map([['m', MAP]]))
+
+    const record = await readFile(join(dir, 'image-cuts.json'), 'utf8')
+    expect(record).toContain(map.sha256)
+    expect(record).not.toContain(portrait.sha256)
+  })
+
+  // 기록 파일은 다시 켠 뒤를 빠르게 할 뿐이다. 기록 때문에 응답이 실패하면 처음 켠 앱이 잠금 화면을 넘지 못한다.
+  it('기록 파일이 깨졌으면 새로 자르고, 기록을 쓰지 못해도 자른 목록을 내고 경고한다', async () => {
+    const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined)
+    const map = await put(dir, 'm', await paint(400, 200, () => RED))
+    const needs = new Map([['m', MAP]])
+    await writeFile(join(dir, 'image-cuts.json'), '{ 깨진')
+    jest
+      .spyOn(store, 'writeRecord')
+      .mockRejectedValueOnce(Object.assign(new Error('ENOSPC'), { code: 'ENOSPC' }))
+
+    const files = await cuts.filesOf([map], [], needs)
+
+    expect(files.map((f) => f.id)).toEqual(['cut:daily_quest_region:m'])
+    // 깨진 기록 하나 · 쓰지 못한 기록 하나
+    expect(warn).toHaveBeenCalledTimes(2)
+    await expect(new ImageCuts(store).filesOf([map], [], needs)).resolves.toEqual(files)
   })
 
   it('크롭을 고치면 다시 자른다', async () => {

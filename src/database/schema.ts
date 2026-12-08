@@ -114,6 +114,11 @@ export const nexonAccounts = pgTable(
     uidHash: text('uid_hash').unique(),
     /** 다른 사람에게 알려 줄 추천인 코드. 로그인 계정에만 있다. */
     referralCode: text('referral_code').unique(),
+    /**
+     * 서버 전환 때 옛 DB 에서 옮긴 계정 줄인지. 옛 DB 의 계정은 모두 앱이 만들어, 추적 캐릭터 줄이 없으면 휴대폰이 아직 처음
+     * 동기화를 하지 않은 것이다. 웹이 그 사람에게 휴대폰에서 먼저 올리라고 안내한다. 줄을 합치면 하나라도 참이면 참이다.
+     */
+    isFromOldDb: boolean('is_from_old_db').notNull().default(false),
     createdAt: timestamptz('created_at').notNull().defaultNow(),
     updatedAt: timestamptz('updated_at').notNull().defaultNow(),
   },

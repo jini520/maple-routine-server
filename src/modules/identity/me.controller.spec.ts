@@ -22,7 +22,7 @@ describe('MeController', () => {
     deletionRequestedAt: jest.fn(),
     findLoginAccount: jest.fn().mockResolvedValue({ nexonAccountId: 'a1' }),
   }
-  const accounts = { reportMapleIds: jest.fn() }
+  const accounts = { reportMapleIds: jest.fn(), waitsForFirstSync: jest.fn() }
   const bearer = { authorization: 'Bearer S' }
 
   beforeAll(async () => {
@@ -48,6 +48,7 @@ describe('MeController', () => {
     users.cancelDeletion.mockReset().mockResolvedValue(undefined)
     users.deletionRequestedAt.mockReset().mockResolvedValue(null)
     accounts.reportMapleIds.mockReset().mockResolvedValue([M1, M2])
+    accounts.waitsForFirstSync.mockReset().mockResolvedValue(true)
   })
 
   it('신원이 없으면 401 이고 아무것도 안 적는다', async () => {
@@ -119,6 +120,30 @@ describe('MeController', () => {
     })
 
     expect(res.statusCode).toBe(404)
+  })
+
+  describe('GET /v1/me/first-sync', () => {
+    // 웹이 키로 로그인하면 메인 키의 메이플 ID 해시로 온다. 휴대폰이 올리는 추적 캐릭터도 그 해시로 찾은 계정에 붙는다.
+    it('메이플 ID 해시로 오면 그 해시로 찾은 넥슨 계정이 기다리는지 답한다', async () => {
+      users.upsertByMapleId.mockResolvedValue({ id: 'u2', nexonAccountId: 'a2' })
+
+      const res = await app.inject({
+        method: 'GET',
+        url: '/v1/me/first-sync',
+        headers: { 'x-maple-id-hash': 'cd'.repeat(32) },
+      })
+
+      expect(res.statusCode).toBe(200)
+      expect(res.json()).toEqual({ waiting: true })
+      expect(accounts.waitsForFirstSync).toHaveBeenCalledWith('a2')
+    })
+
+    it('신원이 없으면 401 이고 묻지 않는다', async () => {
+      const res = await app.inject({ method: 'GET', url: '/v1/me/first-sync' })
+
+      expect(res.statusCode).toBe(401)
+      expect(accounts.waitsForFirstSync).not.toHaveBeenCalled()
+    })
   })
 
   describe('PUT /v1/me/maple-ids', () => {

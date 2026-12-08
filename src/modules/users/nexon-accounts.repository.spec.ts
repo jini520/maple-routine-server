@@ -500,6 +500,81 @@ describeDb('NexonAccountsRepository', () => {
     })
   })
 
+  describe('처음 동기화 기다림', () => {
+    async function markFromOldDb(nexonAccountId: string, isFromOldDb = true): Promise<void> {
+      await db
+        .update(nexonAccounts)
+        .set({ isFromOldDb })
+        .where(eq(nexonAccounts.id, nexonAccountId))
+    }
+
+    async function isFromOldDbOf(nexonAccountId: string): Promise<boolean | undefined> {
+      const [row] = await db
+        .select({ isFromOldDb: nexonAccounts.isFromOldDb })
+        .from(nexonAccounts)
+        .where(eq(nexonAccounts.id, nexonAccountId))
+      return row?.isFromOldDb
+    }
+
+    // 1.0.14 앱은 추적 캐릭터를 하나 이상 골라야 열려, 휴대폰의 처음 올리기에는 늘 추적 캐릭터가 있다.
+    it('옛 DB 계정이고 추적 캐릭터 줄이 지운 줄까지 없을 때만 기다린다', async () => {
+      const moved = await users$.upsertByNexonUid('uid-old')
+      const fresh = await users$.upsertByNexonUid('uid-new')
+      await markFromOldDb(moved.nexonAccountId)
+
+      await expect(repo.waitsForFirstSync(moved.nexonAccountId)).resolves.toBe(true)
+      await expect(repo.waitsForFirstSync(fresh.nexonAccountId)).resolves.toBe(false)
+
+      await repo.reportMapleIds(moved.nexonAccountId, ['m1'])
+      const [character] = await db
+        .insert(characters)
+        .values({ mapleId: (await mapleIdRowOf('m1')) ?? '', ocid: 'o1' })
+        .returning({ id: characters.id })
+      await db.insert(trackedCharacters).values({
+        nexonAccountId: moved.nexonAccountId,
+        characterId: character?.id ?? '',
+        sortOrder: 0,
+        isRepresentative: false,
+        deletedAt: new Date('2026-12-08T00:00:00Z'),
+      })
+
+      // 휴대폰이 한 번이라도 올렸으면 그 뒤에 지웠어도 기다리지 않는다.
+      await expect(repo.waitsForFirstSync(moved.nexonAccountId)).resolves.toBe(false)
+    })
+
+    // 키로만 쓰던 옛 계정 줄이 웹의 넥슨 로그인 줄로 합쳐져도 안내가 이어진다.
+    it('합칠 때 둘 가운데 하나라도 옛 DB 계정이면 남는 줄이 옛 DB 계정이다', async () => {
+      const key = await users$.upsertByMapleId('m1')
+      await markFromOldDb(key.nexonAccountId)
+      const login = await users$.upsertByNexonUid('uid-1')
+
+      await repo.reportMapleIds(login.nexonAccountId, ['m1'])
+
+      expect(await accountIds()).toEqual([login.nexonAccountId])
+      expect(await isFromOldDbOf(login.nexonAccountId)).toBe(true)
+
+      const older = await users$.upsertByMapleId('m2')
+      await backdate(older.nexonAccountId, '2026-10-01T00:00:00Z')
+      const newer = await users$.upsertByMapleId('m3')
+      await markFromOldDb(newer.nexonAccountId)
+
+      await repo.reportMapleIds(newer.nexonAccountId, ['m2', 'm3'])
+
+      expect(await holderOf('m3')).toBe(older.nexonAccountId)
+      expect(await isFromOldDbOf(older.nexonAccountId)).toBe(true)
+    })
+
+    it('둘 다 옛 DB 계정이 아니면 합친 줄도 아니다', async () => {
+      const older = await users$.upsertByMapleId('m2')
+      await backdate(older.nexonAccountId, '2026-10-01T00:00:00Z')
+      const newer = await users$.upsertByMapleId('m3')
+
+      await repo.reportMapleIds(newer.nexonAccountId, ['m2', 'm3'])
+
+      expect(await isFromOldDbOf(older.nexonAccountId)).toBe(false)
+    })
+  })
+
   describe('부계정', () => {
     it('처음 보는 메이플 ID 는 사람 · 계정 줄을 만들어 메이플 ID 를 적고 로그인에 잇는다', async () => {
       const login = await users$.upsertByNexonUid('uid-1')

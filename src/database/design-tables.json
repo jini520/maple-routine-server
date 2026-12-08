@@ -4111,6 +4111,13 @@
      "references": null,
      "nullable": true,
      "was": null
+    },
+    {
+     "name": "is_from_old_db",
+     "type": "boolean",
+     "references": null,
+     "nullable": false,
+     "was": null
     }
    ]
   },

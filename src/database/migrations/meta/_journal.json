@@ -512,6 +512,13 @@
       "when": 1796097668232,
       "tag": "0072_notice_thumbnail",
       "breakpoints": true
+    },
+    {
+      "idx": 73,
+      "version": "7",
+      "when": 1796702537807,
+      "tag": "0073_nexon_account_from_old_db",
+      "breakpoints": true
     }
   ]
 }

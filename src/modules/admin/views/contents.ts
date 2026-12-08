@@ -103,7 +103,7 @@ export const CONTENTS_HTML = page(
     grid.appendChild(field('끝', '지우지 않고 여기로 닫는다', until));
     grid.appendChild(field('지도 배경', '지도 분류의 그림. 초상과 함께 못 든다', pickerField(['map'], backgroundMap)));
     grid.appendChild(field('보스 초상', '에픽던전. 지도와 함께 못 든다', pickerField(['boss'], backgroundPortrait)));
-    grid.appendChild(field('지역 아이콘', '지도 배경이 있는 카드가 옆에 세운다', pickerField(['map_icon'], regionIcon)));
+    grid.appendChild(field('지역 아이콘', '카드 이름 앞 · 공유 위젯과 남은 스케줄 줄 앞. 비면 초상', pickerField(['map_icon'], regionIcon)));
     form.appendChild(grid);
     var go = button(c ? '저장' : '컨텐츠 추가', 'btn'); form.appendChild(go);
     var d = openForm(c ? c.name + ' 고치기' : (cycle === 'daily' ? '일간' : '주간') + ' 컨텐츠 추가', form); d.classList.add('mid');

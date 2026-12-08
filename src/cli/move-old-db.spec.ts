@@ -18,6 +18,7 @@ import {
   moveOldDb,
   MovedCountMismatch,
   UnknownCropValue,
+  MissingRegionIcon,
   SharedCoreMismatch,
   SwappedDatabases,
   UnknownAssetPath,
@@ -738,6 +739,7 @@ describeDb('moveOldDb', () => {
       .returning({ id: oldSchema.contentCategories.id, key: oldSchema.contentCategories.key })
     const cat = Object.fromEntries(cats.map((c) => [c.key, c.id])) as Record<string, string>
     const map = await insertOldAsset('maps/monsterPark.webp')
+    const highMountainIcon = await insertOldAsset('maps/icons/highMountain.png')
     const rows = await oldDb
       .insert(oldSchema.contents)
       .values([
@@ -825,8 +827,75 @@ describeDb('moveOldDb', () => {
       shortName: '하이마운틴',
       validFrom: '2026-09-17',
       validUntil: null,
+      regionIconAssetId: highMountainIcon,
     })
     expect(moved.find((c) => c.key === 'mu_lung_dojo')?.shortName).toBe('mu_lung_dojo 짧은')
+  })
+
+  // 운영 관리 화면에는 지역 아이콘 칸이 없고 저장할 때 지도 이름으로 채워, 지도가 없는 에픽 던전은 옛 DB 에서 늘 비어 있다.
+  it('컨텐츠: 비어 있는 에픽 던전 지역 아이콘은 그 지역의 아이콘으로 채우고, 옛 DB 에 값이 있으면 그 값을 둔다', async () => {
+    const [category] = await oldDb
+      .insert(oldSchema.contentCategories)
+      .values({ key: 'epic_dungeon', name: '에픽 던전', sortOrder: 0 })
+      .returning({ id: oldSchema.contentCategories.id })
+    const categoryId = category?.id ?? ''
+    const icons = {
+      highMountain: await insertOldAsset('maps/icons/highMountain.png'),
+      anglerCompany: await insertOldAsset('maps/icons/anglerCompany.png'),
+      nightmareParadise: await insertOldAsset('maps/icons/nightmareParadise.png'),
+      aurumRegis: await insertOldAsset('maps/icons/aurumRegis.webp'),
+      // 확장자만 다른 그림이 있어도 정한 확장자의 그림이다.
+      aurumRegisPng: await insertOldAsset('maps/icons/aurumRegis.png'),
+      chosen: await insertOldAsset('maps/icons/arcana.png'),
+    }
+    const epic = (key: string, over: Partial<typeof oldSchema.contents.$inferInsert> = {}) =>
+      oldContent(key, categoryId, {
+        type: 'contents',
+        maxCount: 5,
+        shareScope: 'account',
+        sharedShortName: key,
+        ...over,
+      })
+    await oldDb
+      .insert(oldSchema.contents)
+      .values([
+        epic('epic_dungeon_high_mountain'),
+        epic('epic_dungeon_angler_company'),
+        epic('epic_dungeon_nightmare_paradise', { regionIconAssetId: icons.chosen }),
+        epic('epic_dungeon_aurum_regis'),
+        epic('epic_dungeon_made_up'),
+      ])
+
+    await moveOldDb(oldDb, newDb)
+    const moved = await newDb.select().from(schema.contents)
+    expect(Object.fromEntries(moved.map((c) => [c.key, c.regionIconAssetId]))).toEqual({
+      epic_dungeon_high_mountain: icons.highMountain,
+      epic_dungeon_angler_company: icons.anglerCompany,
+      epic_dungeon_nightmare_paradise: icons.chosen,
+      epic_dungeon_aurum_regis: icons.aurumRegis,
+      epic_dungeon_made_up: null,
+    })
+  })
+
+  it('컨텐츠: 채울 에픽 던전 지역 아이콘이 옛 DB 에 없으면 그 경로를 알리고 아무것도 옮기지 않는다', async () => {
+    const [category] = await oldDb
+      .insert(oldSchema.contentCategories)
+      .values({ key: 'epic_dungeon', name: '에픽 던전', sortOrder: 0 })
+      .returning({ id: oldSchema.contentCategories.id })
+    await insertOldAsset('maps/icons/aurumRegis.png')
+    await oldDb.insert(oldSchema.contents).values(
+      oldContent('epic_dungeon_aurum_regis', category?.id ?? '', {
+        type: 'contents',
+        maxCount: 5,
+        shareScope: 'account',
+        sharedShortName: '아우룸레기스',
+      }),
+    )
+
+    await expect(moveOldDb(oldDb, newDb)).rejects.toThrow(
+      new MissingRegionIcon('epic_dungeon_aurum_regis · maps/icons/aurumRegis.webp'),
+    )
+    expect(await newDb.select().from(schema.contents)).toEqual([])
   })
 
   it('가계부 기준 표: 줄 id 를 두고 칸을 새 이름으로 옮기며, 타일의 그림 두 칸을 한 칸으로 합치고 항목의 줄인 이름은 버린다. 재화 `point` 는 `maple_point` 가 된다', async () => {

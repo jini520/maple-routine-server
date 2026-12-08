@@ -3,7 +3,12 @@ import { and, eq, inArray } from 'drizzle-orm'
 
 import { ERROR_CODES, type SubAccountRejection } from '../../common/error-codes'
 import { DB, type Db } from '../../database/database.module'
-import { mapleIds, nexonAccounts, subAccountRegistrations, trackedCharacters } from '../../database/schema'
+import {
+  mapleIds,
+  nexonAccounts,
+  subAccountRegistrations,
+  trackedCharacters,
+} from '../../database/schema'
 import {
   addMapleIds,
   findOrCreateMapleIdAccount,

@@ -502,7 +502,10 @@ describeDb('NexonAccountsRepository', () => {
 
   describe('처음 동기화 기다림', () => {
     async function markFromOldDb(nexonAccountId: string, isFromOldDb = true): Promise<void> {
-      await db.update(nexonAccounts).set({ isFromOldDb }).where(eq(nexonAccounts.id, nexonAccountId))
+      await db
+        .update(nexonAccounts)
+        .set({ isFromOldDb })
+        .where(eq(nexonAccounts.id, nexonAccountId))
     }
 
     async function isFromOldDbOf(nexonAccountId: string): Promise<boolean | undefined> {

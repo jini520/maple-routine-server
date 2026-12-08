@@ -1348,7 +1348,11 @@ describeDb('moveOldDb', () => {
       ]),
     )
     // 웹이 휴대폰의 처음 올리기를 기다리라고 안내할 사람을 이 표시로 가린다.
-    expect((await newDb.select().from(schema.nexonAccounts)).map((a) => a.isFromOldDb)).toEqual([true, true, true])
+    expect((await newDb.select().from(schema.nexonAccounts)).map((a) => a.isFromOldDb)).toEqual([
+      true,
+      true,
+      true,
+    ])
     expect(await newDb.select().from(schema.mapleIds)).toEqual(
       expect.arrayContaining([
         expect.objectContaining({ id: maple.id, nexonAccountId: loginAccount.id, hash: 'm1' }),

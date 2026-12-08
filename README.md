@@ -69,7 +69,7 @@ docker save maple-routine-server:prod | gzip > ~/maple-routine-server-image.tar.
 scp ~/maple-routine-server-image.tar.gz ubuntu@158.179.175.230:~/
 rsync -az --delete --exclude node_modules --exclude dist --exclude legacy --exclude .git --exclude .claude ./ ubuntu@158.179.175.230:~/maple-routine-server/
 
-# 앱 박스에서. 여기부터는 한국 시각 3 ~ 7시에 한다(아래 배포 규칙)
+# 앱 박스에서. 여기부터 재시작이 끝날 때까지 요청이 끊긴다(아래 배포 규칙)
 docker tag maple-routine-server:prod maple-routine-server:prev   # 되돌릴 이미지
 gunzip -c ~/maple-routine-server-image.tar.gz | docker load
 cd ~/maple-routine-server
@@ -163,16 +163,19 @@ docker run --rm -it --env-file ~/.config/maple-routine-server/db.env postgres:16
     `createdb -O mapleroutine maple_routine_next`, 환경 파일, 유닛 · nginx 사이트, 첫 `deploy.sh`, 옮기기 순서다. 방화벽(앱 박스에서
     오는 8080 만)은 DB 박스 iptables 와 오라클 보안 목록 둘 다 열어야 한다.
 
-- **배포 규칙. 빌드는 맥에서, 재시작은 한국 시각 3 ~ 7시에 한다**(2026-11-06 사용자 지정). 배포하는 동안 사용자가 기능을 못 쓸 수 있어서다.
+- **배포 규칙. 빌드는 맥에서 하고, 배포가 필요한 고침은 머지되면 묻지 않고 바로 배포한다**(2026-11-06 · 2026-12-08 사용자 지정,
+  앱 저장소 `ADR-188` 결정 20). 배포하는 동안 사용자가 기능을 못 쓸 수 있어서, 끊긴 시간(재시작부터 `/healthz` 가 다시 답할
+  때까지)과 그동안의 502 · 500 수를 보고에 적는다.
   - 앱 박스는 메모리 952MB · CPU 2 다. 2026-11-06 에 박스에서 `docker compose build` 를 돌리자 10분 넘게 부하가 5.4 까지 오르고
     남은 메모리가 66MB 로 줄어 스왑을 썼다. 그동안 사용 중인 요청이 느려진다. 그래서 박스에서는 이미지를 받기만 한다.
   - `git archive` 로 커밋된 파일만 빌드 맥락에 보낸다. 체크아웃을 그대로 보내면 `.claude/worktrees/` 의 `node_modules` 까지 실린다.
     맥은 arm64 라 `--platform linux/amd64` 로 에뮬레이션해 빌드한다.
-  - `docker compose up -d --no-build` 의 재시작 동안 15초쯤 요청이 502 로 떨어진다(2026-11-06 실측 17건). 앱은 서버 없이도 돌지만
-    그 사이 보낸 사용 로그 묶음은 사라지고 로그인 · 프렌즈 조회가 실패한다. 그래서 사용자가 가장 적은 새벽에 한다.
-    nginx 로그의 결산 요청을 시간마다 세면 3 ~ 7시가 가장 적고 5 ~ 6시가 바닥이다.
-  - `docker load` 도 새벽에 한다. 2026-11-06 저녁에 불러오기가 2분 18초 동안 디스크를 쓰는 끝 무렵에 `/v1/game-data` ·
-    `/v1/notices` 가 500 으로 떨어졌다. 그날 `/v1` 의 500 은 박스 빌드 중 한 건과 이 두 건뿐이었다.
+  - `docker compose up -d --no-build` 의 재시작 동안 15 ~ 25초쯤 요청이 502 로 떨어진다(2026-11-06 실측 17건, 2026-11-20 실측
+    24초 · 20건). 앱은 서버 없이도 돌지만 그 사이 보낸 사용 로그 묶음은 사라지고 로그인 · 프렌즈 조회가 실패한다. 그래도
+    시각을 고르지 않고 바로 하는 것은 머지된 고침을 사용자가 기다리지 않게 하려는 것이다. 사용자가 시각을 정해 주면 그 시각에
+    한다.
+  - `docker load` 동안에도 요청이 실패할 수 있다. 2026-11-06 저녁에 불러오기가 2분 18초 동안 디스크를 쓰는 끝 무렵에
+    `/v1/game-data` · `/v1/notices` 가 500 으로 떨어졌다. 그날 `/v1` 의 500 은 박스 빌드 중 한 건과 이 두 건뿐이었다.
   - 무중단 전환(새 컨테이너를 옆에 띄우고 nginx 를 넘기는 것)은 아직 안 한다. 공지 폴러 같은 예약 작업이 두 컨테이너에서
     함께 돌면 알림이 두 번 나간다. 예약 작업을 한쪽에서만 돌게 막은 뒤에야 할 수 있다.
 - **그림은 `/images` 에서 올린다**(앱 저장소 `ADR-103`). 파일은 `/srv/maple-routine-assets/` 에 내용 해시 이름으로 쌓이고,

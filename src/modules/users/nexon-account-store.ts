@@ -70,12 +70,12 @@ export async function findOrCreateMapleIdAccount(tx: Tx, mapleId: string): Promi
 
 /**
  * 같은 넥슨 ID 인 두 줄을 into 하나로 합친다. 메이플 ID · 부계정 등록 · 강화 이상 보고와 넥슨 계정에 붙는 기록을 옮기고 from
- * 을 지운다. 지우는 from 을 가리키는 줄은 함께 지워지므로 지우기 전에 옮겨야 한다. 캐릭터와 그 기록은 메이플 ID 를 가리키므로
+ * 을 지운다. 둘 가운데 하나라도 옛 DB 계정이면 into 도 옛 DB 계정이다. 지우는 from 을 가리키는 줄은 함께 지워지므로 지우기 전에 옮겨야 한다. 캐릭터와 그 기록은 메이플 ID 를 가리키므로
  * 메이플 ID 를 따라 옮겨진다. from 의 사람에게 다른 줄이 없으면 그 사람의 옛 기록을 into 의 사람에게 옮기고 사람도 지운다.
  */
 export async function mergeNexonAccounts(tx: Tx, from: string, into: string): Promise<void> {
   const [source] = await tx
-    .select({ userId: nexonAccounts.userId })
+    .select({ userId: nexonAccounts.userId, isFromOldDb: nexonAccounts.isFromOldDb })
     .from(nexonAccounts)
     .where(eq(nexonAccounts.id, from))
   const [target] = await tx
@@ -130,6 +130,10 @@ export async function mergeNexonAccounts(tx: Tx, from: string, into: string): Pr
     .set({ nexonAccountId: into })
     .where(eq(enhancementAnomalies.nexonAccountId, from))
   await moveAccountRecords(tx, from, into)
+  // 키로만 쓰던 옛 계정 줄이 웹의 로그인 줄로 합쳐져도 휴대폰의 처음 올리기를 기다리라는 안내가 이어지게 한다.
+  if (source.isFromOldDb) {
+    await tx.update(nexonAccounts).set({ isFromOldDb: true }).where(eq(nexonAccounts.id, into))
+  }
   await tx.delete(nexonAccounts).where(eq(nexonAccounts.id, from))
 
   if (source.userId === target.userId) return

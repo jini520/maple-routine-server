@@ -3,7 +3,7 @@ import { and, eq, inArray } from 'drizzle-orm'
 
 import { ERROR_CODES, type SubAccountRejection } from '../../common/error-codes'
 import { DB, type Db } from '../../database/database.module'
-import { mapleIds, subAccountRegistrations } from '../../database/schema'
+import { mapleIds, nexonAccounts, subAccountRegistrations, trackedCharacters } from '../../database/schema'
 import {
   addMapleIds,
   findOrCreateMapleIdAccount,
@@ -31,6 +31,24 @@ export class NexonAccountsRepository {
       await lockNexonAccounts(tx)
       return mapleIdsOf(tx, await addMapleIds(tx, nexonAccountId, hashes))
     })
+  }
+
+  /**
+   * 휴대폰의 처음 동기화를 기다리는지. 옛 DB 에서 옮긴 계정이고 추적 캐릭터 줄이 지운 줄까지 하나도 없으면 기다린다. 1.0.14 앱은
+   * 추적 캐릭터를 하나 이상 골라야 열려, 휴대폰의 처음 올리기에는 늘 추적 캐릭터가 있다. 계정 줄이 없으면 기다리지 않는다.
+   */
+  async waitsForFirstSync(nexonAccountId: string): Promise<boolean> {
+    const [account] = await this.db
+      .select({ isFromOldDb: nexonAccounts.isFromOldDb })
+      .from(nexonAccounts)
+      .where(eq(nexonAccounts.id, nexonAccountId))
+    if (account === undefined || !account.isFromOldDb) return false
+    const [tracked] = await this.db
+      .select({ id: trackedCharacters.id })
+      .from(trackedCharacters)
+      .where(eq(trackedCharacters.nexonAccountId, nexonAccountId))
+      .limit(1)
+    return tracked === undefined
   }
 
   /**

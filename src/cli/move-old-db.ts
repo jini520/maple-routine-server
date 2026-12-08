@@ -737,7 +737,8 @@ async function marketRows(
 }
 
 /**
- * 계정 · 로그인 표의 새 줄. 줄 id 그대로 칸 이름만 바뀐다. 세션을 옮겨야 사용자가 다시 로그인하지 않는다.
+ * 계정 · 로그인 표의 새 줄. 줄 id 그대로 칸 이름만 바뀐다. 세션을 옮겨야 사용자가 다시 로그인하지 않는다. 옮긴 계정 줄은 옛 DB
+ * 계정으로 적는다. 웹이 휴대폰의 처음 올리기를 기다리라고 안내할 사람을 그것으로 가린다.
  *
  * 키 표는 1.0.15 에 두지 않아 옮기지 않는다. 키로만 쓰던 넥슨 계정 줄은 사람과 함께 남는다. 옛 판매가 줄이 그 사람을
  * 가리키고, 1.0.15 앱은 그 계정을 메이플 ID 해시로 다시 찾는다. 로그인 시도는 10분짜리 줄이라 옮기지 않는다. 전환은 점검
@@ -759,6 +760,7 @@ async function accountRows(oldDb: OldDb) {
       userId: a.userId,
       uidHash: a.nexonUid,
       referralCode: a.referralCode,
+      isFromOldDb: true,
       createdAt: a.createdAt,
       updatedAt: a.updatedAt,
     })),

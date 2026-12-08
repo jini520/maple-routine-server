@@ -1268,7 +1268,7 @@ describeDb('moveOldDb', () => {
     expect(await newDb.select().from(schema.imageCrops)).toEqual([])
   })
 
-  it('계정: 줄 id 그대로 칸 이름만 바꾸고 세션도 옮긴다. 키 표와 로그인 시도는 옮기지 않고, 키로만 쓰던 계정 줄은 사람과 함께 남는다', async () => {
+  it('계정: 줄 id 그대로 칸 이름만 바꾸고 세션도 옮긴다. 키 표와 로그인 시도는 옮기지 않고, 키로만 쓰던 계정 줄은 사람과 함께 남는다. 옮긴 계정 줄은 모두 옛 DB 계정이다', async () => {
     const [login, keyOnly, sub] = await oldDb
       .insert(oldSchema.users)
       .values([{}, { deletionRequestedAt: new Date('2026-11-10T00:00:00Z') }, {}])
@@ -1347,6 +1347,8 @@ describeDb('moveOldDb', () => {
         [keyAccount.id, null, null],
       ]),
     )
+    // 웹이 휴대폰의 처음 올리기를 기다리라고 안내할 사람을 이 표시로 가린다.
+    expect((await newDb.select().from(schema.nexonAccounts)).map((a) => a.isFromOldDb)).toEqual([true, true, true])
     expect(await newDb.select().from(schema.mapleIds)).toEqual(
       expect.arrayContaining([
         expect.objectContaining({ id: maple.id, nexonAccountId: loginAccount.id, hash: 'm1' }),

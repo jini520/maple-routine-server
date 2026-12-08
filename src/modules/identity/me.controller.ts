@@ -16,7 +16,7 @@ import { type MapleIdsBody, mapleIdsBody } from './me.dto'
 const DAY_MS = 86_400_000
 
 /**
- * 나. 계정 삭제 예약 · 예약 확인 · 취소, 메이플 ID 알리기다.
+ * 나. 계정 삭제 예약 · 예약 확인 · 취소, 휴대폰의 처음 동기화 기다림, 메이플 ID 알리기다.
  *
  * 키를 로그인 계정에 다는 경로는 없다. 1.0.15 의 키 사용자는 메이플 ID 해시로 밝혀지고, 로그인한 기기가 메이플 ID 를 알리면
  * 같은 넥슨 ID 의 줄이 메이플 ID 로 합쳐진다.
@@ -58,6 +58,15 @@ export class MeController {
   @AllowDeletionPending()
   async cancelDeletion(@CurrentIdentity() identity: IdentityContext): Promise<void> {
     await this.users.cancelDeletion(identity.userId)
+  }
+
+  /**
+   * 휴대폰의 처음 동기화를 기다리는지. 웹이 캐릭터 설정을 세우기 전에 묻고, 기다리면 휴대폰에서 먼저 올리라고 안내한다. 줄 하나를
+   * 찾는 읽기라 묻는 횟수를 막지 않는다.
+   */
+  @Get('v1/me/first-sync')
+  async firstSync(@CurrentIdentity() identity: IdentityContext): Promise<{ waiting: boolean }> {
+    return { waiting: await this.accounts.waitsForFirstSync(identity.nexonAccountId) }
   }
 
   /**

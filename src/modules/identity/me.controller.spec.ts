@@ -123,7 +123,7 @@ describe('MeController', () => {
   })
 
   describe('GET /v1/me/first-sync', () => {
-    // 웹이 키로 로그인하면 메인 키의 메이플 ID 해시로 온다. 휴대폰이 올리는 추적 캐릭터도 그 해시로 찾은 계정에 붙는다.
+    // 웹이나 새로 깐 앱이 키로 로그인하면 메인 키의 메이플 ID 해시로 온다. 휴대폰이 올리는 추적 캐릭터도 그 해시로 찾은 계정에 붙는다.
     it('메이플 ID 해시로 오면 그 해시로 찾은 넥슨 계정이 기다리는지 답한다', async () => {
       users.upsertByMapleId.mockResolvedValue({ id: 'u2', nexonAccountId: 'a2' })
 

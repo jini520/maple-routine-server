@@ -61,8 +61,8 @@ export class MeController {
   }
 
   /**
-   * 휴대폰의 처음 동기화를 기다리는지. 웹이 캐릭터 설정을 세우기 전에 묻고, 기다리면 휴대폰에서 먼저 올리라고 안내한다. 줄 하나를
-   * 찾는 읽기라 묻는 횟수를 막지 않는다.
+   * 휴대폰의 처음 동기화를 기다리는지. 웹과 새로 깐 앱이 캐릭터 설정을 세우기 전에 묻고, 기다리면 휴대폰(이전 기기)에서 먼저
+   * 올리라고 안내한다. 줄 하나를 찾는 읽기라 묻는 횟수를 막지 않는다.
    */
   @Get('v1/me/first-sync')
   async firstSync(@CurrentIdentity() identity: IdentityContext): Promise<{ waiting: boolean }> {

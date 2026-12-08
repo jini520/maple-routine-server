@@ -112,7 +112,9 @@ docker run --rm -it --env-file ~/.config/maple-routine-server/db.env postgres:16
   ```
 
   - 올리기는 맥에서 `deploy/deploy.sh ubuntu@152.69.225.126` 이다. 맥에서 빌드하고 `npm ci --omit=dev` 로 받은 `node_modules` 를 함께
-    올린다(운영 의존성이 모두 순수 JS 다). 마이그레이션을 서비스와 같은 사용자 · 환경 파일로 돌린 뒤 판을 바꾸고 다시 켠다.
+    올린다. 운영 의존성 가운데 그림을 자르는 `sharp` 만 네이티브 파일이 플랫폼마다 달라, 박스의 플랫폼(linux · x64 · glibc)을
+    `npm ci` 에 주어 받는다(앱 저장소 `ADR-020` 결정 19). 마이그레이션을 서비스와 같은 사용자 · 환경 파일로 돌린 뒤 판을 바꾸고
+    다시 켠다.
   - DB 박스 서버의 값은 운영과 다르다. DB 는 `maple_routine_next`(운영 DB 를 떠서 옮긴 사본, 역할 `mapleroutine` 이 유닉스 소켓의
     peer 로 붙는다), `HOST=127.0.0.1`, `DATABASE_POOL_MAX=3`(Postgres 연결 상한 20 을 운영 서버와 나눈다. 처음 올리기의 동시 상한
     `SYNC_IMPORT_MAX_RUNS` 는 기본 2 그대로다. 풀보다 작지 않으면 서버가 뜨지 않는다), `FRIENDS_NEXON_RPS=50`,

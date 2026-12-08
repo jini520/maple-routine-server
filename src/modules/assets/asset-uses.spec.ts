@@ -1,6 +1,6 @@
 import { sql } from 'drizzle-orm'
 
-import { appImages, mvpGrades } from '../../database/schema'
+import { appImages, bosses, mvpGrades } from '../../database/schema'
 import {
   describeDb,
   insertAssets,
@@ -9,7 +9,7 @@ import {
   openTestDb,
   type TestDb,
 } from '../../database/test-db'
-import { ASSET_USES, assetUses } from './asset-uses'
+import { ASSET_USES, assetNeeds, assetUses } from './asset-uses'
 
 describeDb('assetUses', () => {
   let db: TestDb
@@ -91,5 +91,53 @@ describeDb('assetUses', () => {
     ])
     const uses = await assetUses(db, ids['items/a.png'])
     expect([...uses.keys()]).toEqual([ids['items/a.png']])
+  })
+
+  // 게임 데이터 응답은 잘라 쓰기만 하는 원본과 쓰는 곳 없는 그림을 그림 목록에서 뺀다. 그 판단이 이 값이다.
+  it('그림마다 잘라 쓰는 크롭 종류와 원본을 그대로 쓰는 칸이 있는지를 낸다', async () => {
+    const ids = await insertAssets(db, [
+      'bosses/zakum.webp',
+      'bosses/hilla.webp',
+      'items/meso_pouch.webp',
+      'bosses/unused.webp',
+    ])
+    const zakum = ids['bosses/zakum.webp'] ?? ''
+    const hilla = ids['bosses/hilla.webp'] ?? ''
+    await db.insert(bosses).values([
+      {
+        key: 'zakum',
+        name: '자쿰',
+        shortName: '자쿰',
+        isSeasonBoss: false,
+        portraitAssetId: zakum,
+        sortOrder: 0,
+      },
+      {
+        key: 'hilla',
+        name: '힐라',
+        shortName: '힐라',
+        isSeasonBoss: false,
+        portraitAssetId: hilla,
+        sortOrder: 1,
+      },
+    ])
+    // 보스 초상을 앱 그림으로도 쓰면 원본도 받아야 한다.
+    await db.insert(appImages).values([
+      { key: 'meso_pouch', assetId: ids['items/meso_pouch.webp'] ?? '' },
+      { key: 'hilla_whole', assetId: hilla },
+    ])
+
+    const needs = await assetNeeds(db)
+
+    expect(needs.get(zakum)).toEqual({
+      cutTypes: ['boss_portrait', 'boss_portrait_icon'],
+      whole: false,
+    })
+    expect(needs.get(hilla)).toEqual({
+      cutTypes: ['boss_portrait', 'boss_portrait_icon'],
+      whole: true,
+    })
+    expect(needs.get(ids['items/meso_pouch.webp'] ?? '')).toEqual({ cutTypes: [], whole: true })
+    expect(needs.has(ids['bosses/unused.webp'] ?? '')).toBe(false)
   })
 })

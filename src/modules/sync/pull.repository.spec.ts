@@ -121,6 +121,15 @@ describeDb('SyncPullRepository', () => {
     expect([row?.mapleId, row?.ocid, 'characterId' in (row ?? {})]).toEqual([M_ME, O_ME, false])
   })
 
+  // 한 기기에서 보정한 비용이 다른 기기에서 API 금액으로 돌아가지 않게 받기에 그 칸을 싣는다.
+  it('강화 합계의 보정 금액을 싣는다', async () => {
+    await push(me, upsert('enhancementTotals', total({ correctedCostMeso: 0 })))
+
+    const [row] = (await pull(me)).records.enhancementTotals ?? []
+
+    expect(row).toEqual(expect.objectContaining({ correctedCostMeso: 0 }))
+  })
+
   // 바뀐 것이 없는 주인도 번호가 올라야 지운 번호보다 뒤에 선다. 아니면 180일 넘게 바뀌지 않은 메이플 ID 를 지우기마다 다시 받는다.
   it('다 받은 주인에게는 순번의 지금 값을 돌려주고, 180일 뒤 지우기가 지운 가장 큰 번호를 싣는다. 남은 표식은 세지 않는다', async () => {
     const gone = total()

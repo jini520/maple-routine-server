@@ -68,7 +68,10 @@ import {
 } from '../sync-table'
 import { assertTarget, RecordRejected, sameContent, writeDeviceRow } from '../sync-write'
 
-/** 강화 합계가 같은 기록인지 견주는 칸. 금액은 올린 기기가 그때의 비용표로 매긴 값이다. */
+/**
+ * 강화 합계가 같은 기록인지 견주는 칸. 금액은 올린 기기가 그때의 비용표로 매긴 값이다. 보정 금액은 사용자가 친 값이라 견주지 않는다.
+ * 다른 기기가 넥슨에서 따로 받은 같은 합계는 보정이 없어도 같은 합계라, 거절하면 그 기기에 다른 기기에서 먼저 적었다는 알림이 뜬다.
+ */
 const ENHANCEMENT_CONTENT = [
   'attemptCount',
   'attemptCostMeso',

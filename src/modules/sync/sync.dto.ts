@@ -211,6 +211,7 @@ export const enhancementTotalRow = z.object({
   fromStar: empty(z.number().int().min(0).max(30)),
   toStar: empty(z.number().int().min(0).max(30)),
   isEventWorld: empty(z.boolean()),
+  correctedCostMeso: empty(meso),
 })
 export type EnhancementTotalRow = z.infer<typeof enhancementTotalRow>
 

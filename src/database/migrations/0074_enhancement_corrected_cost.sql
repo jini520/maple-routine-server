@@ -1,0 +1,1 @@
+ALTER TABLE "enhancement_totals" ADD COLUMN "corrected_cost_meso" bigint;

@@ -455,6 +455,27 @@ describeDb('SyncPushRepository', () => {
     expect(rows.map((r) => [r.id, r.attemptCount, r.deletedAt])).toEqual([[first.id, 5, null]])
   })
 
+  // 대리강화로 낸 금액은 사용자가 친 값이다. 기기끼리 맞추려면 서버가 그 칸을 받아 적고, 같은 줄을 고치면 나중에 온 값으로 덮는다.
+  it('강화 합계의 보정 금액을 받아 적고, 같은 줄을 다시 올리면 덮으며 비우면 지운다', async () => {
+    const row = total({ correctedCostMeso: 5_100_000_000 })
+    await push(me, upsert('enhancementTotals', row))
+    const read = async () => (await db.select().from(enhancementTotals)).map((r) => r.correctedCostMeso)
+    expect(await read()).toEqual([5_100_000_000])
+
+    await push(me, upsert('enhancementTotals', { ...row, correctedCostMeso: 0 }))
+    expect(await read()).toEqual([0])
+
+    await push(me, upsert('enhancementTotals', { ...row, correctedCostMeso: null }))
+    expect(await read()).toEqual([null])
+  })
+
+  it('음수 보정 금액은 코드 없이 거절하고 적지 않는다', async () => {
+    const [result] = await push(me, upsert('enhancementTotals', total({ correctedCostMeso: -1 })))
+
+    expect(result).toEqual(expect.objectContaining({ ok: false, code: null }))
+    expect(await db.select().from(enhancementTotals)).toEqual([])
+  })
+
   // 기기는 캐릭터 줄 id 를 몰라 해시를 싣는다. 같은 ocid 의 기록은 한 캐릭터 줄을 가리켜야 리프 때 그 줄만 고친다.
   it('처음 보는 ocid 는 캐릭터 줄을 만들고, 다른 메이플 ID 아래의 ocid 는 maple_id_not_registered 다', async () => {
     await push(other, upsert('enhancementTotals', total({ mapleId: M_OTHER, ocid: O_ALT })))

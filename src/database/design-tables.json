@@ -2444,8 +2444,8 @@
      "key": "add"
     },
     {
-     "name": "가계부 제외 표식",
-     "type": "boolean",
+     "name": "corrected_cost_meso",
+     "type": "bigint",
      "references": null,
      "nullable": null,
      "was": null,

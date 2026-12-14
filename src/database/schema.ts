@@ -1413,6 +1413,8 @@ export const enhancementTotals = pgTable(
     toStar: integer('to_star'),
     /** 모르면 비어 있다. 월드를 모르는 줄도 이 판정은 가져 월드에서 다시 구할 수 없다. */
     isEventWorld: boolean('is_event_world'),
+    /** 사용자가 대리강화로 낸 금액. 이 줄의 지출 전부를 대신한다. 비어 있으면 보정하지 않은 줄, 0 은 가계부에서 뺀 줄이다. */
+    correctedCostMeso: bigint('corrected_cost_meso', { mode: 'number' }),
     ...syncColumns(),
   },
   (t) => [

@@ -5,8 +5,16 @@ import { Inject, Injectable, Logger, type OnApplicationBootstrap } from '@nestjs
 import { DB, type Db } from '../../database/database.module'
 import { AppImagesRepository, type AppImagesSection } from '../app-images/app-images.repository'
 import { AssetPacks, type AssetPackView } from '../assets/asset-pack'
-import { AssetsRepository, type AssetsSection } from '../assets/assets.repository'
-import { ImageCropsRepository, type ImageCropsSection } from '../assets/image-crops.repository'
+import {
+  AssetsRepository,
+  type AssetFileView,
+  type AssetsSection,
+} from '../assets/assets.repository'
+import {
+  ImageCropsRepository,
+  WEB_CROP_TYPES,
+  type ImageCropsSection,
+} from '../assets/image-crops.repository'
 import { ImageCuts } from '../assets/image-cuts'
 import { BossDropsRepository, type BossDropsSection } from '../boss-drops/boss-drops.repository'
 import { BossesRepository, type BossesSection } from '../bosses/bosses.repository'
@@ -47,9 +55,11 @@ import { gameDataStamp } from './sections'
 
 /**
  * `assets` 칸. 그림 목록은 크롭으로 잘라 쓰는 그림을 자른 그림으로 바꾸고 쓰는 곳 없는 그림을 뺀 것이고, 작은 그림 묶음을 더한다.
- * 묶음을 만들지 못하면 `pack` 은 `null` 이고 앱은 한 장씩 받는다
+ * 묶음을 만들지 못하면 `pack` 은 `null` 이고 앱은 한 장씩 받는다. 웹만 쓰는 자른 그림(웹 타일)은 `webFiles` 에 따로 싣는다. 앱은
+ * `files` 의 그림을 모두 받기 때문이다
  */
 export interface GameDataAssetsSection extends AssetsSection {
+  webFiles: AssetFileView[]
   pack: AssetPackView | null
 }
 
@@ -95,7 +105,8 @@ interface Built {
 /**
  * 게임 데이터 응답을 만들어 담아 두는 곳.
  *
- * 켜지면 곧바로 한 번 만든다. 다시 켠 뒤 처음 온 요청이 만들기를 다 기다리면 앱의 받기 시간 제한(15초)에 닿을 수 있다.
+ * 켜지면 곧바로 한 번 만든다. 다시 켠 뒤 처음 온 요청이 만들기를 다 기다리면 api 주소의 nginx 가 기다리는 10초를 넘어 504 가 될 수
+ * 있다.
  */
 @Injectable()
 export class GameDataService implements OnApplicationBootstrap {
@@ -220,7 +231,7 @@ export class GameDataService implements OnApplicationBootstrap {
       this.assets.needs(),
     ])
     // 묶음이 자른 그림을 담아야 하므로 자르기가 먼저다.
-    const files = await this.cuts.filesOf(assets.files, imageCrops.imageCrops, needs)
+    const { files, webFiles } = await this.cuts.filesOf(assets.files, imageCrops.imageCrops, needs)
     return {
       bosses,
       gameRules,
@@ -238,8 +249,11 @@ export class GameDataService implements OnApplicationBootstrap {
       huntLoot,
       hexaMatrix,
       faqs,
-      assets: { ...assets, files, pack: await this.packs.packOf(files) },
-      imageCrops,
+      assets: { ...assets, files, webFiles, pack: await this.packs.packOf(files) },
+      imageCrops: {
+        ...imageCrops,
+        imageCrops: imageCrops.imageCrops.filter((crop) => !WEB_CROP_TYPES.includes(crop.type)),
+      },
       appImages,
       items,
     }

@@ -180,59 +180,193 @@ export const ASSETS_HTML = page(
 )
 
 /**
- * 보스 초상 · 컨텐츠 지역 지도의 크롭. 위에서 종류를 고르면 그 종류에 쓰는 그림마다 미리보기와 숫자 셋(폭 · 가로 · 세로 %)이 선다.
- * 미리보기 틀의 비율은 앱 자리와 비슷하게 맞춘 것이다. 줄이 없으면 앱은 cover · 가운데로 그린다.
+ * 보스 초상 · 컨텐츠 지도의 크롭. 위에서 분류를 고르고 왼쪽에서 그림을 고르면, 오른쪽에 그 그림이 쓰이는 카드 모양(크롭 종류)마다 편집
+ * 상자 · 숫자 셋(폭 · 가로 · 세로 %) · 카드 미리보기가 선다. 편집 상자는 서버가 그 종류를 자르는 기준 상자(`image-cuts.ts`)를 키운
+ * 것이고, 그림을 끌면 위치가, 휠을 굴리면 폭이 바뀐다. 미리보기는 앱 · 웹이 자른 그림을 그리는 그대로다. 폭을 비우면 크롭이 없고
+ * 상자를 덮어 가운데다.
  */
 export const ASSET_CROPS_HTML = page(
   '/images/crops',
-  '',
-  `<section class="panel">
-  <div class="panel-head"><span id="kinds"></span><span class="grow"></span><p>칸은 차례로 폭 · 가로 · 세로 % 다</p></div>
-  <div class="crops" id="crops"></div>
-  <div class="panel-head" style="margin-top:10px"><p>폭은 놓이는 자리의 폭에 대한 %, 위치는 가로 · 세로 % 다. 폭을 비우면 크롭이 없고 앱은 cover · 가운데로 그린다.</p></div>
-</section>
+  '<span id="cats"></span>',
+  `<div class="split"><nav class="picklist" id="list" aria-label="그림"></nav><section class="panel crop-panel" id="editor"></section></div>
 <style>
-  .crops { display: grid; grid-template-columns: repeat(auto-fill, minmax(128px, 1fr)); gap: 6px 8px }
-  .crop-card { position: relative; display: grid; gap: 4px; padding: 6px; border-radius: 10px; background: var(--surface-2) }
-  .crop-card .nm { position: absolute; left: 10px; right: 10px; top: 10px; display: flex; align-items: center; gap: 6px; font: 11.5px var(--mono); color: #fff; text-shadow: 0 1px 2px rgba(0,0,0,.8) }
-  .crop-card .nm .grow { flex: 1 }
-  .crop-card .nm .btn { visibility: hidden; background: var(--surface); padding: 3px 7px }
-  .crop-card:hover .nm .btn { visibility: visible }
-  .crop-card .nums { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px }
-  .crop-card .num-in { width: 100%; padding: 4px 6px; background: var(--surface) }
-  .crop { background-color: var(--surface); background-repeat: no-repeat; border-radius: 8px }
-  .crop.boss_portrait { width: 100%; aspect-ratio: 2 / 1 }
-  .crop.boss_portrait_icon { width: 56px; height: 56px; border-radius: 50%; justify-self: center; margin-top: 16px }
-  .crop.daily_quest_region { width: 100%; aspect-ratio: 5 / 2 }
+  .crop-panel { display: grid; gap: 14px; align-content: start; overflow: auto; max-height: calc(100vh - 120px) }
+  .crop-kind { display: grid; gap: 8px; padding: 10px 12px; border-radius: 10px; background: var(--surface-2) }
+  .crop-head { display: flex; align-items: center; gap: 8px }
+  .crop-head h3 { margin: 0; font-size: 13px; min-width: 76px }
+  .crop-head .num-in { width: 64px }
+  .crop-head .lb { font-size: 11.5px; color: var(--muted); margin-left: 4px }
+  .crop-head .hint { font-size: 11.5px; color: var(--muted) }
+  .crop-body { display: flex; flex-wrap: wrap; gap: 14px; align-items: flex-start }
+  .crop-edit { position: relative; background-color: #16161a; background-repeat: no-repeat; border-radius: 8px; cursor: grab; touch-action: none; outline: 1px dashed rgba(255,255,255,.35); outline-offset: 0 }
+  .crop-edit.round { border-radius: 50% }
+  .crop-edit:active { cursor: grabbing }
+  .previews { display: grid; gap: 8px; align-content: start }
+  .preview-row { display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-end }
+  .pv { display: grid; gap: 3px; font-size: 11px; color: var(--muted) }
+  .card { position: relative; overflow: hidden; background: #16161a; color: #fff }
+  .card .art { position: absolute; inset: 0; background-repeat: no-repeat }
+  .card.app .art { opacity: .65; -webkit-mask-image: linear-gradient(to right, #000 0%, #000 38%, transparent 76%); mask-image: linear-gradient(to right, #000 0%, #000 38%, transparent 76%) }
+  .card.web .art { opacity: .5; -webkit-mask-image: linear-gradient(to right, #000 0%, #000 38%, transparent 76%); mask-image: linear-gradient(to right, #000 0%, #000 38%, transparent 76%) }
+  .card.tile .art { opacity: .5; -webkit-mask-image: linear-gradient(to bottom, #000 22%, transparent 80%); mask-image: linear-gradient(to bottom, #000 22%, transparent 80%) }
+  .card.row { height: 56px; border-radius: 12px }
+  .card.row .nm { position: absolute; left: 14px; top: 50%; transform: translateY(-50%); font: 700 13px/1.2 system-ui, sans-serif; text-shadow: 0 1px 3px rgba(0,0,0,.9) }
+  .card.tile { border-radius: 12px }
+  .card.tile .nm { position: absolute; left: 7px; bottom: 6px; font: 600 12px/1.2 system-ui, sans-serif; text-shadow: 0 1px 3px rgba(0,0,0,.9) }
+  .card.round { border-radius: 50% }
 </style>`,
   `
-  var KINDS = [['boss_portrait', '보스 카드', 'boss'], ['boss_portrait_icon', '보스 원형 아이콘', 'boss'], ['daily_quest_region', '컨텐츠 카드 지도', 'map']];
-  var kind = 'boss_portrait';
+  var CATS = [['boss', '보스 초상'], ['map', '컨텐츠 지도']];
+  // 분류마다 크롭 종류. 셋째 칸은 모양이다
+  var KINDS = {
+    boss: [['boss_portrait', '카드 줄', 'strip'], ['boss_portrait_tile', '웹 타일', 'tile'], ['boss_portrait_icon', '원형 아이콘', 'icon']],
+    map: [['daily_quest_region', '카드 줄', 'strip'], ['daily_quest_region_tile', '웹 타일', 'tile']],
+  };
+  // 서버가 자르는 기준 상자(image-cuts.ts 의 CUT_BOXES)와 편집 상자의 배율
+  var BOX = { strip: { w: 280, h: 56, zoom: 2 }, tile: { w: 136, h: 74, zoom: 3 }, icon: { w: 144, h: 144, zoom: 1 } };
+  var SHORT = { strip: '줄', tile: '타일', icon: '원' };
+  var cat = 'boss', picked = null;
+
+  function cropOf(type, id) { return D.crops.filter(function (c) { return c.type === type && c.assetId === id; })[0] || null; }
+  // 크롭 숫자로 상자에 원본을 놓은 자리(px). 서버 cutRegion 과 같은 셈이고, 폭이 비면 상자를 덮고 가운데다
+  function place(f, bw, bh, v) {
+    var aspect = f.width / f.height;
+    var iw = v.w === null ? Math.max(bw, bh * aspect) : (bw * v.w) / 100;
+    var ih = iw / aspect;
+    return { w: iw, h: ih, left: ((bw - iw) * (v.x === null ? 50 : v.x)) / 100, top: ((bh - ih) * (v.y === null ? 50 : v.y)) / 100 };
+  }
+  function paint(node, f, p) {
+    node.style.backgroundImage = 'url(' + urlOf(f) + ')';
+    node.style.backgroundSize = p.w + 'px ' + p.h + 'px';
+    node.style.backgroundPosition = p.left + 'px ' + p.top + 'px';
+  }
+  // 카드 줄의 미리보기. 앱 · 웹은 280 × 56 에서 보이던 곳을 자른 그림을 카드 폭에 맞추고 세로는 크롭의 세로 위치에 놓는다
+  function stripPlace(f, width, v) {
+    var p = place(f, 280, 56, v), s = width / 280, cutH = 56 * s;
+    return { w: p.w * s, h: p.h * s, left: p.left * s, top: p.top * s + ((56 - cutH) * (v.y === null ? 50 : v.y)) / 100 };
+  }
+  function card(cls, width, height, name) {
+    var c = el('div', undefined, 'card ' + cls); c.style.width = width + 'px'; c.style.height = height + 'px';
+    var art = el('div', undefined, 'art'); c.appendChild(art);
+    if (name) c.appendChild(el('span', name, 'nm'));
+    return { node: c, art: art };
+  }
+  function labeled(text, node) { var w = el('div', undefined, 'pv'); w.appendChild(node); w.appendChild(span(text)); return w; }
+
+  function kindSection(f, kind) {
+    var type = kind[0], label = kind[1], shape = kind[2], box = BOX[shape];
+    var saved = cropOf(type, f.id);
+    var key = f.label + ' ' + label;
+    var send = function () {
+      var path = '/image-crops/' + type + '/' + f.id;
+      if (w.value() === null) return call('DELETE', path);
+      return call('PUT', path, { widthPercent: w.value(), positionXPercent: x.value() === null ? 50 : x.value(), positionYPercent: y.value() === null ? 50 : y.value() });
+    };
+    var w = numCell(batch, key, saved ? saved.widthPercent : null, send);
+    var x = numCell(batch, key, saved ? saved.positionXPercent : null, send);
+    var y = numCell(batch, key, saved ? saved.positionYPercent : null, send);
+    w.input.placeholder = 'cover'; x.input.placeholder = '50'; y.input.placeholder = '50';
+    w.input.title = '폭 %'; x.input.title = '가로 위치 %'; y.input.title = '세로 위치 %';
+    function values() { return { w: w.value(), x: x.value(), y: y.value() }; }
+    function set(v) {
+      [[w, v.w], [x, v.x], [y, v.y]].forEach(function (pair) {
+        pair[0].input.value = pair[1] === null ? '' : numText(Math.round(pair[1] * 10) / 10);
+        pair[0].input.classList.toggle('changed', pair[0].changed());
+      });
+      batch.changed(); update();
+    }
+
+    var sec = el('section', undefined, 'crop-kind');
+    var head = el('div', undefined, 'crop-head');
+    head.appendChild(el('h3', label));
+    [['폭', w], ['가로', x], ['세로', y]].forEach(function (pair) { head.appendChild(span(pair[0], 'lb')); head.appendChild(pair[1].input); });
+    var clear = button('지우기', 'btn ghost sm'); clear.title = '크롭을 지우면 상자를 덮고 가운데다';
+    clear.addEventListener('click', function () { set({ w: null, x: null, y: null }); });
+    head.appendChild(clear);
+    head.appendChild(span('끌면 위치, 휠은 폭', 'hint'));
+    sec.appendChild(head);
+
+    var body = el('div', undefined, 'crop-body');
+    var edit = el('div', undefined, 'crop-edit' + (shape === 'icon' ? ' round' : ''));
+    var ew = box.w * box.zoom, eh = box.h * box.zoom;
+    edit.style.width = ew + 'px'; edit.style.height = eh + 'px';
+    body.appendChild(edit);
+    var previews = el('div', undefined, 'previews'), cards = [];
+    if (shape === 'strip') {
+      [['앱 카드 · 가장 좁은 288', 288, 'app'], ['웹 보스 관리 창 줄 330', 330, 'web'], ['넓은 카드 560', 560, 'app']].forEach(function (c) {
+        var k = card(c[2] + ' row', c[1], 56, f.label); cards.push({ art: k.art, width: c[1], kind: 'strip' }); previews.appendChild(labeled(c[0], k.node));
+      });
+    } else if (shape === 'tile') {
+      var rowBox = el('div', undefined, 'preview-row');
+      [[1, '웹 타일 136 × 74'], [2, '2배']].forEach(function (c) {
+        var k = card('tile', 136 * c[0], 74 * c[0], c[0] === 1 ? f.label : ''); cards.push({ art: k.art, width: 136 * c[0], height: 74 * c[0], kind: 'box' }); rowBox.appendChild(labeled(c[1], k.node));
+      });
+      previews.appendChild(rowBox);
+    } else {
+      var icons = el('div', undefined, 'preview-row');
+      [20, 32, 48].forEach(function (d) {
+        var k = card('round', d, d, ''); cards.push({ art: k.art, width: d, height: d, kind: 'box' }); icons.appendChild(labeled(String(d), k.node));
+      });
+      previews.appendChild(icons);
+    }
+    body.appendChild(previews);
+    sec.appendChild(body);
+
+    function update() {
+      var v = values();
+      paint(edit, f, place(f, ew, eh, v));
+      cards.forEach(function (c) { paint(c.art, f, c.kind === 'strip' ? stripPlace(f, c.width, v) : place(f, c.width, c.height, v)); });
+    }
+    // 폭이 비어 있으면 상자를 덮은 모습을 숫자로 바꿔 시작한다
+    function started() {
+      var v = values();
+      if (v.w !== null) return { w: v.w, x: v.x === null ? 50 : v.x, y: v.y === null ? 50 : v.y };
+      var p = place(f, ew, eh, v);
+      return { w: (p.w / ew) * 100, x: 50, y: 50 };
+    }
+    var drag = null;
+    edit.addEventListener('pointerdown', function (e) { edit.setPointerCapture(e.pointerId); drag = { x: e.clientX, y: e.clientY, v: started() }; });
+    edit.addEventListener('pointermove', function (e) {
+      if (drag === null) return;
+      var p = place(f, ew, eh, drag.v), dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+      set({
+        w: drag.v.w,
+        x: Math.abs(ew - p.w) < 0.5 ? drag.v.x : drag.v.x + (dx * 100) / (ew - p.w),
+        y: Math.abs(eh - p.h) < 0.5 ? drag.v.y : drag.v.y + (dy * 100) / (eh - p.h),
+      });
+    });
+    edit.addEventListener('pointerup', function () { drag = null; });
+    edit.addEventListener('wheel', function (e) {
+      e.preventDefault();
+      var v = started();
+      set({ w: Math.max(10, v.w * Math.exp(-e.deltaY * 0.001)), x: v.x, y: v.y });
+    }, { passive: false });
+    [w, x, y].forEach(function (c) { c.input.addEventListener('input', update); c.input.addEventListener('blur', update); });
+    update();
+    return sec;
+  }
+
   function render() {
     batch.clear();
-    var k = KINDS.filter(function (x) { return x[0] === kind; })[0];
-    var head = document.getElementById('kinds'); head.innerHTML = '';
-    head.appendChild(segButtons(KINDS.map(function (x) { return [x[0], x[1]]; }), kind, function (v) { if (!discardOk(batch)) return; kind = v; setHashKey(v); render(); }));
-    var box = document.getElementById('crops'); box.innerHTML = '';
-    D.rows.filter(function (f) { return f.category === k[2]; }).sort(byFile).forEach(function (f) {
-      var saved = D.crops.filter(function (c) { return c.type === kind && c.assetId === f.id; })[0];
-      var card = el('div', undefined, 'crop-card'); var prev = el('div', undefined, 'crop ' + kind); prev.style.backgroundImage = 'url(' + urlOf(f) + ')';
-      var w, x, y;
-      var send = function () { return call('PUT', '/image-crops/' + kind + '/' + f.id, { widthPercent: w.value(), positionXPercent: x.value() === null ? 50 : x.value(), positionYPercent: y.value() === null ? 50 : y.value() }); };
-      w = numCell(batch, f.fileName + ' 크롭', saved ? saved.widthPercent : null, send); x = numCell(batch, f.fileName + ' 크롭', saved ? saved.positionXPercent : null, send); y = numCell(batch, f.fileName + ' 크롭', saved ? saved.positionYPercent : null, send);
-      w.input.placeholder = 'cover'; x.input.placeholder = '50'; y.input.placeholder = '50';
-      function preview() {
-        var wv = numRaw(w.input.value), xv = numRaw(x.input.value), yv = numRaw(y.input.value);
-        prev.style.backgroundSize = wv ? wv + '% auto' : 'cover'; prev.style.backgroundPosition = xv || yv ? (xv || '50') + '% ' + (yv || '50') + '%' : 'center';
-      }
-      [w, x, y].forEach(function (c) { c.input.addEventListener('input', preview); c.input.addEventListener('blur', preview); }); preview();
-      var nm = el('div', undefined, 'nm'); nm.appendChild(span(f.fileName)); nm.appendChild(span('', 'grow'));
-      if (saved) { var rm = button('지우기', 'btn danger sm'); rm.addEventListener('click', async function () { var r = await call('DELETE', '/image-crops/' + kind + '/' + f.id); show(r.ok ? f.fileName + ' 크롭을 지웠다' : fail('못 지웠다', r), !r.ok); if (r.ok) load(); }); nm.appendChild(rm); }
-      w.input.title = '폭 %'; x.input.title = '가로 위치 %'; y.input.title = '세로 위치 %';
-      var nums = el('div', undefined, 'nums'); nums.appendChild(w.input); nums.appendChild(x.input); nums.appendChild(y.input);
-      card.appendChild(prev); card.appendChild(nm); card.appendChild(nums); box.appendChild(card);
-    });
+    var head = document.getElementById('cats'); head.innerHTML = '';
+    head.appendChild(segButtons(CATS, cat, function (v) { if (!discardOk(batch)) return; cat = v; picked = null; setHashKey(cat); render(); }));
+    var rows = D.rows.filter(function (f) { return f.category === cat; }).sort(byFile);
+    if (picked === null || !rows.some(function (r) { return r.id === picked; })) picked = rows.length > 0 ? rows[0].id : null;
+    pickList(document.getElementById('list'), rows.map(function (r) {
+      var marks = KINDS[cat].filter(function (k) { return cropOf(k[0], r.id) !== null; }).map(function (k) { return SHORT[k[2]]; });
+      return { key: r.id, title: r.label, meta: marks.length > 0 ? marks.join(' · ') : '크롭 없음' };
+    }), picked, function (k) { if (!discardOk(batch)) return; picked = k; setHashKey(cat + '/' + k); render(); });
+    var editor = document.getElementById('editor'); editor.innerHTML = '';
+    var f = rows.filter(function (r) { return r.id === picked; })[0];
+    if (!f) { editor.appendChild(el('p', '그림이 없다')); return; }
+    KINDS[cat].forEach(function (k) { editor.appendChild(kindSection(f, k)); });
   }
-  if (hashKey()) kind = hashKey();
+  (function () {
+    var h = hashKey();
+    if (h === null) return;
+    var parts = h.split('/');
+    if (KINDS[parts[0]]) cat = parts[0];
+    if (parts[1]) picked = parts[1];
+  })();
 `,
 )

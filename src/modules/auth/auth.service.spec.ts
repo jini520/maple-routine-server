@@ -48,7 +48,7 @@ function build(
   const config = {
     get: (key: keyof Env) =>
       key === 'PUBLIC_BASE_URL'
-        ? 'https://mapleroutine.store'
+        ? 'https://api.mapleroutine.store'
         : key === 'TOKEN_ENC_KEY_V1'
           ? KEY
           : env[key],
@@ -82,7 +82,7 @@ describe('AuthService', () => {
     expect(nexon.authorizeUrl).toHaveBeenCalledWith(
       'android',
       input.state,
-      'https://mapleroutine.store/v1/auth/nexon/callback',
+      'https://api.mapleroutine.store/v1/auth/nexon/callback',
     )
   })
 
@@ -95,21 +95,21 @@ describe('AuthService', () => {
     expect(nexon.exchange).toHaveBeenCalledWith(
       'ios',
       'CODE',
-      'https://mapleroutine.store/v1/auth/nexon/callback',
+      'https://api.mapleroutine.store/v1/auth/nexon/callback',
     )
     expect(users.upsertByNexonUid).toHaveBeenCalledWith('NEXON-UID')
     const [created] = sessions.create.mock.calls[0] as [
       {
         userId: string
         platform: string
-        accessSealed: Buffer
-        refreshSealed: Buffer
-        sessionHash: Buffer
+        sealedAccessToken: Buffer
+        sealedRefreshToken: Buffer
+        hash: Buffer
       },
     ]
     expect(created.userId).toBe('uid')
-    expect(seal.open('access', created.accessSealed)).toBe('AT')
-    expect(seal.open('refresh', created.refreshSealed)).toBe('RT')
+    expect(seal.open('access', created.sealedAccessToken)).toBe('AT')
+    expect(seal.open('refresh', created.sealedRefreshToken)).toBe('RT')
     const [aid, sealed] = attempts.seal.mock.calls[0] as [
       string,
       { receiptHash: Buffer; sessionSealed: Buffer; sessionId: string },
@@ -117,7 +117,7 @@ describe('AuthService', () => {
     expect(aid).toBe('aid')
     expect(sealed.sessionId).toBe('sid')
     const sessionValue = seal.open('session', sealed.sessionSealed)
-    expect(created.sessionHash.equals(sha256(sessionValue))).toBe(true)
+    expect(created.hash.equals(sha256(sessionValue))).toBe(true)
     const receipt = new URL(url).searchParams.get('receipt')
     expect(url.startsWith('com.mapleroutine.app://oauth/callback?receipt=')).toBe(true)
     expect(sealed.receiptHash.equals(sha256(receipt!))).toBe(true)

@@ -18,9 +18,7 @@ import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 
 import { ZodValidationPipe } from '../../common/zod-validation.pipe'
-import type { AssetRef } from '../assets/asset-paths'
 import { AssetNotFound } from '../assets/asset-refs'
-import { AssetsRepository } from '../assets/assets.repository'
 import {
   type BossInput,
   bossInput,
@@ -28,10 +26,9 @@ import {
   difficultyParam,
   type PeriodInput,
   periodInput,
-  type RulesInput,
-  rulesInput,
 } from '../bosses/bosses.dto'
 import { BossesRepository, BossExists, LastDifficulty } from '../bosses/bosses.repository'
+import { GameRulesRepository, NoGameRules } from '../game-rules/game-rules.repository'
 import {
   CashbookCategoriesRepository,
   CashbookCategoryExists,
@@ -47,6 +44,7 @@ import {
   NoDropItem as NoDropItemForDrop,
   RewardExists,
 } from '../boss-drops/boss-drops.repository'
+import { AmbiguousDropBox } from '../boss-drops/drop-box-rules'
 import {
   CrystalPricesRepository,
   NoBossDifficulty as NoBossDifficultyForPrice,
@@ -68,7 +66,7 @@ import {
   NoSpendGroup,
   NoSpendTile,
   SpendCatalogRepository,
-  type SpendForm,
+  type SpendRewardType,
   SpendGroupExists,
   SpendItemExists,
   SpendItemShape,
@@ -114,14 +112,15 @@ import {
 } from '../hunting-grounds/hunting-grounds.repository'
 import {
   CostLevelsMismatch,
-  DefaultKindTaken,
-  HexaKindExists,
+  DefaultTypeTaken,
+  HexaCoreExists,
   HexaMatrixRepository,
   HexaStatExists,
-  JobCoreExists,
+  HexaTypeExists,
+  JobExists,
   LevelsAboveMax as HexaLevelsAboveMax,
-  NameKindExists,
-  NoHexaKind,
+  NoHexaType,
+  NoJob,
 } from '../hexa-matrix/hexa-matrix.repository'
 import { type MvpGrade, MvpGradesRepository } from '../mvp-grades/mvp-grades.repository'
 import {
@@ -132,6 +131,7 @@ import {
 } from '../hunt-loot/hunt-loot.repository'
 import { FaqSheetExists, FaqsRepository, NoFaqSheet } from '../faqs/faqs.repository'
 import {
+  NoTradeGroup,
   NoWorld,
   PeriodNotAfter,
   PeriodOverlap,
@@ -140,10 +140,13 @@ import {
 } from '../worlds/worlds.repository'
 import { MarkdownRejected, markdownToNotice } from '../notices/markdown-blocks'
 import type { AppNoticeRow } from '../notices/notices.repository'
-import { OperatorNoticesService, SchedulePassed } from '../notices/operator-notices.service'
 import {
-  type AliasBody,
-  aliasBody,
+  AlreadyPublished,
+  OperatorNoticesService,
+  type PushRequest,
+  SchedulePassed,
+} from '../notices/operator-notices.service'
+import {
   type BossDropCreateBody,
   bossDropCreateBody,
   type BossDropQuery,
@@ -165,6 +168,8 @@ import {
   dropPriceQuery,
   type ScreenQuery,
   screenQuery,
+  type ShortNameBody,
+  shortNameBody,
   type UsageQuery,
   usageQuery,
   type UsersQuery,
@@ -190,31 +195,31 @@ import {
   type CashbookCategoryUpdateBody,
   cashbookCategoryUpdateBody,
   cashbookEntryType,
-  type CashbookItemKindUpdateBody,
-  cashbookItemKindUpdateBody,
+  type CashbookItemTypeUpdateBody,
+  cashbookItemTypeUpdateBody,
+  type HexaCoreCreateBody,
+  hexaCoreCreateBody,
+  type HexaCoreUpdateBody,
+  hexaCoreUpdateBody,
   type HexaCostsBody,
   hexaCostsBody,
-  type HexaJobCoreCreateBody,
-  hexaJobCoreCreateBody,
-  type HexaJobCoreUpdateBody,
-  hexaJobCoreUpdateBody,
-  type HexaKindCreateBody,
-  hexaKindCreateBody,
-  type HexaKindUpdateBody,
-  hexaKindUpdateBody,
-  type HexaNameKindBody,
-  hexaNameKindBody,
+  type HexaJobBody,
+  hexaJobBody,
   type HexaStatCreateBody,
   hexaStatCreateBody,
   type HexaStatUpdateBody,
   hexaStatUpdateBody,
+  type HexaTypeCreateBody,
+  hexaTypeCreateBody,
+  type HexaTypeUpdateBody,
+  hexaTypeUpdateBody,
   type HuntLootCreateBody,
   huntLootCreateBody,
   type HuntLootUpdateBody,
   huntLootUpdateBody,
-  spendFormKey,
-  type SpendFormUpdateBody,
-  spendFormUpdateBody,
+  spendRewardTypeKey,
+  type SpendRewardTypeUpdateBody,
+  spendRewardTypeUpdateBody,
   type SpendGroupCreateBody,
   spendGroupCreateBody,
   type SpendGroupUpdateBody,
@@ -223,8 +228,6 @@ import {
   spendItemCreateBody,
   type SpendItemUpdateBody,
   spendItemUpdateBody,
-  type SpendRulesBody,
-  spendRulesBody,
   type SpendTileCreateBody,
   spendTileCreateBody,
   type SpendTileUpdateBody,
@@ -240,10 +243,10 @@ import {
   contentUpdateBody,
   type CostBody,
   costBody,
-  type EnhancementRulesBody,
-  enhancementRulesBody,
+  type GameRulesBody,
+  gameRulesBody,
   fromStarParam,
-  minLevelParam,
+  minRequiredLevelParam,
   mvpGradeParam,
   type MvpGradeUpdateBody,
   mvpGradeUpdateBody,
@@ -297,7 +300,7 @@ import {
 } from './admin.dto'
 import { BOSS_DROPS_HTML } from './views/boss-drops'
 import { BOSSES_HTML } from './views/bosses'
-import { CASHBOOK_CATEGORIES_HTML } from './views/cashbook-categories'
+import { CASHBOOK_CATEGORIES_HTML, CASHBOOK_ITEM_TYPES_HTML } from './views/cashbook-categories'
 import { CRYSTAL_PRICES_HTML } from './views/crystal-prices'
 import { DROP_BOXES_HTML } from './views/drop-boxes'
 import { DROP_MARKET_HTML } from './views/drop-market'
@@ -306,12 +309,16 @@ import { DROP_PRICES_HTML } from './views/drop-prices'
 import { USAGE_HTML } from './views/usage'
 import { USERS_HTML } from './views/users'
 import { UsageDashboardService } from './usage-dashboard.service'
-import { SPEND_CATALOG_HTML } from './views/spend-catalog'
+import { SPEND_CATALOG_HTML, SPEND_TILES_HTML } from './views/spend-catalog'
 import { SYMBOL_COSTS_HTML } from './views/symbol-costs'
-import { CONTENTS_HTML } from './views/contents'
-import { ENHANCEMENT_COSTS_HTML } from './views/enhancement-costs'
+import { CONTENT_CATEGORIES_HTML, CONTENTS_HTML } from './views/contents'
+import {
+  ENHANCEMENT_POTENTIAL_HTML,
+  ENHANCEMENT_STARFORCE_HTML,
+  ENHANCEMENT_SUPERIOR_HTML,
+} from './views/enhancement-costs'
 import { FAQ_SHEET_HTML, FAQS_HTML } from './views/faqs'
-import { HEXA_MATRIX_HTML } from './views/hexa-matrix'
+import { HEXA_COSTS_HTML, HEXA_MATRIX_HTML, HEXA_TYPES_HTML } from './views/hexa-matrix'
 import { HUNTING_GROUNDS_HTML } from './views/hunting-grounds'
 import { HUNT_LOOT_HTML } from './views/hunt-loot'
 import { MVP_GRADES_HTML } from './views/mvp-grades'
@@ -324,21 +331,21 @@ import { NOTICES_HTML } from './views/notices'
 function dropPriceFilter(query: DropPriceQuery): DropPriceFilter {
   return {
     itemKey: query.itemKey ?? null,
-    periodKey: query.periodKey ?? null,
+    periodCode: query.periodCode ?? null,
     source: query.source,
   }
 }
 
-/**
- * 운영자 화면. 인증은 앞단 nginx 의 auth_basic 이다. 게임 데이터 표(드롭 묶음 넷 · 월드 · 가계부 갈래 · 사냥 전리품 · 지출 카탈로그 · 심볼 비용 · 헥사 매트릭스 · 컨텐츠 · 장비 ·
- * 강화 비용 · MVP 등급 · 사냥터 · FAQ)도 여기다.
- *
- * 화면은 JSON 끝점을 fetch 로 부르는 작은 HTML 이다. 폼 본문 파서를 안 들이고 inject 로 그대로 검사한다.
- */
 /** 첫 요청에 읽어 둔다. 바뀌는 것은 배포뿐이다. */
 let chartScript: string | undefined
 
-@Controller('admin')
+/**
+ * 운영자 화면. 인증은 앞단 nginx 의 auth_basic 이다. 아이템 · 그림 · 앱 그림 · 공지 그림 올리기는 따로 컨트롤러가 있고, 나머지
+ * 화면과 그 JSON 끝점이 여기다.
+ *
+ * 화면은 JSON 끝점을 fetch 로 부르는 작은 HTML 이다. 폼 본문 파서를 안 들이고 inject 로 그대로 검사한다.
+ */
+@Controller()
 export class AdminController {
   constructor(
     private readonly bosses: BossesRepository,
@@ -361,29 +368,9 @@ export class AdminController {
     private readonly huntLoot: HuntLootRepository,
     private readonly hexa: HexaMatrixRepository,
     private readonly faqs: FaqsRepository,
-    private readonly assets: AssetsRepository,
     private readonly dashboard: UsageDashboardService,
+    private readonly rules: GameRulesRepository,
   ) {}
-
-  /**
-   * 그림 칸이 가리키는 그림이 그림 표에 있어야 쓴다. 앱은 번들 없이 서버 그림만 그리므로, 없는 그림을 가리키면
-   * 앱이 에러 없이 그림만 빈 채로 그린다. 그래서 쓰기 전에 막는다. 빈 칸은 보지 않는다.
-   */
-  private async requireAssets(
-    refs: readonly [AssetRef, string | null | undefined][],
-  ): Promise<void> {
-    const present = refs.flatMap(([ref, value]) => (value == null ? [] : [{ ref, value }]))
-    const missing = await this.assets.missing(present)
-    if (missing.length > 0)
-      throw new BadRequestException(`그림 표에 없는 그림이다: ${missing.join(', ')}`)
-  }
-
-  private requireContentAssets(body: ContentUpdateBody): Promise<void> {
-    return this.requireAssets([
-      ['mapBackground', body.backgroundMap],
-      ['bossPortrait', body.backgroundPortrait],
-    ])
-  }
 
   @Get()
   @Header('content-type', 'text/html; charset=utf-8')
@@ -399,22 +386,45 @@ export class AdminController {
     return BOSSES_HTML
   }
 
-  /** 규칙 둘을 적는다. */
-  @Put('bosses/rules')
-  @HttpCode(204)
-  async setRules(@Body(new ZodValidationPipe(rulesInput)) body: RulesInput): Promise<void> {
-    await this.bosses.setRules(body)
+  /** 보스 화면의 목록. 게임 데이터의 bosses 칸과 같다. */
+  @Get('bosses/rows')
+  @Header('cache-control', 'no-store')
+  bossRows() {
+    return this.bosses.catalog()
   }
 
-  /** 새 보스를 맨 뒤에 더한다. 같은 key 가 있으면 409 다. */
+  /** 규칙을 쓰는 화면(보스 · 지출 카탈로그 · 강화 비용)이 읽는다. 게임 데이터의 gameRules 칸과 같다. */
+  @Get('game-rules')
+  @Header('cache-control', 'no-store')
+  gameRules() {
+    return this.rules.section()
+  }
+
+  /** 받은 규칙만 고친다. 화면마다 자기 규칙만 보낸다. 규칙 줄이 없으면 409 다. */
+  @Put('game-rules')
+  @HttpCode(204)
+  async setGameRules(
+    @Body(new ZodValidationPipe(gameRulesBody)) body: GameRulesBody,
+  ): Promise<void> {
+    try {
+      await this.rules.update(body)
+    } catch (error) {
+      if (error instanceof NoGameRules)
+        throw new ConflictException('규칙 줄이 없다. 옮기는 스크립트가 만든다')
+      throw error
+    }
+  }
+
+  /** 새 보스를 맨 뒤에 더한다. 같은 key 가 있으면 409, 그림 표에 없는 초상이면 400 이다. */
   @Post('bosses')
   @HttpCode(201)
   async createBoss(@Body(new ZodValidationPipe(bossInput)) body: BossInput) {
-    await this.requireAssets([['bossPortrait', body.portraitSlug]])
     try {
       return await this.bosses.createBoss(body)
     } catch (error) {
       if (error instanceof BossExists) throw new ConflictException(`이미 있는 보스다: ${body.key}`)
+      if (error instanceof AssetNotFound)
+        throw new BadRequestException(`그림 표에 없는 그림이다: ${error.message}`)
       throw error
     }
   }
@@ -430,14 +440,14 @@ export class AdminController {
       throw new NotFoundException(`모르는 보스다: ${key}`)
   }
 
-  /** 별칭을 갈아 끼운다. 이미 있는 보스에서 고칠 수 있는 칸은 이것뿐이다. 모르는 보스는 404 다. */
-  @Put('bosses/:key/alias')
+  /** 줄인 이름을 갈아 끼운다. 이미 있는 보스에서 이름 칸으로 고칠 수 있는 것은 이것뿐이다. 모르는 보스는 404 다. */
+  @Put('bosses/:key/short-name')
   @HttpCode(204)
-  async setBossAlias(
+  async setBossShortName(
     @Param('key', new ZodValidationPipe(bossKeyParam)) key: string,
-    @Body(new ZodValidationPipe(aliasBody)) body: AliasBody,
+    @Body(new ZodValidationPipe(shortNameBody)) body: ShortNameBody,
   ): Promise<void> {
-    if (!(await this.bosses.setAlias(key, body.alias)))
+    if (!(await this.bosses.setShortName(key, body.shortName)))
       throw new NotFoundException(`모르는 보스다: ${key}`)
   }
 
@@ -466,9 +476,10 @@ export class AdminController {
     if (
       !(await this.bosses.upsertDifficulty(key, {
         difficulty,
+        cycle: body.cycle,
         requiredLevel: body.requiredLevel,
-        from: body.from ?? null,
-        until: body.until ?? null,
+        validFrom: body.validFrom ?? null,
+        validUntil: body.validUntil ?? null,
       }))
     ) {
       throw new NotFoundException(`모르는 보스다: ${key}`)
@@ -516,7 +527,7 @@ export class AdminController {
     const boss = await this.bosses.findByKey(body.boss)
     if (boss === null) throw new NotFoundException(`모르는 보스다: ${body.boss}`)
     try {
-      return await this.manual.openBoss(boss.id, body.from)
+      return await this.manual.openBoss(boss.id, body.fromDate)
     } catch (error) {
       if (error instanceof AlreadyOpen) throw new ConflictException(`이미 열려 있다: ${body.boss}`)
       throw error
@@ -556,7 +567,7 @@ export class AdminController {
     }
   }
 
-  /** 쓴다. 저장은 그 자리에서 되고 알림은 push 가 정한다. 지난 시각의 예약 · https 가 아닌 본문 주소는 400 이다. */
+  /** 쓴다. 올릴 시각이 있으면 그때 앱에 보이고 켠 알림도 그때 간다. 지난 시각의 예약 · https 가 아닌 본문 주소는 400 이다. */
   @Post('notices')
   @HttpCode(201)
   async createNotice(@Body(new ZodValidationPipe(noticeCreateBody)) body: NoticeCreateBody) {
@@ -565,22 +576,15 @@ export class AdminController {
         title: body.title,
         markdown: body.markdown,
         link: body.link ?? null,
-        push:
-          body.push === null || body.push === undefined
-            ? null
-            : {
-                title: body.push.title ?? null,
-                body: body.push.body ?? null,
-                scheduledAt: body.push.scheduledAt ? new Date(body.push.scheduledAt) : null,
-              },
+        publishAt: body.publishAt ? new Date(body.publishAt) : null,
+        push: pushRequest(body.push),
       })
     } catch (error) {
-      if (error instanceof SchedulePassed) throw new BadRequestException('예약 시각이 이미 지났다')
-      throw markdownRejection(error)
+      throw noticeRejection(error)
     }
   }
 
-  /** 고친다. 넥슨 공지나 없는 id 는 404, https 가 아닌 본문 주소는 400 이다. */
+  /** 고친다. 넥슨 공지나 없는 id 는 404, https 가 아닌 본문 주소 · 지난 예약 시각은 400, 올라간 공지의 시각 바꾸기는 409 다. */
   @Patch('notices/:id')
   async updateNotice(
     @Param('id', new ZodValidationPipe(rowId)) id: string,
@@ -592,13 +596,11 @@ export class AdminController {
         title: body.title,
         markdown: body.markdown,
         link: body.link ?? null,
-        push:
-          body.push === null || body.push === undefined
-            ? null
-            : { title: body.push.title ?? null, body: body.push.body ?? null },
+        publishAt: body.publishAt ? new Date(body.publishAt) : null,
+        push: pushRequest(body.push),
       })
     } catch (error) {
-      throw markdownRejection(error)
+      throw noticeRejection(error)
     }
     if (result === null) throw new NotFoundException()
     return result
@@ -610,11 +612,17 @@ export class AdminController {
     if (!(await this.notices.remove(id))) throw new NotFoundException()
   }
 
-  /** 아직 안 나간 예약을 내린다. 공지는 남는다. */
-  @Delete('notices/:id/schedule')
+  /** 예약한 공지를 지금 올린다. 켠 알림도 지금 간다. 없으면 404, 이미 올라갔으면 409 다. */
+  @Post('notices/:id/publish')
   @HttpCode(204)
-  async cancelSchedule(@Param('id', new ZodValidationPipe(rowId)) id: string): Promise<void> {
-    if (!(await this.notices.cancelSchedule(id))) throw new NotFoundException()
+  async publishNotice(@Param('id', new ZodValidationPipe(rowId)) id: string): Promise<void> {
+    let found: boolean
+    try {
+      found = await this.notices.publishNow(id)
+    } catch (error) {
+      throw noticeRejection(error)
+    }
+    if (!found) throw new NotFoundException()
   }
 
   /* ── FAQ ── */
@@ -831,7 +839,7 @@ export class AdminController {
   }
 
   /** 시세 차트 라이브러리. CDN 에 기대지 않으려고 의존성으로 들여 직접 내보낸다. 패키지 exports 가 dist 를 막아 package.json 옆에서 찾는다. */
-  @Get('assets/lightweight-charts.js')
+  @Get('drop-market/lightweight-charts.js')
   @Header('content-type', 'text/javascript; charset=utf-8')
   @Header('cache-control', 'public, max-age=86400')
   lightweightCharts(): string {
@@ -865,12 +873,11 @@ export class AdminController {
   @Post('worlds')
   @HttpCode(201)
   async createWorld(@Body(new ZodValidationPipe(worldCreateBody)) body: WorldCreateBody) {
-    await this.requireAssets([['worldEmblem', body.emblem]])
     try {
-      return await this.worlds.create({ ...body, emblem: body.emblem ?? null })
+      return await this.worlds.create({ ...body, emblemAssetId: body.emblemAssetId ?? null })
     } catch (error) {
       if (error instanceof WorldExists) throw new ConflictException(`이미 있는 월드다: ${body.key}`)
-      throw error
+      throw worldRejection(error)
     }
   }
 
@@ -881,9 +888,13 @@ export class AdminController {
     @Param('key', new ZodValidationPipe(snakeKey)) key: string,
     @Body(new ZodValidationPipe(worldUpdateBody)) body: WorldUpdateBody,
   ): Promise<void> {
-    await this.requireAssets([['worldEmblem', body.emblem]])
-    if (!(await this.worlds.update(key, { ...body, emblem: body.emblem ?? null })))
-      throw new NotFoundException(`모르는 월드다: ${key}`)
+    let found: boolean
+    try {
+      found = await this.worlds.update(key, { ...body, emblemAssetId: body.emblemAssetId ?? null })
+    } catch (error) {
+      throw worldRejection(error)
+    }
+    if (!found) throw new NotFoundException(`모르는 월드다: ${key}`)
   }
 
   @Post('worlds/:key/move')
@@ -904,7 +915,10 @@ export class AdminController {
     @Body(new ZodValidationPipe(worldPeriodBody)) body: WorldPeriodBody,
   ) {
     try {
-      return await this.worlds.addPeriod(key, { from: body.from, until: body.until })
+      return await this.worlds.addPeriod(key, {
+        validFrom: body.validFrom,
+        validUntil: body.validUntil,
+      })
     } catch (error) {
       if (error instanceof NoWorld) throw new NotFoundException(`모르는 월드다: ${key}`)
       throw periodRejection(error)
@@ -920,7 +934,10 @@ export class AdminController {
   ): Promise<void> {
     let found: boolean
     try {
-      found = await this.worlds.updatePeriod(id, { from: body.from, until: body.until })
+      found = await this.worlds.updatePeriod(id, {
+        validFrom: body.validFrom,
+        validUntil: body.validUntil,
+      })
     } catch (error) {
       throw periodRejection(error)
     }
@@ -943,23 +960,21 @@ export class AdminController {
     return SPEND_CATALOG_HTML
   }
 
-  /** 화면이 부른다. 앱이 받는 칸 그대로다. */
+  @Get('spend-catalog/tiles')
+  @Header('content-type', 'text/html; charset=utf-8')
+  @Header('cache-control', 'no-store')
+  spendTilesPage(): string {
+    return SPEND_TILES_HTML
+  }
+
+  /** 화면이 부른다. 묶음 · 타일 · 항목을 key 로 이은 관리 줄이다. */
   @Get('spend-catalog/rows')
   @Header('cache-control', 'no-store')
   spendCatalogRows() {
-    return this.spend.section()
+    return this.spend.adminRows()
   }
 
-  /** 관세율과 주화 판매가를 적는다. */
-  @Put('spend-catalog/rules')
-  @HttpCode(204)
-  async setSpendRules(
-    @Body(new ZodValidationPipe(spendRulesBody)) body: SpendRulesBody,
-  ): Promise<void> {
-    await this.spend.setRules(body)
-  }
-
-  /** 묶음을 맨 뒤에 더한다. 같은 key 는 409, 지출 갈래가 아니면 404 다. */
+  /** 묶음을 맨 뒤에 더한다. 같은 key 는 409, 지출 분류가 아니면 404 다. */
   @Post('spend-catalog/groups')
   @HttpCode(201)
   async createSpendGroup(
@@ -971,12 +986,12 @@ export class AdminController {
       if (error instanceof SpendGroupExists)
         throw new ConflictException(`이미 있는 묶음이다: ${body.key}`)
       if (error instanceof NoSpendCategory)
-        throw new NotFoundException(`모르는 지출 갈래다: ${body.category}`)
+        throw new NotFoundException(`모르는 지출 분류다: ${body.category}`)
       throw error
     }
   }
 
-  /** 이름 · 갈래 · 카드 제목 · 열림을 갈아 끼운다. 닫기가 곧 active 끄기다. 모르는 묶음 · 갈래는 404 다. */
+  /** 이름 · 분류 · 카드 제목 · 열림을 갈아 끼운다. 닫기가 곧 isActive 끄기다. 모르는 묶음 · 분류는 404 다. */
   @Put('spend-catalog/groups/:key')
   @HttpCode(204)
   async updateSpendGroup(
@@ -988,20 +1003,20 @@ export class AdminController {
         throw new NotFoundException(`모르는 묶음이다: ${key}`)
     } catch (error) {
       if (error instanceof NoSpendCategory)
-        throw new NotFoundException(`모르는 지출 갈래다: ${body.category}`)
+        throw new NotFoundException(`모르는 지출 분류다: ${body.category}`)
       throw error
     }
   }
 
-  /** 에픽던전 형태의 이름을 바꾼다. 형태는 앱 코드가 key 로 갈려 더하기가 없다. */
-  @Put('spend-catalog/forms/:key')
+  /** 에픽던전 추가 리워드 종류의 이름을 바꾼다. 종류는 앱 코드가 key 로 갈려 더하기가 없다. */
+  @Put('spend-catalog/reward-types/:key')
   @HttpCode(204)
-  async updateSpendForm(
-    @Param('key', new ZodValidationPipe(spendFormKey)) key: SpendForm,
-    @Body(new ZodValidationPipe(spendFormUpdateBody)) body: SpendFormUpdateBody,
+  async updateSpendRewardType(
+    @Param('key', new ZodValidationPipe(spendRewardTypeKey)) key: SpendRewardType,
+    @Body(new ZodValidationPipe(spendRewardTypeUpdateBody)) body: SpendRewardTypeUpdateBody,
   ): Promise<void> {
-    if (!(await this.spend.updateForm(key, body.name)))
-      throw new NotFoundException(`모르는 형태다: ${key}`)
+    if (!(await this.spend.updateRewardType(key, body.name)))
+      throw new NotFoundException(`모르는 추가 리워드 종류다: ${key}`)
   }
 
   @Post('spend-catalog/groups/:key/move')
@@ -1014,27 +1029,22 @@ export class AdminController {
       throw new NotFoundException(`모르는 묶음이다: ${key}`)
   }
 
-  /** 타일을 더한다. 같은 key 는 409 다. */
+  /** 타일을 더한다. 같은 key 는 409, 없는 그림은 400 이다. */
   @Post('spend-catalog/tiles')
   @HttpCode(201)
   async createSpendTile(
     @Body(new ZodValidationPipe(spendTileCreateBody)) body: SpendTileCreateBody,
   ) {
-    await this.requireAssets([
-      ['itemIcon', body.iconFile],
-      ['mapIcon', body.iconMap],
-    ])
     try {
       return await this.spend.createTile({
         key: body.key,
         name: body.name,
-        iconFile: body.iconFile ?? null,
-        iconMap: body.iconMap ?? null,
+        iconAssetId: body.iconAssetId ?? null,
       })
     } catch (error) {
       if (error instanceof SpendTileExists)
         throw new ConflictException(`이미 있는 타일이다: ${body.key}`)
-      throw error
+      throw assetRejection(error)
     }
   }
 
@@ -1044,18 +1054,16 @@ export class AdminController {
     @Param('key', new ZodValidationPipe(snakeKey)) key: string,
     @Body(new ZodValidationPipe(spendTileUpdateBody)) body: SpendTileUpdateBody,
   ): Promise<void> {
-    await this.requireAssets([
-      ['itemIcon', body.iconFile],
-      ['mapIcon', body.iconMap],
-    ])
-    if (
-      !(await this.spend.updateTile(key, {
+    let found: boolean
+    try {
+      found = await this.spend.updateTile(key, {
         name: body.name,
-        iconFile: body.iconFile ?? null,
-        iconMap: body.iconMap ?? null,
-      }))
-    )
-      throw new NotFoundException(`모르는 타일이다: ${key}`)
+        iconAssetId: body.iconAssetId ?? null,
+      })
+    } catch (error) {
+      throw assetRejection(error)
+    }
+    if (!found) throw new NotFoundException(`모르는 타일이다: ${key}`)
   }
 
   /** 항목을 묶음 맨 뒤에 더한다. 모르는 묶음 · 타일은 404, 같은 key 는 409, 시트가 못 가르는 모양은 400 이다. */
@@ -1100,13 +1108,20 @@ export class AdminController {
       throw new NotFoundException(`모르는 항목이다: ${key}`)
   }
 
-  /* ── 가계부 갈래 ── */
+  /* ── 가계부 분류 ── */
 
   @Get('cashbook-categories')
   @Header('content-type', 'text/html; charset=utf-8')
   @Header('cache-control', 'no-store')
   cashbookCategoriesPage(): string {
     return CASHBOOK_CATEGORIES_HTML
+  }
+
+  @Get('cashbook-categories/item-types')
+  @Header('content-type', 'text/html; charset=utf-8')
+  @Header('cache-control', 'no-store')
+  cashbookItemTypesPage(): string {
+    return CASHBOOK_ITEM_TYPES_HTML
   }
 
   /** 화면이 부른다. 앱이 받는 칸 그대로다. */
@@ -1116,19 +1131,18 @@ export class AdminController {
     return this.cashbook.section()
   }
 
-  /** 갈래를 그 쪽 맨 뒤에 더한다. 같은 (entryType, key) 는 409 다. 앱은 폼을 모르는 갈래를 못 고르게 막는다. */
+  /** 분류를 그 쪽 맨 뒤에 더한다. 같은 (entryType, key) 는 409 다. 앱은 폼을 모르는 분류를 못 고르게 막는다. */
   @Post('cashbook-categories')
   @HttpCode(201)
   async createCashbookCategory(
     @Body(new ZodValidationPipe(cashbookCategoryCreateBody)) body: CashbookCategoryCreateBody,
   ) {
-    await this.requireAssets([['itemIcon', body.iconFile]])
     try {
       return await this.cashbook.createCategory({ ...body, unit: body.unit ?? null })
     } catch (error) {
       if (error instanceof CashbookCategoryExists)
-        throw new ConflictException(`이미 있는 갈래다: ${body.entryType}.${body.key}`)
-      throw error
+        throw new ConflictException(`이미 있는 분류다: ${body.entryType}.${body.key}`)
+      throw assetRejection(error)
     }
   }
 
@@ -1139,9 +1153,16 @@ export class AdminController {
     @Param('key', new ZodValidationPipe(snakeKey)) key: string,
     @Body(new ZodValidationPipe(cashbookCategoryUpdateBody)) body: CashbookCategoryUpdateBody,
   ): Promise<void> {
-    await this.requireAssets([['itemIcon', body.iconFile]])
-    if (!(await this.cashbook.updateCategory(entryType, key, { ...body, unit: body.unit ?? null })))
-      throw new NotFoundException(`모르는 갈래다: ${entryType}.${key}`)
+    let found: boolean
+    try {
+      found = await this.cashbook.updateCategory(entryType, key, {
+        ...body,
+        unit: body.unit ?? null,
+      })
+    } catch (error) {
+      throw assetRejection(error)
+    }
+    if (!found) throw new NotFoundException(`모르는 분류다: ${entryType}.${key}`)
   }
 
   @Post('cashbook-categories/:entryType/:key/move')
@@ -1152,18 +1173,18 @@ export class AdminController {
     @Body(new ZodValidationPipe(moveBody)) body: MoveBody,
   ): Promise<void> {
     if (!(await this.cashbook.moveCategory(entryType, key, body.direction)))
-      throw new NotFoundException(`모르는 갈래다: ${entryType}.${key}`)
+      throw new NotFoundException(`모르는 분류다: ${entryType}.${key}`)
   }
 
   /** 아이템 종류의 이름 · 단위 · 관세 여부를 바꾼다. 종류는 앱 코드가 key 로 갈려 더하기가 없다. */
-  @Put('cashbook-item-kinds/:key')
+  @Put('cashbook-item-types/:key')
   @HttpCode(204)
-  async updateCashbookItemKind(
+  async updateCashbookItemType(
     @Param('key', new ZodValidationPipe(snakeKey)) key: string,
-    @Body(new ZodValidationPipe(cashbookItemKindUpdateBody)) body: CashbookItemKindUpdateBody,
+    @Body(new ZodValidationPipe(cashbookItemTypeUpdateBody)) body: CashbookItemTypeUpdateBody,
   ): Promise<void> {
     if (
-      !(await this.cashbook.updateItemKind(key, {
+      !(await this.cashbook.updateItemType(key, {
         name: body.name,
         unit: body.unit ?? null,
         hasTariff: body.hasTariff,
@@ -1181,24 +1202,23 @@ export class AdminController {
     return HUNT_LOOT_HTML
   }
 
-  /** 화면이 부른다. 앱이 받는 칸 그대로다. */
+  /** 화면이 부른다. 아이템 key · 이름 · 그림을 함께 든 관리 줄이다. */
   @Get('hunt-loot/rows')
   @Header('cache-control', 'no-store')
   huntLootRows() {
-    return this.huntLoot.section()
+    return this.huntLoot.adminRows()
   }
 
   /** 맨 뒤에 더한다. 같은 key 와 이름이 같은 다른 key 의 아이템은 409 다. */
   @Post('hunt-loot')
   @HttpCode(201)
   async createHuntLoot(@Body(new ZodValidationPipe(huntLootCreateBody)) body: HuntLootCreateBody) {
-    await this.requireAssets([['itemIcon', body.iconFile]])
     try {
       return await this.huntLoot.create({
         ...body,
         npcPriceMeso: body.npcPriceMeso ?? null,
-        from: body.from ?? null,
-        until: body.until ?? null,
+        validFrom: body.validFrom ?? null,
+        validUntil: body.validUntil ?? null,
       })
     } catch (error) {
       if (error instanceof HuntLootExists)
@@ -1213,14 +1233,13 @@ export class AdminController {
     @Param('key', new ZodValidationPipe(snakeKey)) key: string,
     @Body(new ZodValidationPipe(huntLootUpdateBody)) body: HuntLootUpdateBody,
   ): Promise<void> {
-    await this.requireAssets([['itemIcon', body.iconFile]])
     let found: boolean
     try {
       found = await this.huntLoot.update(key, {
         ...body,
         npcPriceMeso: body.npcPriceMeso ?? null,
-        from: body.from ?? null,
-        until: body.until ?? null,
+        validFrom: body.validFrom ?? null,
+        validUntil: body.validUntil ?? null,
       })
     } catch (error) {
       if (error instanceof HuntLootPriceShape)
@@ -1287,11 +1306,10 @@ export class AdminController {
     }
   }
 
-  /** 심볼을 묶음 맨 뒤에 더한다. 비용은 따로 한 번에 넣는다. 모르는 묶음은 404, 같은 key 는 409 다. */
+  /** 심볼을 묶음 맨 뒤에 더한다. 비용은 따로 한 번에 넣는다. 모르는 묶음은 404, 같은 key 는 409, 그림 표에 없는 그림은 400 이다. */
   @Post('symbol-costs/symbols')
   @HttpCode(201)
   async createSymbol(@Body(new ZodValidationPipe(symbolCreateBody)) body: SymbolCreateBody) {
-    await this.requireAssets([['itemIcon', body.iconFile]])
     try {
       return await this.symbolCosts.createSymbol(body)
     } catch (error) {
@@ -1299,7 +1317,7 @@ export class AdminController {
         throw new NotFoundException(`모르는 묶음이다: ${body.group}`)
       if (error instanceof SymbolExists)
         throw new ConflictException(`이미 있는 심볼이다: ${body.key}`)
-      throw error
+      throw assetRejection(error)
     }
   }
 
@@ -1309,9 +1327,13 @@ export class AdminController {
     @Param('key', new ZodValidationPipe(snakeKey)) key: string,
     @Body(new ZodValidationPipe(symbolUpdateBody)) body: SymbolUpdateBody,
   ): Promise<void> {
-    await this.requireAssets([['itemIcon', body.iconFile]])
-    if (!(await this.symbolCosts.updateSymbol(key, body)))
-      throw new NotFoundException(`모르는 심볼이다: ${key}`)
+    let found: boolean
+    try {
+      found = await this.symbolCosts.updateSymbol(key, body)
+    } catch (error) {
+      throw assetRejection(error)
+    }
+    if (!found) throw new NotFoundException(`모르는 심볼이다: ${key}`)
   }
 
   @Post('symbol-costs/symbols/:key/move')
@@ -1324,7 +1346,7 @@ export class AdminController {
       throw new NotFoundException(`모르는 심볼이다: ${key}`)
   }
 
-  /** 레벨 여럿의 새 비용을 한 번에 연다. 지금 줄은 닫힌다. 모르는 심볼은 404, 시작 · 레벨 · 빠진 레벨은 400 이다. */
+  /** 강화 전 레벨 여럿의 새 비용을 한 번에 연다. 지금 줄은 닫힌다. 모르는 심볼은 404, 시작 · 레벨 · 빠진 레벨은 400 이다. */
   @Post('symbol-costs/symbols/:key/costs')
   @HttpCode(201)
   async addSymbolCosts(
@@ -1332,7 +1354,10 @@ export class AdminController {
     @Body(new ZodValidationPipe(symbolCostsBody)) body: SymbolCostsBody,
   ) {
     try {
-      return await this.symbolCosts.addCosts(key, { from: body.from ?? null, costs: body.costs })
+      return await this.symbolCosts.addCosts(key, {
+        validFrom: body.validFrom ?? null,
+        costs: body.costs,
+      })
     } catch (error) {
       if (error instanceof NoSymbol) throw new NotFoundException(`모르는 심볼이다: ${key}`)
       if (error instanceof LevelOutOfRange)
@@ -1371,52 +1396,60 @@ export class AdminController {
     return HEXA_MATRIX_HTML
   }
 
-  /** 화면이 부른다. 앱이 받는 칸에 이름 표 · 직업별 코어의 id 를 더한 것이다. */
+  @Get('hexa-matrix/types')
+  @Header('content-type', 'text/html; charset=utf-8')
+  @Header('cache-control', 'no-store')
+  hexaTypesPage(): string {
+    return HEXA_TYPES_HTML
+  }
+
+  @Get('hexa-matrix/costs')
+  @Header('content-type', 'text/html; charset=utf-8')
+  @Header('cache-control', 'no-store')
+  hexaCostsPage(): string {
+    return HEXA_COSTS_HTML
+  }
+
+  /** 화면이 부른다. 앱이 받는 칸과 같다. */
   @Get('hexa-matrix/rows')
   @Header('cache-control', 'no-store')
   hexaMatrixRows() {
-    return this.hexa.adminRows()
+    return this.hexa.section()
   }
 
-  /** 종류를 맨 뒤에 더한다. 비용은 따로 한 번에 넣는다. 같은 key · 같은 API 타입의 기본 종류가 있으면 409 다. */
-  @Post('hexa-matrix/kinds')
+  /** 종류를 맨 뒤에 더한다. 비용은 따로 한 번에 넣는다. 같은 key · 같은 넥슨 타입의 기본 종류가 있으면 409, 없는 그림은 400 이다. */
+  @Post('hexa-matrix/types')
   @HttpCode(201)
-  async createHexaKind(@Body(new ZodValidationPipe(hexaKindCreateBody)) body: HexaKindCreateBody) {
-    await this.requireAssets([['itemIcon', body.iconFile]])
+  async createHexaType(@Body(new ZodValidationPipe(hexaTypeCreateBody)) body: HexaTypeCreateBody) {
     try {
-      return await this.hexa.createKind(body)
+      return await this.hexa.createType(body)
     } catch (error) {
-      if (error instanceof HexaKindExists)
+      if (error instanceof HexaTypeExists)
         throw new ConflictException(`이미 있는 종류다: ${body.key}`)
-      if (error instanceof DefaultKindTaken)
-        throw new ConflictException(`이 API 타입에는 기본 종류가 이미 있다: ${error.message}`)
-      throw error
+      throw hexaRejection(error)
     }
   }
 
   /** key 를 빼고 갈아 끼운다. 모르면 404, 기본 종류가 겹치거나 만렙 위에 비용 줄이 있으면 409 다. */
-  @Put('hexa-matrix/kinds/:key')
+  @Put('hexa-matrix/types/:key')
   @HttpCode(204)
-  async updateHexaKind(
+  async updateHexaType(
     @Param('key', new ZodValidationPipe(snakeKey)) key: string,
-    @Body(new ZodValidationPipe(hexaKindUpdateBody)) body: HexaKindUpdateBody,
+    @Body(new ZodValidationPipe(hexaTypeUpdateBody)) body: HexaTypeUpdateBody,
   ): Promise<void> {
-    await this.requireAssets([['itemIcon', body.iconFile]])
     let found: boolean
     try {
-      found = await this.hexa.updateKind(key, body)
+      found = await this.hexa.updateType(key, body)
     } catch (error) {
-      if (error instanceof DefaultKindTaken)
-        throw new ConflictException(`이 API 타입에는 기본 종류가 이미 있다: ${error.message}`)
       if (error instanceof HexaLevelsAboveMax)
         throw new ConflictException(`만렙 위에 비용 줄이 있다. 레벨 ${error.message} 까지 있다`)
-      throw error
+      throw hexaRejection(error)
     }
     if (!found) throw new NotFoundException(`모르는 종류다: ${key}`)
   }
 
   /** 비용 줄 전부를 갈아 끼운다. 모르는 종류는 404, 레벨이 0 부터 만렙 - 1 까지 꼭 한 번씩이 아니면 400 이다. */
-  @Put('hexa-matrix/kinds/:key/costs')
+  @Put('hexa-matrix/types/:key/costs')
   @HttpCode(204)
   async replaceHexaCosts(
     @Param('key', new ZodValidationPipe(snakeKey)) key: string,
@@ -1425,7 +1458,7 @@ export class AdminController {
     try {
       await this.hexa.replaceCosts(key, body.costs)
     } catch (error) {
-      if (error instanceof NoHexaKind) throw new NotFoundException(`모르는 종류다: ${key}`)
+      if (error instanceof NoHexaType) throw new NotFoundException(`모르는 종류다: ${key}`)
       if (error instanceof CostLevelsMismatch)
         throw new BadRequestException(
           `${error.message}. 레벨 0 부터 만렙 - 1 까지 한 번씩 있어야 한다`,
@@ -1434,73 +1467,73 @@ export class AdminController {
     }
   }
 
-  /** 기본 종류가 아닌 코어의 이름을 적는다. 모르는 종류는 400, 같은 이름은 409 다. */
-  @Post('hexa-matrix/names')
+  /** 새 직업. 같은 이름은 409 다. */
+  @Post('hexa-matrix/jobs')
   @HttpCode(201)
-  async addHexaNameKind(@Body(new ZodValidationPipe(hexaNameKindBody)) body: HexaNameKindBody) {
+  async createHexaJob(@Body(new ZodValidationPipe(hexaJobBody)) body: HexaJobBody) {
     try {
-      return await this.hexa.addNameKind(body)
+      return await this.hexa.createJob(body)
     } catch (error) {
-      if (error instanceof NoHexaKind) throw new BadRequestException(`모르는 종류다: ${body.kind}`)
-      if (error instanceof NameKindExists)
-        throw new ConflictException(`이미 있는 이름이다: ${body.name}`)
-      throw error
+      throw hexaRejection(error)
     }
   }
 
-  @Delete('hexa-matrix/names/:id')
+  /** 직업 이름을 고친다. 모르면 404, 같은 이름은 409 다. */
+  @Put('hexa-matrix/jobs/:id')
   @HttpCode(204)
-  async removeHexaNameKind(@Param('id', new ZodValidationPipe(rowId)) id: string): Promise<void> {
-    if (!(await this.hexa.removeNameKind(id))) throw new NotFoundException()
-  }
-
-  /** 직업 안 맨 뒤에 더한다. 같은 직업에 같은 이름이 있으면 409 다. */
-  @Post('hexa-matrix/job-cores')
-  @HttpCode(201)
-  async createHexaJobCore(
-    @Body(new ZodValidationPipe(hexaJobCoreCreateBody)) body: HexaJobCoreCreateBody,
-  ) {
-    await this.requireAssets([['skillIcon', body.iconFile]])
-    try {
-      return await this.hexa.createJobCore(body)
-    } catch (error) {
-      if (error instanceof JobCoreExists)
-        throw new ConflictException(`${body.job} 에 이미 있는 코어다: ${body.name}`)
-      throw error
-    }
-  }
-
-  @Put('hexa-matrix/job-cores/:id')
-  @HttpCode(204)
-  async updateHexaJobCore(
+  async updateHexaJob(
     @Param('id', new ZodValidationPipe(rowId)) id: string,
-    @Body(new ZodValidationPipe(hexaJobCoreUpdateBody)) body: HexaJobCoreUpdateBody,
+    @Body(new ZodValidationPipe(hexaJobBody)) body: HexaJobBody,
   ): Promise<void> {
-    await this.requireAssets([['skillIcon', body.iconFile]])
     let found: boolean
     try {
-      found = await this.hexa.updateJobCore(id, body)
+      found = await this.hexa.updateJob(id, body)
     } catch (error) {
-      if (error instanceof JobCoreExists)
-        throw new ConflictException(`그 직업에 이미 있는 코어다: ${body.name}`)
-      throw error
+      throw hexaRejection(error)
     }
     if (!found) throw new NotFoundException()
   }
 
-  @Delete('hexa-matrix/job-cores/:id')
-  @HttpCode(204)
-  async removeHexaJobCore(@Param('id', new ZodValidationPipe(rowId)) id: string): Promise<void> {
-    if (!(await this.hexa.removeJobCore(id))) throw new NotFoundException()
+  /** 그 직업 · 종류 안 맨 뒤에 더한다. 모르는 직업 · 종류 · 그림은 400, 같은 직업에 같은 이름이 있으면 409 다. */
+  @Post('hexa-matrix/cores')
+  @HttpCode(201)
+  async createHexaCore(@Body(new ZodValidationPipe(hexaCoreCreateBody)) body: HexaCoreCreateBody) {
+    try {
+      return await this.hexa.createCore(body)
+    } catch (error) {
+      throw hexaRejection(error)
+    }
   }
 
-  @Post('hexa-matrix/job-cores/:id/move')
+  @Put('hexa-matrix/cores/:id')
   @HttpCode(204)
-  async moveHexaJobCore(
+  async updateHexaCore(
+    @Param('id', new ZodValidationPipe(rowId)) id: string,
+    @Body(new ZodValidationPipe(hexaCoreUpdateBody)) body: HexaCoreUpdateBody,
+  ): Promise<void> {
+    let found: boolean
+    try {
+      found = await this.hexa.updateCore(id, body)
+    } catch (error) {
+      throw hexaRejection(error)
+    }
+    if (!found) throw new NotFoundException()
+  }
+
+  @Delete('hexa-matrix/cores/:id')
+  @HttpCode(204)
+  async removeHexaCore(@Param('id', new ZodValidationPipe(rowId)) id: string): Promise<void> {
+    if (!(await this.hexa.removeCore(id))) throw new NotFoundException()
+  }
+
+  /** 같은 직업 · 같은 종류 안에서 한 칸 옮긴다. */
+  @Post('hexa-matrix/cores/:id/move')
+  @HttpCode(204)
+  async moveHexaCore(
     @Param('id', new ZodValidationPipe(rowId)) id: string,
     @Body(new ZodValidationPipe(moveBody)) body: MoveBody,
   ): Promise<void> {
-    if (!(await this.hexa.moveJobCore(id, body.direction))) throw new NotFoundException()
+    if (!(await this.hexa.moveCore(id, body.direction))) throw new NotFoundException()
   }
 
   /** 스탯을 맨 뒤에 더한다. 같은 key 는 409 다. */
@@ -1510,7 +1543,7 @@ export class AdminController {
     try {
       return await this.hexa.createStat({
         ...body,
-        activationFragments: body.activationFragments ?? null,
+        activationFragmentQuantity: body.activationFragmentQuantity ?? null,
       })
     } catch (error) {
       if (error instanceof HexaStatExists)
@@ -1527,14 +1560,14 @@ export class AdminController {
   ): Promise<void> {
     const found = await this.hexa.updateStat(key, {
       ...body,
-      activationFragments: body.activationFragments ?? null,
+      activationFragmentQuantity: body.activationFragmentQuantity ?? null,
     })
     if (!found) throw new NotFoundException(`모르는 스탯이다: ${key}`)
   }
 
   /* ── 드롭 아이템 목록 ── */
 
-  /** 드롭 표 화면이 아이템을 고를 때 부른다. 앱이 받는 칸에 월드 간 거래 불가를 더했다. 아이템은 아이템 화면이 고친다. */
+  /** 드롭 표 화면이 아이템을 고를 때 부른다. 아이템은 아이템 화면이 고친다. */
   @Get('drop-items/rows')
   @Header('cache-control', 'no-store')
   dropItemRows() {
@@ -1554,7 +1587,7 @@ export class AdminController {
   @Get('drop-boxes/rows')
   @Header('cache-control', 'no-store')
   async dropBoxRows() {
-    const [section, items] = await Promise.all([this.boxes.section(), this.items.section()])
+    const [section, items] = await Promise.all([this.boxes.adminRows(), this.items.adminSection()])
     const nameOf = new Map(items.items.map((i) => [i.key, i.name]))
     return {
       updatedAt: section.updatedAt,
@@ -1574,8 +1607,8 @@ export class AdminController {
     try {
       return await this.boxes.create({
         item: body.item,
-        levelMin: body.levelMin ?? null,
-        levelMax: body.levelMax ?? null,
+        ringLevelMin: body.ringLevelMin ?? null,
+        ringLevelMax: body.ringLevelMax ?? null,
       })
     } catch (error) {
       if (error instanceof NoDropItemForBox)
@@ -1593,14 +1626,14 @@ export class AdminController {
   ): Promise<void> {
     if (
       !(await this.boxes.setLevels(item, {
-        levelMin: body.levelMin ?? null,
-        levelMax: body.levelMax ?? null,
+        ringLevelMin: body.ringLevelMin ?? null,
+        ringLevelMax: body.ringLevelMax ?? null,
       }))
     )
       throw new NotFoundException(`모르는 상자다: ${item}`)
   }
 
-  /** 내용물을 맨 뒤에 더한다. 모르는 상자 · 아이템은 404, 이미 있으면 409 다. */
+  /** 내용물을 맨 뒤에 더한다. 모르는 상자 · 아이템은 404, 이미 있거나 상자가 하나로 정해지지 않으면 409 다. */
   @Post('drop-boxes/:item/contents')
   @HttpCode(204)
   async addBoxContent(
@@ -1615,6 +1648,7 @@ export class AdminController {
         throw new NotFoundException(`모르는 아이템이다: ${body.item}`)
       if (error instanceof ContentExists)
         throw new ConflictException(`이미 든 아이템이다: ${body.item}`)
+      if (error instanceof AmbiguousDropBox) throw new ConflictException(error.message)
       throw error
     }
   }
@@ -1655,7 +1689,7 @@ export class AdminController {
     return { rows: await this.drops.rows(query.boss, query.difficulty) }
   }
 
-  /** 줄을 그 조합 · 갈래의 맨 뒤에 더한다. 모르는 조합 · 아이템은 404, 같은 줄은 409 다. */
+  /** 줄을 그 조합 · 분류의 맨 뒤에 더한다. 모르는 조합 · 아이템은 404, 같은 줄이나 상자가 하나로 정해지지 않는 줄은 409 다. */
   @Post('boss-drops')
   @HttpCode(201)
   async createBossDrop(@Body(new ZodValidationPipe(bossDropCreateBody)) body: BossDropCreateBody) {
@@ -1665,9 +1699,9 @@ export class AdminController {
         difficulty: body.difficulty,
         category: body.category,
         item: body.item,
-        amount: body.amount ?? null,
-        from: body.from ?? null,
-        until: body.until ?? null,
+        quantity: body.quantity ?? null,
+        validFrom: body.validFrom ?? null,
+        validUntil: body.validUntil ?? null,
       })
     } catch (error) {
       if (error instanceof NoBossDifficultyForDrop)
@@ -1675,7 +1709,10 @@ export class AdminController {
       if (error instanceof NoDropItemForDrop)
         throw new NotFoundException(`모르는 아이템이다: ${body.item}`)
       if (error instanceof RewardExists)
-        throw new ConflictException('같은 조합 · 갈래 · 아이템 · 시작의 줄이 이미 있다')
+        throw new ConflictException(
+          '같은 조합 · 아이템 · 시작의 줄이 이미 있다. 분류가 달라도 같은 줄이다',
+        )
+      if (error instanceof AmbiguousDropBox) throw new ConflictException(error.message)
       throw error
     }
   }
@@ -1689,23 +1726,19 @@ export class AdminController {
     try {
       if (
         !(await this.drops.update(id, {
-          amount: body.amount ?? null,
-          from: body.from ?? null,
-          until: body.until ?? null,
+          quantity: body.quantity ?? null,
+          validFrom: body.validFrom ?? null,
+          validUntil: body.validUntil ?? null,
         }))
       )
         throw new NotFoundException()
     } catch (error) {
       if (error instanceof RewardExists)
-        throw new ConflictException('같은 조합 · 갈래 · 아이템 · 시작의 줄이 이미 있다')
+        throw new ConflictException(
+          '같은 조합 · 아이템 · 시작의 줄이 이미 있다. 분류가 달라도 같은 줄이다',
+        )
       throw error
     }
-  }
-
-  @Delete('boss-drops/:id')
-  @HttpCode(204)
-  async deleteBossDrop(@Param('id', new ZodValidationPipe(rowId)) id: string): Promise<void> {
-    if (!(await this.drops.remove(id))) throw new NotFoundException()
   }
 
   @Post('boss-drops/:id/move')
@@ -1730,14 +1763,14 @@ export class AdminController {
   @Get('crystal-prices/rows')
   @Header('cache-control', 'no-store')
   async crystalPriceRows() {
-    const [pairs, catalog, section] = await Promise.all([
+    const [pairs, rules, section] = await Promise.all([
       this.crystals.pairs(),
-      this.bosses.catalog(),
+      this.rules.section(),
       this.crystals.section(),
     ])
     return {
       updatedAt: section.updatedAt,
-      defaultMaxPartySize: catalog.rules.defaultMaxPartySize,
+      defaultMaxPartySize: rules.gameRules?.defaultMaxPartySize ?? null,
       pairs,
     }
   }
@@ -1754,7 +1787,7 @@ export class AdminController {
     try {
       return await this.crystals.addPrice(boss, difficulty, {
         priceMeso: body.priceMeso,
-        from: body.from ?? null,
+        validFrom: body.validFrom ?? null,
       })
     } catch (error) {
       if (error instanceof NoBossDifficultyForPrice)
@@ -1804,14 +1837,21 @@ export class AdminController {
     return CONTENTS_HTML
   }
 
-  /** 화면이 부른다. 앱이 받는 칸 그대로다. */
+  @Get('contents/categories')
+  @Header('content-type', 'text/html; charset=utf-8')
+  @Header('cache-control', 'no-store')
+  contentCategoriesPage(): string {
+    return CONTENT_CATEGORIES_HTML
+  }
+
+  /** 화면이 부른다. 앱이 받는 칸에 컨텐츠마다 분류 key 를 더한 것이다. */
   @Get('contents/rows')
   @Header('cache-control', 'no-store')
   contentRows() {
-    return this.contents.section()
+    return this.contents.adminRows()
   }
 
-  /** 갈래의 글자 · 태그 · 한도 · 공유 차례를 갈아 끼운다. 갈래는 ENUM 이라 더하고 지우는 끝점이 없다. 모르면 404 다. */
+  /** 분류의 글자 · 태그 · 한도 · 공유 차례를 갈아 끼운다. 분류는 ENUM 이라 더하고 지우는 끝점이 없다. 모르면 404 다. */
   @Put('contents/categories/:key')
   @HttpCode(204)
   async updateContentCategory(
@@ -1822,12 +1862,12 @@ export class AdminController {
       !(await this.contents.updateCategory(key, {
         name: body.name,
         countTag: body.countTag ?? null,
-        hideCountTag: body.hideCountTag,
-        weeklyLimit: body.weeklyLimit ?? null,
-        sharedOrder: body.sharedOrder ?? null,
+        hidesCountTag: body.hidesCountTag,
+        weeklyMaxCount: body.weeklyMaxCount ?? null,
+        sharedSortOrder: body.sharedSortOrder ?? null,
       }))
     )
-      throw new NotFoundException(`모르는 갈래다: ${key}`)
+      throw new NotFoundException(`모르는 분류다: ${key}`)
   }
 
   @Post('contents/categories/:key/move')
@@ -1837,33 +1877,31 @@ export class AdminController {
     @Body(new ZodValidationPipe(moveBody)) body: MoveBody,
   ): Promise<void> {
     if (!(await this.contents.moveCategory(key, body.direction)))
-      throw new NotFoundException(`모르는 갈래다: ${key}`)
+      throw new NotFoundException(`모르는 분류다: ${key}`)
   }
 
-  /** 컨텐츠를 섹션 맨 뒤에 더한다. 모르는 갈래는 404, 같은 key 나 공백만 다른 API 이름은 409 다. */
+  /** 컨텐츠를 같은 주기의 맨 뒤에 더한다. 모르는 분류는 404, 같은 key 나 공백만 다른 API 이름은 409, 없는 그림은 400 이다. */
   @Post('contents')
   @HttpCode(201)
   async createContent(@Body(new ZodValidationPipe(contentCreateBody)) body: ContentCreateBody) {
-    await this.requireContentAssets(body)
     try {
       return await this.contents.createContent({
         ...contentFields(body),
         key: body.key,
-        section: body.section,
+        cycle: body.cycle,
       })
     } catch (error) {
       throw contentError(error, body.key)
     }
   }
 
-  /** 컨텐츠를 갈아 끼운다. key 와 섹션은 못 바꾼다. 모르면 404 다. */
+  /** 컨텐츠를 갈아 끼운다. key 와 주기는 못 바꾼다. 모르면 404 다. */
   @Put('contents/:key')
   @HttpCode(204)
   async updateContent(
     @Param('key', new ZodValidationPipe(snakeKey)) key: string,
     @Body(new ZodValidationPipe(contentUpdateBody)) body: ContentUpdateBody,
   ): Promise<void> {
-    await this.requireContentAssets(body)
     try {
       if (!(await this.contents.updateContent(key, contentFields(body))))
         throw new NotFoundException(`모르는 컨텐츠다: ${key}`)
@@ -1888,35 +1926,43 @@ export class AdminController {
   @Header('content-type', 'text/html; charset=utf-8')
   @Header('cache-control', 'no-store')
   enhancementCostsPage(): string {
-    return ENHANCEMENT_COSTS_HTML
+    return ENHANCEMENT_POTENTIAL_HTML
+  }
+
+  @Get('enhancement-costs/starforce')
+  @Header('content-type', 'text/html; charset=utf-8')
+  @Header('cache-control', 'no-store')
+  enhancementStarforcePage(): string {
+    return ENHANCEMENT_STARFORCE_HTML
+  }
+
+  @Get('enhancement-costs/superior')
+  @Header('content-type', 'text/html; charset=utf-8')
+  @Header('cache-control', 'no-store')
+  enhancementSuperiorPage(): string {
+    return ENHANCEMENT_SUPERIOR_HTML
   }
 
   @Get('enhancement-costs/rows')
   @Header('cache-control', 'no-store')
   enhancementCostRows() {
-    return this.enhancement.section()
-  }
-
-  /** 규칙 셋을 적는다. 셋 다 받는다. */
-  @Put('enhancement-costs/rules')
-  @HttpCode(204)
-  async setEnhancementRules(
-    @Body(new ZodValidationPipe(enhancementRulesBody)) body: EnhancementRulesBody,
-  ): Promise<void> {
-    await this.enhancement.setRules(body)
+    return this.enhancement.adminRows()
   }
 
   /** 잠재 재설정의 칸 하나를 고친다. 없는 칸은 404 다. */
-  @Put('enhancement-costs/potential/:type/:minLevel/:grade')
+  @Put('enhancement-costs/potential/:type/:minRequiredLevel/:grade')
   @HttpCode(204)
   async setPotentialResetCost(
     @Param('type', new ZodValidationPipe(potentialTypeParam)) type: PotentialResetType,
-    @Param('minLevel', new ZodValidationPipe(minLevelParam)) minLevel: number,
+    @Param('minRequiredLevel', new ZodValidationPipe(minRequiredLevelParam))
+    minRequiredLevel: number,
     @Param('grade', new ZodValidationPipe(potentialGradeParam)) grade: PotentialGrade,
     @Body(new ZodValidationPipe(costBody)) body: CostBody,
   ): Promise<void> {
-    if (!(await this.enhancement.setPotentialResetCost(type, minLevel, grade, body.costMeso)))
-      throw new NotFoundException(`모르는 구간이다: ${type}/${minLevel}/${grade}`)
+    if (
+      !(await this.enhancement.setPotentialResetCost(type, minRequiredLevel, grade, body.costMeso))
+    )
+      throw new NotFoundException(`모르는 구간이다: ${type}/${minRequiredLevel}/${grade}`)
   }
 
   /** 구간을 등급 넷과 함께 더한다. 같은 구간은 409 다. */
@@ -1926,7 +1972,7 @@ export class AdminController {
     @Body(new ZodValidationPipe(potentialBandBody)) body: PotentialBandBody,
   ): Promise<void> {
     try {
-      await this.enhancement.addPotentialResetBand(body.type, body.minLevel, body.costs)
+      await this.enhancement.addPotentialResetBand(body.type, body.minRequiredLevel, body.costs)
     } catch (error) {
       if (error instanceof BandExists)
         throw new ConflictException(`이미 있는 구간이다: ${error.message}`)
@@ -1934,20 +1980,21 @@ export class AdminController {
     }
   }
 
-  /** 구간을 등급 넷과 함께 지운다. min_level 1 은 409, 없으면 404 다. */
-  @Delete('enhancement-costs/potential/:type/:minLevel')
+  /** 구간을 등급 넷과 함께 지운다. 착용 레벨 1 구간은 409, 없으면 404 다. */
+  @Delete('enhancement-costs/potential/:type/:minRequiredLevel')
   @HttpCode(204)
   async removePotentialResetBand(
     @Param('type', new ZodValidationPipe(potentialTypeParam)) type: PotentialResetType,
-    @Param('minLevel', new ZodValidationPipe(minLevelParam)) minLevel: number,
+    @Param('minRequiredLevel', new ZodValidationPipe(minRequiredLevelParam))
+    minRequiredLevel: number,
   ): Promise<void> {
     try {
-      if (!(await this.enhancement.removePotentialResetBand(type, minLevel)))
-        throw new NotFoundException(`모르는 구간이다: ${type}/${minLevel}`)
+      if (!(await this.enhancement.removePotentialResetBand(type, minRequiredLevel)))
+        throw new NotFoundException(`모르는 구간이다: ${type}/${minRequiredLevel}`)
     } catch (error) {
       if (error instanceof BaseBand)
         throw new ConflictException(
-          'min_level 1 구간은 못 지운다. 어느 레벨이든 한 줄에 걸려야 한다',
+          '착용 레벨 1 구간은 못 지운다. 어느 레벨이든 한 줄에 걸려야 한다',
         )
       throw error
     }
@@ -2041,7 +2088,7 @@ export class AdminController {
   ): Promise<void> {
     let found: boolean
     try {
-      found = await this.enhancement.setSuperiorItemIcon(name, body.assetId)
+      found = await this.enhancement.setSuperiorItemIcon(name, body.iconAssetId)
     } catch (error) {
       if (error instanceof AssetNotFound)
         throw new BadRequestException(`그림 표에 없는 그림이다: ${error.message}`)
@@ -2107,35 +2154,41 @@ export class AdminController {
   @Get('hunting-grounds/rows')
   @Header('cache-control', 'no-store')
   huntingGroundRows() {
-    return this.hunting.section()
+    return this.hunting.adminRows()
   }
 
-  /** 지역을 맨 뒤에 더한다. 같은 key 는 409 다. */
+  /** 지역을 맨 뒤에 더한다. 같은 key 는 409, 그림 표에 없는 그림은 400 이다. */
   @Post('hunting-grounds/regions')
   @HttpCode(201)
   async createHuntingRegion(
     @Body(new ZodValidationPipe(huntingRegionCreateBody)) body: HuntingRegionCreateBody,
   ) {
-    await this.requireAssets([['mapIcon', body.iconMap]])
     try {
-      return await this.hunting.createRegion({ ...body, iconMap: body.iconMap ?? null })
+      return await this.hunting.createRegion({ ...body, iconAssetId: body.iconAssetId ?? null })
     } catch (error) {
       if (error instanceof RegionExists)
         throw new ConflictException(`이미 있는 지역이다: ${body.key}`)
-      throw error
+      throw assetRejection(error)
     }
   }
 
-  /** 이름 · 힘 종류 · 아이콘을 갈아 끼운다. key 는 사냥터가 들어 못 바꾼다. 모르면 404 다. */
+  /** 이름 · 힘 종류 · 아이콘을 갈아 끼운다. key 는 사냥터가 들어 못 바꾼다. 모르면 404, 그림 표에 없는 그림은 400 이다. */
   @Put('hunting-grounds/regions/:key')
   @HttpCode(204)
   async updateHuntingRegion(
     @Param('key', new ZodValidationPipe(snakeKey)) key: string,
     @Body(new ZodValidationPipe(huntingRegionUpdateBody)) body: HuntingRegionUpdateBody,
   ): Promise<void> {
-    await this.requireAssets([['mapIcon', body.iconMap]])
-    if (!(await this.hunting.updateRegion(key, { ...body, iconMap: body.iconMap ?? null })))
-      throw new NotFoundException(`모르는 지역이다: ${key}`)
+    let found: boolean
+    try {
+      found = await this.hunting.updateRegion(key, {
+        ...body,
+        iconAssetId: body.iconAssetId ?? null,
+      })
+    } catch (error) {
+      throw assetRejection(error)
+    }
+    if (!found) throw new NotFoundException(`모르는 지역이다: ${key}`)
   }
 
   @Post('hunting-grounds/regions/:key/move')
@@ -2193,7 +2246,7 @@ export class AdminController {
     @Param('key', new ZodValidationPipe(snakeKey)) key: string,
     @Body(new ZodValidationPipe(huntingGroundPopularBody)) body: HuntingGroundPopularBody,
   ): Promise<void> {
-    if (!(await this.hunting.setGroundPopular(key, body.popular)))
+    if (!(await this.hunting.setGroundPopular(key, body.isPopular)))
       throw new NotFoundException(`모르는 사냥터다: ${key}`)
   }
 }
@@ -2209,10 +2262,12 @@ function huntingGroundError(error: unknown, key: string): unknown {
   return error
 }
 
-/** 사냥 전리품 쓰기에서 이름이 같은 다른 key 의 아이템을 409 로 옮긴다. 한 물건이 두 key 로 서면 기록이 갈린다. */
+/** 사냥 전리품 쓰기의 거절. 이름이 같은 다른 아이템은 409, 그림 표에 없는 그림은 400 이다. */
 function nameTakenError(error: unknown): unknown {
   if (error instanceof HuntLootNameTaken)
     return new ConflictException(`이름이 같은 아이템이 다른 key 로 있다: ${error.message}`)
+  if (error instanceof AssetNotFound)
+    return new BadRequestException(`그림 표에 없는 그림이다: ${error.message}`)
   return error
 }
 
@@ -2221,29 +2276,28 @@ function contentFields(body: ContentUpdateBody) {
   return {
     apiName: body.apiName,
     category: body.category,
-    displayName: body.displayName,
+    name: body.name,
     shortName: body.shortName,
-    backgroundMap: body.backgroundMap ?? null,
-    backgroundPortrait: body.backgroundPortrait ?? null,
     countTag: body.countTag ?? null,
     type: body.type,
-    maxCount: body.maxCount,
+    checkType: body.checkType,
+    maxCount: body.maxCount ?? null,
     requiredLevel: body.requiredLevel ?? null,
-    from: body.from ?? null,
-    until: body.until ?? null,
+    validFrom: body.validFrom ?? null,
+    validUntil: body.validUntil ?? null,
     shareScope: body.shareScope,
-    sharedShortName: body.sharedShortName ?? null,
-    onlyWhenScheduled: body.onlyWhenScheduled,
-    trustRegistrationFlag: body.trustRegistrationFlag,
-    cumulativeScore: body.cumulativeScore,
-    maxCountOverride: body.maxCountOverride ?? null,
+    backgroundMapAssetId: body.backgroundMapAssetId ?? null,
+    backgroundPortraitAssetId: body.backgroundPortraitAssetId ?? null,
+    regionIconAssetId: body.regionIconAssetId ?? null,
   }
 }
 
-/** 컨텐츠 쓰기의 실패를 HTTP 로 옮긴다. 모르는 갈래는 404, 같은 key 와 겹치는 API 이름은 409 다. */
+/** 컨텐츠 쓰기의 실패를 HTTP 로 옮긴다. 모르는 분류는 404, 같은 key 와 겹치는 API 이름은 409, 없는 그림은 400 이다. */
 function contentError(error: unknown, key: string): unknown {
+  if (error instanceof AssetNotFound)
+    return new BadRequestException(`그림 표에 없는 그림이다: ${error.message}`)
   if (error instanceof NoContentCategory)
-    return new NotFoundException(`모르는 갈래다: ${error.message}`)
+    return new NotFoundException(`모르는 분류다: ${error.message}`)
   if (error instanceof ContentKeyExists) return new ConflictException(`이미 있는 컨텐츠다: ${key}`)
   if (error instanceof ApiNameTaken)
     return new ConflictException(`공백만 다른 API 이름이 이미 있다: ${error.message}`)
@@ -2256,17 +2310,16 @@ function spendItemFields(body: SpendItemUpdateBody) {
   return {
     tile: body.tile,
     name: body.name,
-    shortName: body.shortName ?? null,
     tier: body.tier ?? null,
     currency: body.currency,
     unitPrice: body.unitPrice ?? null,
     unit: body.unit,
     maxQuantity: body.maxQuantity ?? null,
-    rewardCoins: body.rewardCoins ?? null,
-    from: body.from ?? null,
-    until: body.until ?? null,
+    rewardCoinQuantity: body.rewardCoinQuantity ?? null,
+    validFrom: body.validFrom ?? null,
+    validUntil: body.validUntil ?? null,
     options: body.options,
-    forms: body.forms,
+    rewardTypes: body.rewardTypes,
   }
 }
 
@@ -2297,6 +2350,20 @@ function toAdminNotice(row: AppNoticeRow) {
   }
 }
 
+/** 알림 문구 본문을 서비스 입력으로. 없으면 알림을 안 보낸다. */
+function pushRequest(push: NoticeCreateBody['push']): PushRequest | null {
+  return push === null || push === undefined
+    ? null
+    : { title: push.title ?? null, body: push.body ?? null }
+}
+
+/** 공지 쓰기의 거절. 지난 예약 시각은 400, 이미 올라간 공지는 409, 본문 주소는 markdownRejection 이 고른다. */
+function noticeRejection(error: unknown): unknown {
+  if (error instanceof SchedulePassed) return new BadRequestException('예약 시각이 이미 지났다')
+  if (error instanceof AlreadyPublished) return new ConflictException('이미 올라간 공지다')
+  return markdownRejection(error)
+}
+
 /** 공지 본문의 거절을 400 으로 바꾼 예외. 메시지에 거절한 주소가 들어 있다. 다른 에러는 그대로 돌려준다. */
 function markdownRejection(error: unknown): unknown {
   return error instanceof MarkdownRejected ? new BadRequestException(error.message) : error
@@ -2306,6 +2373,38 @@ function markdownRejection(error: unknown): unknown {
 function periodRejection(error: unknown): unknown {
   if (error instanceof PeriodOverlap)
     return new BadRequestException('같은 월드의 다른 기간과 겹친다')
-  if (error instanceof PeriodNotAfter) return new BadRequestException('until 은 from 보다 뒤다')
+  if (error instanceof PeriodNotAfter)
+    return new BadRequestException('validUntil 은 validFrom 보다 뒤다')
+  return error
+}
+
+/** 월드 쓰기의 거절. 그림 표에 없는 엠블럼과 거래권 표에 없는 거래권은 400 이다. */
+function worldRejection(error: unknown): unknown {
+  if (error instanceof AssetNotFound)
+    return new BadRequestException(`그림 표에 없는 그림이다: ${error.message}`)
+  if (error instanceof NoTradeGroup)
+    return new BadRequestException(`거래권 표에 없는 거래권이다: ${error.message}`)
+  return error
+}
+
+/** 그림 줄 id 를 받는 쓰기의 거절. 그림 표에 없는 그림은 400 이다. */
+function assetRejection(error: unknown): unknown {
+  if (error instanceof AssetNotFound)
+    return new BadRequestException(`그림 표에 없는 그림이다: ${error.message}`)
+  return error
+}
+
+/** 헥사 매트릭스 쓰기의 거절. 본문이 가리키는 줄이 없으면 400, 겹치면 409 다. */
+function hexaRejection(error: unknown): unknown {
+  if (error instanceof AssetNotFound)
+    return new BadRequestException(`그림 표에 없는 그림이다: ${error.message}`)
+  if (error instanceof NoJob) return new BadRequestException(`모르는 직업이다: ${error.message}`)
+  if (error instanceof NoHexaType) return new BadRequestException(`모르는 종류다: ${error.message}`)
+  if (error instanceof DefaultTypeTaken)
+    return new ConflictException(`이 넥슨 타입에는 기본 종류가 이미 있다: ${error.message}`)
+  if (error instanceof JobExists)
+    return new ConflictException(`이미 있는 직업이다: ${error.message}`)
+  if (error instanceof HexaCoreExists)
+    return new ConflictException(`그 직업에 이미 있는 코어다: ${error.message}`)
   return error
 }

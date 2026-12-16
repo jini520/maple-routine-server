@@ -1,3 +1,4 @@
+import { EDIT_CSS, EDIT_JS } from './edit-kit'
 import { MONEY_JS } from './price-format'
 
 type MenuItem =
@@ -5,42 +6,42 @@ type MenuItem =
 
 /** 왼쪽 메뉴의 차례. 경로와 이름, 또는 접고 펴는 묶음 */
 const MENU: readonly MenuItem[] = [
-  ['/admin', '홈'],
-  ['/admin/notices', '공지'],
-  ['/admin/faqs', 'FAQ'],
+  ['/', '홈'],
+  ['/notices', '공지'],
+  ['/faqs', 'FAQ'],
   {
     label: '게임데이터',
     items: [
-      ['/admin/items', '아이템'],
-      ['/admin/assets', '그림'],
-      ['/admin/app-images', '앱 그림'],
+      ['/items', '아이템'],
+      ['/images', '그림'],
+      ['/app-images', '앱 그림'],
       {
         label: '보스',
         items: [
-          ['/admin/bosses', '보스 목록'],
-          ['/admin/drop-boxes', '상자'],
-          ['/admin/boss-drops', '드롭 표'],
-          ['/admin/crystal-prices', '결정석 가격'],
+          ['/bosses', '보스 목록'],
+          ['/drop-boxes', '상자'],
+          ['/boss-drops', '드롭 표'],
+          ['/crystal-prices', '결정석 가격'],
         ],
       },
       {
         label: '가계부',
         items: [
-          ['/admin/cashbook-categories', '가계부 갈래'],
-          ['/admin/hunt-loot', '사냥 전리품'],
-          ['/admin/spend-catalog', '지출 카탈로그'],
-          ['/admin/symbol-costs', '심볼 비용'],
-          ['/admin/hexa-matrix', '헥사 매트릭스'],
-          ['/admin/contents', '컨텐츠'],
-          ['/admin/enhancement-costs', '강화 비용'],
-          ['/admin/mvp-grades', 'MVP 등급'],
+          ['/cashbook-categories', '가계부 분류'],
+          ['/hunt-loot', '사냥 전리품'],
+          ['/spend-catalog', '지출 카탈로그'],
+          ['/symbol-costs', '심볼 비용'],
+          ['/hexa-matrix', '헥사 매트릭스'],
+          ['/contents', '컨텐츠'],
+          ['/enhancement-costs', '강화 비용'],
+          ['/mvp-grades', 'MVP 등급'],
         ],
       },
       {
         label: '기타',
         items: [
-          ['/admin/worlds', '월드'],
-          ['/admin/hunting-grounds', '사냥터'],
+          ['/worlds', '월드'],
+          ['/hunting-grounds', '사냥터'],
         ],
       },
     ],
@@ -48,13 +49,13 @@ const MENU: readonly MenuItem[] = [
   {
     label: '로그',
     items: [
-      ['/admin/drop-prices', '드롭 가격'],
-      ['/admin/drop-market', '드롭 시세'],
-      ['/admin/users', '사용자'],
-      ['/admin/usage', '사용 로그'],
+      ['/drop-prices', '드롭 가격'],
+      ['/drop-market', '드롭 시세'],
+      ['/users', '사용자'],
+      ['/usage', '사용 로그'],
     ],
   },
-  { label: '임시 기능', items: [['/admin/manual-completion', '보스 직접 완료']] },
+  { label: '임시 기능', items: [['/manual-completion', '보스 직접 완료']] },
 ]
 
 function contains(item: MenuItem, path: string): boolean {
@@ -133,7 +134,7 @@ export function layout(path: string, title: string, body: string): string {
   .nav details[open] > summary::after { transform: rotate(90deg) }
   .nav summary:hover { background: var(--surface-2); color: var(--text) }
   .nav .group { display: flex; flex-direction: column; gap: 2px; margin-left: 10px; padding-left: 6px }
-  .main { padding: 28px 24px 56px; min-width: 0 }
+  .main { padding: 24px 24px 28px; min-width: 0 }
   .page { max-width: 1120px; display: grid; gap: 20px }
   @media (max-width: 760px) {
     .shell { grid-template-columns: 1fr }
@@ -165,6 +166,8 @@ export function layout(path: string, title: string, body: string): string {
   .hint { margin: 0; color: var(--text-3); font-size: 12.5px }
   .card > .body { padding: 16px 20px 18px; display: grid; gap: 14px }
   .card > .table { margin-top: 14px; overflow-x: auto }
+  .fill { overflow: auto }
+  .fill thead th { position: sticky; top: 0; z-index: 1 }
   .card > .list { display: grid; gap: 4px; padding: 4px; background: var(--surface-2); margin-top: 14px }
   .sub { display: grid; gap: 12px; padding: 14px 16px; border-radius: var(--r-input); background: var(--surface-2) }
 
@@ -238,13 +241,18 @@ export function layout(path: string, title: string, body: string): string {
   .item a { color: var(--accent-ink); word-break: break-all }
   .empty-text { color: var(--text-3); text-align: center; padding: 22px 20px; background: var(--surface); border-radius: 8px }
 
-  .links { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 12px }
-  .links a { display: grid; gap: 6px; padding: 18px 20px; text-decoration: none; color: inherit }
+  .home { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 3fr); gap: 20px; align-items: start }
+  .home-cols { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 20px; align-items: start }
+  .home-col, .home section { display: grid; gap: 8px; align-content: start }
+  .home-col { gap: 16px }
+  @media (max-width: 900px) { .home, .home-cols { grid-template-columns: 1fr } }
+  .links { display: grid; gap: 6px }
+  .links a { display: grid; gap: 2px; padding: 10px 14px; text-decoration: none; color: inherit }
   .links a:hover { background: var(--surface-2) }
-  .section { font-size: 16px; font-weight: 700; letter-spacing: -.01em; color: var(--text); margin: 12px 0 -8px; padding-top: 16px }
-  .subsection { font-size: 12.5px; font-weight: 600; letter-spacing: .02em; color: var(--text-3); margin: 0 0 -10px }
+  .section { font-size: 16px; font-weight: 700; letter-spacing: -.01em; color: var(--text); margin: 0 }
+  .subsection { font-size: 12.5px; font-weight: 600; letter-spacing: .02em; color: var(--text-3); margin: 0 }
   .links h3 { font-size: 15px; font-weight: 600; margin: 0; color: var(--accent-ink) }
-  .links p { margin: 0; color: var(--text-2); font-size: 13px }
+  .links p { margin: 0; color: var(--text-2); font-size: 13px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden }
 
   .dash-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px }
   .dash-filters .btns { display: flex; gap: 6px; flex-wrap: wrap }
@@ -412,12 +420,13 @@ export function layout(path: string, title: string, body: string): string {
   .legend i { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 5px }
 
   @media (prefers-reduced-motion: no-preference) { .btn, .nav a, .links a { transition: background-color .12s ease, color .12s ease } }
+  ${EDIT_CSS}
 </style>
 </head>
 <body>
 <div class="shell">
   <nav class="nav" aria-label="관리 메뉴">
-    <a class="brand" href="/admin"><span class="mark" aria-hidden="true"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 2c.6 2.4 1.8 4.2 3.6 5.4l-1.2 1.8 3.6-.6c.3 2 1.3 3.5 3 4.5l-2.4 1.2 2.4 2.1-3.9.3-.9 3.3-3-2.4-.6 4.4h-1.2l-.6-4.4-3 2.4-.9-3.3-3.9-.3 2.4-2.1L3 13.1c1.7-1 2.7-2.5 3-4.5l3.6.6-1.2-1.8C10.2 6.2 11.4 4.4 12 2z"/></svg></span>메이플 루틴 <small>관리</small></a>
+    <a class="brand" href="/"><span class="mark" aria-hidden="true"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 2c.6 2.4 1.8 4.2 3.6 5.4l-1.2 1.8 3.6-.6c.3 2 1.3 3.5 3 4.5l-2.4 1.2 2.4 2.1-3.9.3-.9 3.3-3-2.4-.6 4.4h-1.2l-.6-4.4-3 2.4-.9-3.3-3.9-.3 2.4-2.1L3 13.1c1.7-1 2.7-2.5 3-4.5l3.6.6-1.2-1.8C10.2 6.2 11.4 4.4 12 2z"/></svg></span>메이플 루틴 <small>관리</small></a>
     ${menu}
   </nav>
   <main class="main">
@@ -451,10 +460,27 @@ export function layout(path: string, title: string, body: string): string {
   function inline() { var d = el('div', undefined, 'inline'); for (var i = 0; i < arguments.length; i++) d.appendChild(arguments[i]); return d; }
   function field(label, small, control) { var d = el('div', undefined, 'field'); var l = el('label', label); if (small) { l.appendChild(document.createTextNode(' ')); l.appendChild(el('small', small)); } d.appendChild(l); d.appendChild(control); return d; }
   function mini(headers, tbody) { var wrap = el('div', undefined, 'mini'); var t = el('table'); var thead = el('thead'); var hr = el('tr'); headers.forEach(function (h) { hr.appendChild(el('th', h)); }); thead.appendChild(hr); t.appendChild(thead); t.appendChild(tbody); wrap.appendChild(t); return wrap; }
-  function fail(what, r) { return what + ' ' + r.status + '\\n' + r.text; }
+  // 화면 아래 끝까지 채우는 칸. 긴 목록이 페이지를 늘리지 않고 그 칸 안에서 스크롤된다. 위의 글이 데이터를 받고 길어지거나
+  // 창 크기가 바뀌면 칸의 위치가 달라져 다시 잰다.
+  function fillToBottom(node, gap) {
+    function fit() {
+      var height = Math.max(320, Math.floor(innerHeight - (node.getBoundingClientRect().top + scrollY) - gap)) + 'px';
+      if (node.style.height !== height) node.style.height = height;
+    }
+    fit(); addEventListener('resize', fit); new ResizeObserver(fit).observe(document.body);
+  }
+  // 서버가 준 거절 이유. 검사 실패는 칸 이름과 이유를 줄마다 적는다. JSON 그대로 보이면 무엇이 틀렸는지 찾아 읽어야 한다.
+  function reason(r) {
+    var m = r.json && r.json.message;
+    if (Array.isArray(m)) return m.map(function (x) { return typeof x === 'string' ? x : ((x.path && x.path.length ? x.path.join('.') + ': ' : '') + x.message); }).join('\\n');
+    if (typeof m === 'string') return m;
+    return r.text || '';
+  }
+  function fail(what, r) { return what + ' ' + r.status + '\\n' + reason(r); }
   function orNull(v) { v = (v || '').trim(); return v === '' ? null : v; }
   function meso(n) { return Number(n).toLocaleString('ko-KR'); }
   ${MONEY_JS}
+  ${EDIT_JS}
   // 표 머리를 정렬 단추로 채운다. 같은 칸을 다시 누르면 방향이 바뀌고, 처음 누르면 글자 칸은 가나다 차례, 숫자 칸은 큰 것부터다.
   // cols 의 한 칸은 { label, key, num, text } 이고 key 가 없으면 정렬하지 않는 칸이다. sort 는 { key, dir } 이고 dir 은 1 · -1 이다.
   function sortHeader(tr, cols, sort, onSort) {

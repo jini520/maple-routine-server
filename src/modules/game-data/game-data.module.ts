@@ -4,12 +4,12 @@ import { AppImagesModule } from '../app-images/app-images.module'
 import { AssetsModule } from '../assets/assets.module'
 import { BossDropsModule } from '../boss-drops/boss-drops.module'
 import { BossesModule } from '../bosses/bosses.module'
+import { GameRulesModule } from '../game-rules/game-rules.module'
 import { CashbookCategoriesModule } from '../cashbook-categories/cashbook-categories.module'
 import { ContentsModule } from '../contents/contents.module'
 import { CrystalPricesModule } from '../crystal-prices/crystal-prices.module'
 import { DropItemsModule } from '../drop-items/drop-items.module'
 import { EnhancementCostsModule } from '../enhancement-costs/enhancement-costs.module'
-import { EquipmentItemsModule } from '../equipment-items/equipment-items.module'
 import { FaqsModule } from '../faqs/faqs.module'
 import { HexaMatrixModule } from '../hexa-matrix/hexa-matrix.module'
 import { HuntingGroundsModule } from '../hunting-grounds/hunting-grounds.module'
@@ -26,6 +26,7 @@ import { GameDataService } from './game-data.service'
 @Module({
   imports: [
     BossesModule,
+    GameRulesModule,
     DropItemsModule,
     BossDropsModule,
     CrystalPricesModule,
@@ -33,7 +34,6 @@ import { GameDataService } from './game-data.service'
     SpendCatalogModule,
     SymbolCostsModule,
     ContentsModule,
-    EquipmentItemsModule,
     EnhancementCostsModule,
     MvpGradesModule,
     HuntingGroundsModule,

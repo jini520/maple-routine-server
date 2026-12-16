@@ -4,11 +4,12 @@ import { layout } from './layout'
  * 드롭 시세 한눈에 보기. 장비 · 소비를 고르고 장비는 거래권을, 소비는 월드를 고른다. 시세 하나(아이템 · 반지 레벨)가 한 줄이다.
  * 소비 아이템은 월드끼리 거래할 수 없어 값이 월드마다 다르고, 장비는 거래권 안에서 관세 10% 로 오가 차이가 작다.
  * 고른 것은 주소의 kind · key 에 남아 새로고침해도 그대로다. 정렬과 검색은 받은 줄 안에서 한다. 줄을 누르면 아이템 화면으로 간다.
+ * 표는 화면 아래 끝까지 채우고 그 안에서 스크롤한다. 한 화면에 들어오게 하되 쪽으로 나누지 않는다.
  */
 export const DROP_MARKET_HTML = layout(
-  '/admin/drop-market',
+  '/drop-market',
   '드롭 시세',
-  `<div class="head"><div><h1>드롭 시세</h1><p>장비는 거래권마다, 소비 아이템은 월드마다 센 시세다. 잘못 적은 값은 IQR 울타리로 빼고 센다. 금일은 KST 0시부터, 금주는 목요일 0시부터다. 거래권은 <a href="/admin/worlds">월드</a>, 소비 여부는 <a href="/admin/drop-items">드롭 아이템</a> 화면에서 바꾼다.</p></div></div>
+  `<div class="head"><div><h1>드롭 시세</h1><p>장비는 거래권마다, 소비 아이템은 월드마다 센 시세다. 잘못 적은 값은 IQR 울타리로 빼고 센다. 금일은 KST 0시부터, 금주는 목요일 0시부터다. 거래권은 <a href="/worlds">월드</a>, 소비 여부는 <a href="/items">아이템</a> 화면에서 그 아이템이 든 묶음의 종류로 정한다.</p></div></div>
 <div id="message" class="msg" role="status" hidden></div>
 <div class="toolbar">
   <div id="kinds" class="seg" role="group" aria-label="종류"></div>
@@ -20,7 +21,7 @@ export const DROP_MARKET_HTML = layout(
 </div>
 <section class="card">
   <header><div><h2 id="scope-name"></h2><p class="hint" id="scope-worlds"></p></div><p id="count"></p></header>
-  <div class="table"><table><thead><tr id="head"></tr></thead><tbody id="rows"></tbody></table></div>
+  <div class="table fill" id="list"><table><thead><tr id="head"></tr></thead><tbody id="rows"></tbody></table></div>
 </section>
 <script>
   var KINDS = [['equipment', '장비'], ['consumable', '소비']];
@@ -86,7 +87,7 @@ export const DROP_MARKET_HTML = layout(
       tr.addEventListener('click', function () {
         var q = new URLSearchParams({ kind: state.kind, key: state.key, item: m.itemKey });
         if (m.ringLevel !== null) q.set('ring', String(m.ringLevel));
-        location.href = '/admin/drop-market/item?' + q.toString();
+        location.href = '/drop-market/item?' + q.toString();
       });
       body.appendChild(tr);
     });
@@ -97,7 +98,7 @@ export const DROP_MARKET_HTML = layout(
   async function loadRows() {
     state.rows = [];
     if (!state.key) { renderRows(); return; }
-    var r = await call('GET', '/admin/drop-market/rows?' + new URLSearchParams({ kind: state.kind, key: state.key }).toString());
+    var r = await call('GET', '/drop-market/rows?' + new URLSearchParams({ kind: state.kind, key: state.key }).toString());
     if (!r.ok) { show(fail('못 읽었다', r), true); return; }
     show('', false);
     state.rows = r.json;
@@ -105,13 +106,14 @@ export const DROP_MARKET_HTML = layout(
   }
 
   async function load() {
-    var r = await call('GET', '/admin/drop-market/scopes');
+    var r = await call('GET', '/drop-market/scopes');
     if (!r.ok) { show(fail('못 읽었다', r), true); return; }
     state.scopes = r.json;
     document.getElementById('scope').addEventListener('change', function (e) { state.key = e.target.value; select(); });
     document.getElementById('q').addEventListener('input', function (e) { state.q = e.target.value; renderRows(); });
     select();
   }
+  fillToBottom(document.getElementById('list'), 32);
   load();
 </script>`,
 )

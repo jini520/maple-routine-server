@@ -1,14 +1,20 @@
-import { and, asc, eq, inArray, ne, sql } from 'drizzle-orm'
+import { and, asc, eq, inArray, isNotNull, ne, sql } from 'drizzle-orm'
 
 import type { Db } from '../../database/database.module'
 import {
+  accountSettings,
+  bossProfitCalculatorRecords,
+  bottomBarSubPageOrders,
   enhancementAnomalies,
-  nexonAccountKeys,
-  nexonAccountMapleIds,
+  enhancementSettledDays,
+  mapleIds,
   nexonAccounts,
-  subAccounts,
+  partyAppointments,
+  subAccountRegistrations,
+  trackedCharacters,
   users,
 } from '../../database/schema'
+import { lockOwners, type RecordOwner } from './owner-locks'
 
 export type Tx = Parameters<Parameters<Db['transaction']>[0]>[0]
 
@@ -32,26 +38,24 @@ export async function lockNexonAccounts(tx: Tx): Promise<void> {
   await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext('nexon_accounts'))`)
 }
 
-export async function findAccountByKey(
+export async function findAccountByMapleId(
   tx: Tx | Db,
-  apiKeyHash: Buffer,
+  mapleId: string,
 ): Promise<FoundAccount | null> {
   const [row] = await tx
     .select(ACCOUNT_COLUMNS)
-    .from(nexonAccountKeys)
-    .innerJoin(nexonAccounts, eq(nexonAccounts.id, nexonAccountKeys.nexonAccountId))
-    .where(eq(nexonAccountKeys.apiKeyHash, apiKeyHash))
+    .from(mapleIds)
+    .innerJoin(nexonAccounts, eq(nexonAccounts.id, mapleIds.nexonAccountId))
+    .where(eq(mapleIds.hash, mapleId))
   return row ?? null
 }
 
 /**
- * 키로 넥슨 계정을 찾고, 없으면 사람 · 계정 줄 · 키 줄을 함께 만든다.
- *
- * 같은 키가 동시에 오면 둘 다 사람을 만든다. 키의 UNIQUE 에 진 쪽은 만든 사람을 지우고(계정 줄은 함께 지워진다) 이긴 쪽을
- * 다시 읽는다.
+ * 메이플 ID 로 넥슨 계정을 찾고, 없으면 사람 · 계정 줄 · 메이플 ID 줄을 함께 만든다. `lockNexonAccounts` 안에서 부른다. 잠그지
+ * 않으면 같은 메이플 ID 가 동시에 와 UNIQUE 에 진 쪽이 실패한다.
  */
-export async function findOrCreateKeyAccount(tx: Tx, apiKeyHash: Buffer): Promise<FoundAccount> {
-  const found = await findAccountByKey(tx, apiKeyHash)
+export async function findOrCreateMapleIdAccount(tx: Tx, mapleId: string): Promise<FoundAccount> {
+  const found = await findAccountByMapleId(tx, mapleId)
   if (found !== null) return found
   const [user] = await tx.insert(users).values({}).returning({ id: users.id })
   if (user === undefined) throw new Error('사람을 만들지 못했다')
@@ -60,26 +64,18 @@ export async function findOrCreateKeyAccount(tx: Tx, apiKeyHash: Buffer): Promis
     .values({ userId: user.id })
     .returning(ACCOUNT_COLUMNS)
   if (account === undefined) throw new Error('계정 줄을 만들지 못했다')
-  const [key] = await tx
-    .insert(nexonAccountKeys)
-    .values({ nexonAccountId: account.nexonAccountId, apiKeyHash })
-    .onConflictDoNothing()
-    .returning({ id: nexonAccountKeys.id })
-  if (key !== undefined) return account
-  await tx.delete(users).where(eq(users.id, user.id))
-  const winner = await findAccountByKey(tx, apiKeyHash)
-  if (winner === null) throw new Error('키 줄을 만들지 못했다')
-  return winner
+  await tx.insert(mapleIds).values({ nexonAccountId: account.nexonAccountId, hash: mapleId })
+  return account
 }
 
 /**
- * 같은 넥슨 ID 인 두 줄을 into 하나로 합친다. 키 · 메이플 ID · 부계정 등록 · 강화 이상 보고를 옮기고 from 을 지운다. 기록은
- * 메이플 ID 를 가리키므로 메이플 ID 를 따라 옮겨진다. from 의 사람에게 다른 줄이 없으면 그 사람의 옛 기록을 into 의 사람에게
- * 옮기고 사람도 지운다.
+ * 같은 넥슨 ID 인 두 줄을 into 하나로 합친다. 메이플 ID · 부계정 등록 · 강화 이상 보고와 넥슨 계정에 붙는 기록을 옮기고 from
+ * 을 지운다. 둘 가운데 하나라도 옛 DB 계정이면 into 도 옛 DB 계정이다. 지우는 from 을 가리키는 줄은 함께 지워지므로 지우기 전에 옮겨야 한다. 캐릭터와 그 기록은 메이플 ID 를 가리키므로
+ * 메이플 ID 를 따라 옮겨진다. from 의 사람에게 다른 줄이 없으면 그 사람의 옛 기록을 into 의 사람에게 옮기고 사람도 지운다.
  */
 export async function mergeNexonAccounts(tx: Tx, from: string, into: string): Promise<void> {
   const [source] = await tx
-    .select({ userId: nexonAccounts.userId })
+    .select({ userId: nexonAccounts.userId, isFromOldDb: nexonAccounts.isFromOldDb })
     .from(nexonAccounts)
     .where(eq(nexonAccounts.id, from))
   const [target] = await tx
@@ -87,41 +83,57 @@ export async function mergeNexonAccounts(tx: Tx, from: string, into: string): Pr
     .from(nexonAccounts)
     .where(eq(nexonAccounts.id, into))
   if (source === undefined || target === undefined) throw new Error('합칠 넥슨 계정 줄이 없다')
+  // 옮기는 기록 줄은 변경 번호가 새로 붙는다. 그 주인을 받는 중인 기기가 이 번호를 건너뛰지 않게 쓰기처럼 잠근다.
+  const held = await tx
+    .select({ hash: mapleIds.hash })
+    .from(mapleIds)
+    .where(inArray(mapleIds.nexonAccountId, [from, into]))
+  await lockOwners(
+    tx,
+    [
+      { type: 'nexon_account', id: from },
+      { type: 'nexon_account', id: into },
+      ...held.map((row): RecordOwner => ({ type: 'maple_id', hash: row.hash })),
+    ],
+    'write',
+  )
 
-  await tx
-    .update(nexonAccountKeys)
-    .set({ nexonAccountId: into })
-    .where(eq(nexonAccountKeys.nexonAccountId, from))
-  await tx
-    .update(nexonAccountMapleIds)
-    .set({ nexonAccountId: into })
-    .where(eq(nexonAccountMapleIds.nexonAccountId, from))
+  await tx.update(mapleIds).set({ nexonAccountId: into }).where(eq(mapleIds.nexonAccountId, from))
 
   // 합치면 자기 자신을 잇게 되는 등록과, into 가 이미 다른 로그인의 부계정일 때 from 의 등록은 지운다. 부계정은 로그인 하나에만 붙는다.
   await tx.execute(sql`
-    DELETE FROM ${subAccounts}
-     WHERE (login_account_id = ${from} AND sub_account_id = ${into})
-        OR (login_account_id = ${into} AND sub_account_id = ${from})
-        OR (sub_account_id = ${from}
-            AND EXISTS (SELECT 1 FROM ${subAccounts} s WHERE s.sub_account_id = ${into}))`)
-  await tx.update(subAccounts).set({ subAccountId: into }).where(eq(subAccounts.subAccountId, from))
+    DELETE FROM ${subAccountRegistrations}
+     WHERE (login_nexon_account_id = ${from} AND sub_nexon_account_id = ${into})
+        OR (login_nexon_account_id = ${into} AND sub_nexon_account_id = ${from})
+        OR (sub_nexon_account_id = ${from}
+            AND EXISTS (SELECT 1 FROM ${subAccountRegistrations} s WHERE s.sub_nexon_account_id = ${into}))`)
   await tx
-    .update(subAccounts)
-    .set({ loginAccountId: into })
-    .where(eq(subAccounts.loginAccountId, from))
+    .update(subAccountRegistrations)
+    .set({ subNexonAccountId: into })
+    .where(eq(subAccountRegistrations.subNexonAccountId, from))
+  await tx
+    .update(subAccountRegistrations)
+    .set({ loginNexonAccountId: into })
+    .where(eq(subAccountRegistrations.loginNexonAccountId, from))
 
   // 같은 열쇠의 강화 이상 보고가 양쪽에 있으면 늦게 고친 줄만 남긴다. 시각이 같으면 from 쪽을 버린다.
   await tx.execute(sql`
     DELETE FROM ${enhancementAnomalies} d USING ${enhancementAnomalies} o
      WHERE d.nexon_account_id IN (${from}, ${into}) AND o.nexon_account_id IN (${from}, ${into})
        AND d.nexon_account_id <> o.nexon_account_id
-       AND d.history_date = o.history_date AND d.enhancement_type = o.enhancement_type
-       AND d.anomaly_type = o.anomaly_type AND d.item_name = o.item_name
+       AND d.history_date = o.history_date AND d.api_type = o.api_type
+       AND d.reason = o.reason AND d.item_name = o.item_name
+       AND coalesce(d.detail, '') = coalesce(o.detail, '')
        AND (d.updated_at < o.updated_at OR (d.updated_at = o.updated_at AND d.nexon_account_id = ${from}))`)
   await tx
     .update(enhancementAnomalies)
     .set({ nexonAccountId: into })
     .where(eq(enhancementAnomalies.nexonAccountId, from))
+  await moveAccountRecords(tx, from, into)
+  // 키로만 쓰던 옛 계정 줄이 웹의 로그인 줄로 합쳐져도 휴대폰의 처음 올리기를 기다리라는 안내가 이어지게 한다.
+  if (source.isFromOldDb) {
+    await tx.update(nexonAccounts).set({ isFromOldDb: true }).where(eq(nexonAccounts.id, into))
+  }
   await tx.delete(nexonAccounts).where(eq(nexonAccounts.id, from))
 
   if (source.userId === target.userId) return
@@ -136,30 +148,76 @@ export async function mergeNexonAccounts(tx: Tx, from: string, into: string): Pr
 }
 
 /**
- * 사람 칸으로 찾는 기록을 옮긴다. ocid 가 없는 드롭 줄은 사람 안에서 기록 id 로 유일해, 양쪽에 같은 기록이 있으면 늦게 고친 줄을
- * 남긴다. 옮기지 않으면 사람을 지울 때 사람 칸이 비어 익명 줄이 된다.
+ * 넥슨 계정에 붙는 기록을 옮긴다. from 의 삭제 표식이 선 줄은 옮기지 않고 지운다. 한 계정에 하나인 줄(설정 · 하위 페이지 차례 ·
+ * 추적 캐릭터)이 양쪽에 있으면 늦게 고친 줄을 남기고, 시각이 같으면 from 쪽을 버린다. 대표 캐릭터는 into 에 있으면 into 의 것을
+ * 남긴다. 대표는 계정에 하나다. 굳은 날은 같은 날이 양쪽에 있어도 같은 사실이라 한 줄만 남긴다. into 에서 지운 날보다 from 의 살아
+ * 있는 날을 남긴다. 손으로 적은 약속과 계산기 기록은 둘 다 남긴다.
  */
-async function moveLegacyRecords(tx: Tx, from: string, into: string): Promise<void> {
+async function moveAccountRecords(tx: Tx, from: string, into: string): Promise<void> {
+  // 옮기면 변경 번호가 새로 붙어, 180일 뒤 지우기가 그 줄을 지울 때 받기의 지운 번호가 그 번호까지 올라 모든 기기가 한 번 비우고
+  // 다시 받는다. from 을 보던 기기는 0 부터 받아 표식이 필요 없고, into 를 보던 기기에는 가진 적 없는 줄의 지우기다.
+  for (const table of [
+    trackedCharacters,
+    partyAppointments,
+    bossProfitCalculatorRecords,
+    enhancementSettledDays,
+  ]) {
+    await tx.delete(table).where(and(eq(table.nexonAccountId, from), isNotNull(table.deletedAt)))
+  }
+  for (const [table, key] of [
+    ['account_settings', ''],
+    ['bottom_bar_sub_page_orders', 'AND d.group_key = o.group_key'],
+    ['tracked_characters', 'AND d.character_id = o.character_id'],
+  ] as const) {
+    await tx.execute(sql`
+      DELETE FROM ${sql.identifier(table)} d USING ${sql.identifier(table)} o
+       WHERE d.nexon_account_id IN (${from}, ${into}) AND o.nexon_account_id IN (${from}, ${into})
+         AND d.nexon_account_id <> o.nexon_account_id ${sql.raw(key)}
+         AND (d.updated_at < o.updated_at OR (d.updated_at = o.updated_at AND d.nexon_account_id = ${from}))`)
+  }
   await tx.execute(sql`
-    DELETE FROM drop_prices d USING drop_prices o
-     WHERE d.user_id IN (${from}, ${into}) AND o.user_id IN (${from}, ${into})
-       AND d.user_id <> o.user_id AND d.drop_record_id = o.drop_record_id
-       AND (d.updated_at < o.updated_at OR (d.updated_at = o.updated_at AND d.user_id = ${from}))`)
-  await tx.execute(sql`UPDATE drop_prices SET user_id = ${into} WHERE user_id = ${from}`)
-  await tx.execute(sql`UPDATE enhancement_anomalies SET user_id = ${into} WHERE user_id = ${from}`)
+    UPDATE ${trackedCharacters} SET is_representative = false
+     WHERE nexon_account_id = ${from} AND is_representative
+       AND EXISTS (SELECT 1 FROM ${trackedCharacters} t
+                    WHERE t.nexon_account_id = ${into} AND t.is_representative AND t.deleted_at IS NULL)`)
+  // 같은 날이 양쪽에 있으면 살아 있는 줄을 남긴다. from 의 줄은 이제 모두 살아 있어, 둘 다 살아 있으면 into 쪽을 남긴다.
+  await tx.execute(sql`
+    DELETE FROM ${enhancementSettledDays} d USING ${enhancementSettledDays} o
+     WHERE d.nexon_account_id = ${from} AND o.nexon_account_id = ${into}
+       AND d.api_type = o.api_type AND d.history_date = o.history_date
+       AND o.deleted_at IS NULL`)
+  await tx.execute(sql`
+    DELETE FROM ${enhancementSettledDays} d USING ${enhancementSettledDays} o
+     WHERE d.nexon_account_id = ${into} AND o.nexon_account_id = ${from}
+       AND d.api_type = o.api_type AND d.history_date = o.history_date`)
+  for (const table of [
+    accountSettings,
+    bottomBarSubPageOrders,
+    trackedCharacters,
+    partyAppointments,
+    bossProfitCalculatorRecords,
+    enhancementSettledDays,
+  ]) {
+    await tx.update(table).set({ nexonAccountId: into }).where(eq(table.nexonAccountId, from))
+  }
+}
+
+/** 사람 칸으로 찾는 기록(드롭 판매가 · 사용 로그)을 옮긴다. 옮기지 않으면 사람을 지울 때 사람 칸이 비어 익명 줄이 된다. */
+async function moveLegacyRecords(tx: Tx, from: string, into: string): Promise<void> {
+  await tx.execute(sql`UPDATE drop_sale_prices SET user_id = ${into} WHERE user_id = ${from}`)
   await tx.execute(sql`UPDATE usage_events SET user_id = ${into} WHERE user_id = ${from}`)
 }
 
 interface Holder {
   id: string
-  nexonUid: string | null
+  uidHash: string | null
   createdAt: Date
   deletionRequestedAt: Date | null
 }
 
 const HOLDER_COLUMNS = {
   id: nexonAccounts.id,
-  nexonUid: nexonAccounts.nexonUid,
+  uidHash: nexonAccounts.uidHash,
   createdAt: nexonAccounts.createdAt,
   deletionRequestedAt: users.deletionRequestedAt,
 }
@@ -176,9 +234,9 @@ const byAge = (a: Holder, b: Holder): number =>
 export async function addMapleIds(
   tx: Tx,
   nexonAccountId: string,
-  mapleIds: readonly string[],
+  hashes: readonly string[],
 ): Promise<string> {
-  const unique = [...new Set(mapleIds)]
+  const unique = [...new Set(hashes)]
   const [self] = await tx
     .select(HOLDER_COLUMNS)
     .from(nexonAccounts)
@@ -189,43 +247,38 @@ export async function addMapleIds(
 
   const owners = await tx
     .selectDistinct(HOLDER_COLUMNS)
-    .from(nexonAccountMapleIds)
-    .innerJoin(nexonAccounts, eq(nexonAccounts.id, nexonAccountMapleIds.nexonAccountId))
+    .from(mapleIds)
+    .innerJoin(nexonAccounts, eq(nexonAccounts.id, mapleIds.nexonAccountId))
     .innerJoin(users, eq(users.id, nexonAccounts.userId))
-    .where(
-      and(
-        inArray(nexonAccountMapleIds.mapleId, unique),
-        ne(nexonAccountMapleIds.nexonAccountId, self.id),
-      ),
-    )
+    .where(and(inArray(mapleIds.hash, unique), ne(mapleIds.nexonAccountId, self.id)))
   let group: Holder[] = [
     self,
     ...owners.filter(
       (owner) =>
         self.deletionRequestedAt === null &&
         owner.deletionRequestedAt === null &&
-        !(self.nexonUid !== null && owner.nexonUid !== null),
+        !(self.uidHash !== null && owner.uidHash !== null),
     ),
   ]
-  // 키 줄이 알린 메이플 ID 가 로그인 줄 둘에 걸치면 앞 로그인 줄 하나와만 합친다. 두 로그인 줄은 넥슨 ID 가 달라 합칠 수 없다.
-  const logins = group.filter((holder) => holder.nexonUid !== null).sort(byAge)
-  if (logins.length > 1) group = group.filter((h) => h.nexonUid === null || h.id === logins[0]?.id)
+  // 로그인 없는 줄이 알린 메이플 ID 가 로그인 줄 둘에 걸치면 앞 로그인 줄 하나와만 합친다. 두 로그인 줄은 넥슨 ID 가 달라 합칠 수 없다.
+  const logins = group.filter((holder) => holder.uidHash !== null).sort(byAge)
+  if (logins.length > 1) group = group.filter((h) => h.uidHash === null || h.id === logins[0]?.id)
   const target = logins[0] ?? [...group].sort(byAge)[0] ?? self
   for (const holder of group) {
     if (holder.id !== target.id) await mergeNexonAccounts(tx, holder.id, target.id)
   }
   await tx
-    .insert(nexonAccountMapleIds)
-    .values(unique.map((mapleId) => ({ nexonAccountId: target.id, mapleId })))
+    .insert(mapleIds)
+    .values(unique.map((hash) => ({ nexonAccountId: target.id, hash })))
     .onConflictDoNothing()
   return target.id
 }
 
 export async function mapleIdsOf(tx: Tx | Db, nexonAccountId: string): Promise<string[]> {
   const rows = await tx
-    .select({ mapleId: nexonAccountMapleIds.mapleId })
-    .from(nexonAccountMapleIds)
-    .where(eq(nexonAccountMapleIds.nexonAccountId, nexonAccountId))
-    .orderBy(asc(nexonAccountMapleIds.mapleId))
-  return rows.map((row) => row.mapleId)
+    .select({ hash: mapleIds.hash })
+    .from(mapleIds)
+    .where(eq(mapleIds.nexonAccountId, nexonAccountId))
+    .orderBy(asc(mapleIds.hash))
+  return rows.map((row) => row.hash)
 }

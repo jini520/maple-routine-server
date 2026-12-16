@@ -1,13 +1,23 @@
 import { createHash } from 'node:crypto'
 
-import { Inject, Injectable } from '@nestjs/common'
+import { Inject, Injectable, Logger, type OnApplicationBootstrap } from '@nestjs/common'
 
 import { DB, type Db } from '../../database/database.module'
 import { AppImagesRepository, type AppImagesSection } from '../app-images/app-images.repository'
-import { AssetsRepository, type AssetsSection } from '../assets/assets.repository'
-import { ImageCropsRepository, type ImageCropsSection } from '../assets/image-crops.repository'
+import { AssetPacks, type AssetPackView } from '../assets/asset-pack'
+import {
+  AssetsRepository,
+  type AssetFileView,
+  type AssetsSection,
+} from '../assets/assets.repository'
+import {
+  ImageCropsRepository,
+  WEB_CROP_TYPES,
+  type ImageCropsSection,
+} from '../assets/image-crops.repository'
+import { ImageCuts } from '../assets/image-cuts'
 import { BossDropsRepository, type BossDropsSection } from '../boss-drops/boss-drops.repository'
-import { BossesRepository, type Catalog } from '../bosses/bosses.repository'
+import { BossesRepository, type BossesSection } from '../bosses/bosses.repository'
 import {
   CashbookCategoriesRepository,
   type CashbookCategoriesSection,
@@ -18,15 +28,10 @@ import {
   type CrystalPricesSection,
 } from '../crystal-prices/crystal-prices.repository'
 import { DropBoxesRepository, type DropBoxesSection } from '../drop-items/drop-boxes.repository'
-import { DropItemsRepository, type DropItemsSection } from '../drop-items/drop-items.repository'
 import {
   EnhancementCostsRepository,
   type EnhancementCostsSection,
 } from '../enhancement-costs/enhancement-costs.repository'
-import {
-  EquipmentItemsRepository,
-  type EquipmentItemsSection,
-} from '../equipment-items/equipment-items.repository'
 import { FaqsRepository, type FaqsSection } from '../faqs/faqs.repository'
 import {
   HuntingGroundsRepository,
@@ -45,7 +50,18 @@ import {
   type SymbolCostsSection,
 } from '../symbol-costs/symbol-costs.repository'
 import { WorldsRepository, type WorldsSection } from '../worlds/worlds.repository'
+import { GameRulesRepository, type GameRulesSection } from '../game-rules/game-rules.repository'
 import { gameDataStamp } from './sections'
+
+/**
+ * `assets` 칸. 그림 목록은 크롭으로 잘라 쓰는 그림을 자른 그림으로 바꾸고 쓰는 곳 없는 그림을 뺀 것이고, 작은 그림 묶음을 더한다.
+ * 묶음을 만들지 못하면 `pack` 은 `null` 이고 앱은 한 장씩 받는다. 웹만 쓰는 자른 그림(웹 타일)은 `webFiles` 에 따로 싣는다. 앱은
+ * `files` 의 그림을 모두 받기 때문이다
+ */
+export interface GameDataAssetsSection extends AssetsSection {
+  webFiles: AssetFileView[]
+  pack: AssetPackView | null
+}
 
 /**
  * GET /v1/game-data 의 몸체. 칸 하나가 표 하나이고 칸마다 updatedAt 을 든다.
@@ -53,8 +69,8 @@ import { gameDataStamp } from './sections'
  * 표가 비어도 칸을 빼지 않는다. 앱은 칸 하나라도 읽지 못하면 응답 전체를 버린다.
  */
 export interface GameDataSnapshot {
-  bosses: Catalog
-  dropItems: DropItemsSection
+  bosses: BossesSection
+  gameRules: GameRulesSection
   bossDrops: BossDropsSection
   dropBoxes: DropBoxesSection
   crystalPrices: CrystalPricesSection
@@ -63,14 +79,13 @@ export interface GameDataSnapshot {
   cashbookCategories: CashbookCategoriesSection
   symbolCosts: SymbolCostsSection
   contents: ContentsSection
-  equipmentItems: EquipmentItemsSection
   enhancementCosts: EnhancementCostsSection
   mvpGrades: MvpGradesSection
   huntingGrounds: HuntingGroundsSection
   huntLoot: HuntLootSection
   hexaMatrix: HexaMatrixSection
   faqs: FaqsSection
-  assets: AssetsSection
+  assets: GameDataAssetsSection
   imageCrops: ImageCropsSection
   appImages: AppImagesSection
   items: ItemsSection
@@ -87,14 +102,21 @@ interface Built {
   etag: string
 }
 
+/**
+ * 게임 데이터 응답을 만들어 담아 두는 곳.
+ *
+ * 켜지면 곧바로 한 번 만든다. 다시 켠 뒤 처음 온 요청이 만들기를 다 기다리면 api 주소의 nginx 가 기다리는 10초를 넘어 504 가 될 수
+ * 있다.
+ */
 @Injectable()
-export class GameDataService {
+export class GameDataService implements OnApplicationBootstrap {
+  private readonly logger = new Logger(GameDataService.name)
   private built: Built | null = null
   private building: Promise<Built> | null = null
 
   constructor(
     private readonly bosses: BossesRepository,
-    private readonly dropItems: DropItemsRepository,
+    private readonly gameRules: GameRulesRepository,
     private readonly bossDrops: BossDropsRepository,
     private readonly dropBoxes: DropBoxesRepository,
     private readonly crystalPrices: CrystalPricesRepository,
@@ -102,7 +124,6 @@ export class GameDataService {
     private readonly spendCatalog: SpendCatalogRepository,
     private readonly symbolCosts: SymbolCostsRepository,
     private readonly contents: ContentsRepository,
-    private readonly equipmentItems: EquipmentItemsRepository,
     private readonly enhancementCosts: EnhancementCostsRepository,
     private readonly mvpGrades: MvpGradesRepository,
     private readonly huntingGrounds: HuntingGroundsRepository,
@@ -114,8 +135,19 @@ export class GameDataService {
     private readonly imageCrops: ImageCropsRepository,
     private readonly appImages: AppImagesRepository,
     private readonly items: ItemsRepository,
+    private readonly packs: AssetPacks,
+    private readonly cuts: ImageCuts,
     @Inject(DB) private readonly db: Db,
   ) {}
+
+  /** 켜면서 응답을 만드는 함수. 기다리지 않아 다른 경로는 곧바로 받고, 그사이 온 game-data 요청은 이 만들기를 함께 기다린다 */
+  onApplicationBootstrap(): void {
+    this.response().catch((error: unknown) => {
+      this.logger.warn(
+        `켜면서 게임 데이터 응답을 만들지 못했습니다. 다음 요청이 다시 만듭니다: ${(error as Error).message}`,
+      )
+    })
+  }
 
   /**
    * 응답 몸 JSON 과 그 해시 ETag. 칸 시각이 같고 담은 지 5분 안이면 담아 둔 것을 낸다.
@@ -155,7 +187,7 @@ export class GameDataService {
   async snapshot(): Promise<GameDataSnapshot> {
     const [
       bosses,
-      dropItems,
+      gameRules,
       bossDrops,
       dropBoxes,
       crystalPrices,
@@ -163,7 +195,6 @@ export class GameDataService {
       spendCatalog,
       symbolCosts,
       contents,
-      equipmentItems,
       enhancementCosts,
       mvpGrades,
       huntingGrounds,
@@ -175,9 +206,10 @@ export class GameDataService {
       imageCrops,
       appImages,
       items,
+      needs,
     ] = await Promise.all([
-      this.bosses.catalog(),
-      this.dropItems.section(),
+      this.bosses.section(),
+      this.gameRules.section(),
       this.bossDrops.section(),
       this.dropBoxes.section(),
       this.crystalPrices.section(),
@@ -185,7 +217,6 @@ export class GameDataService {
       this.spendCatalog.section(),
       this.symbolCosts.section(),
       this.contents.section(),
-      this.equipmentItems.section(),
       this.enhancementCosts.section(),
       this.mvpGrades.section(),
       this.huntingGrounds.section(),
@@ -197,10 +228,13 @@ export class GameDataService {
       this.imageCrops.section(),
       this.appImages.section(),
       this.items.section(),
+      this.assets.needs(),
     ])
+    // 묶음이 자른 그림을 담아야 하므로 자르기가 먼저다.
+    const { files, webFiles } = await this.cuts.filesOf(assets.files, imageCrops.imageCrops, needs)
     return {
       bosses,
-      dropItems,
+      gameRules,
       bossDrops,
       dropBoxes,
       crystalPrices,
@@ -209,15 +243,17 @@ export class GameDataService {
       cashbookCategories,
       symbolCosts,
       contents,
-      equipmentItems,
       enhancementCosts,
       mvpGrades,
       huntingGrounds,
       huntLoot,
       hexaMatrix,
       faqs,
-      assets,
-      imageCrops,
+      assets: { ...assets, files, webFiles, pack: await this.packs.packOf(files) },
+      imageCrops: {
+        ...imageCrops,
+        imageCrops: imageCrops.imageCrops.filter((crop) => !WEB_CROP_TYPES.includes(crop.type)),
+      },
       appImages,
       items,
     }

@@ -17,26 +17,26 @@ import {
 import { z } from 'zod'
 
 import { ZodValidationPipe } from '../../common/zod-validation.pipe'
-import { imageSize, parseAssetPath, sniffImage, storedFileName } from '../assets/asset-paths'
+import { imageSize, parseAssetKey, sniffImage, storedFileName } from '../assets/asset-paths'
 import { AssetNotFound } from '../assets/asset-refs'
 import { AssetStore } from '../assets/asset-store'
 import { AssetInUse, AssetsRepository } from '../assets/assets.repository'
 import {
-  IMAGE_CROP_KINDS,
+  IMAGE_CROP_TYPES,
   type ImageCrop,
-  type ImageCropKind,
+  type ImageCropType,
   ImageCropsRepository,
 } from '../assets/image-crops.repository'
 import { ItemGroupsRepository } from '../items/item-groups.repository'
-import { ASSETS_HTML } from './views/assets'
+import { ASSET_CROPS_HTML, ASSETS_HTML } from './views/assets'
 
-/** 앱의 크롭 계산(`lib/image-crop.ts`)이 읽는 두 문법. 다른 값은 앱이 기본 크롭으로 떨어뜨리므로 쓰기 때 막는다. */
+/** 폭과 위치. 놓이는 자리에 대한 % 다. 위치는 그림을 밀어 보이는 곳을 고르므로 음수도 된다. */
 const cropBody = z.object({
-  size: z.string().regex(/^\d+(\.\d+)?% auto$/),
-  position: z.string().regex(/^-?\d+(\.\d+)?% -?\d+(\.\d+)?%$/),
+  widthPercent: z.number().positive().max(1000),
+  positionXPercent: z.number().min(-1000).max(1000),
+  positionYPercent: z.number().min(-1000).max(1000),
 })
-const cropKindParam = z.enum(IMAGE_CROP_KINDS)
-const cropSlugParam = z.string().min(1).max(100)
+const cropTypeParam = z.enum(IMAGE_CROP_TYPES)
 const assetIdParam = z.string().uuid()
 /** 빈 이름은 비우기다. 비면 화면이 쓰는 곳의 이름을 보인다. */
 const nameBody = z.object({
@@ -49,7 +49,7 @@ const nameBody = z.object({
 })
 
 /** 그림 · 크롭 화면. 앱이 받는 그림을 올리고 바꾸며, 보스 초상과 지역 지도의 크롭을 숫자로 고친다. */
-@Controller('admin')
+@Controller()
 export class AdminAssetsController {
   constructor(
     private readonly assets: AssetsRepository,
@@ -58,22 +58,22 @@ export class AdminAssetsController {
     private readonly groups: ItemGroupsRepository,
   ) {}
 
-  @Get('assets')
+  @Get('images')
   @Header('content-type', 'text/html; charset=utf-8')
   @Header('cache-control', 'no-store')
   page(): string {
     return ASSETS_HTML
   }
 
-  @Get('assets/rows')
+  @Get('images/crops')
+  @Header('content-type', 'text/html; charset=utf-8')
   @Header('cache-control', 'no-store')
-  async rows() {
-    const [assets, crops] = await Promise.all([this.assets.section(), this.crops.section()])
-    return { assets, crops }
+  cropsPage(): string {
+    return ASSET_CROPS_HTML
   }
 
   /** 그림 화면 목록. 그림마다 보이는 이름 · 쓰는 곳을 들고, 트리를 그릴 아이템 분류와 크롭을 함께 낸다. */
-  @Get('assets/list')
+  @Get('images/list')
   @Header('cache-control', 'no-store')
   async list() {
     const [section, rows, crops, categories] = await Promise.all([
@@ -82,10 +82,10 @@ export class AdminAssetsController {
       this.crops.section(),
       this.groups.tree(),
     ])
-    return { updatedAt: section.updatedAt, categories, rows, crops: crops.crops }
+    return { updatedAt: section.updatedAt, categories, rows, crops: crops.imageCrops }
   }
 
-  @Put('assets/:id/name')
+  @Put('images/:id/name')
   @HttpCode(204)
   async rename(
     @Param('id', new ZodValidationPipe(assetIdParam)) id: string,
@@ -96,7 +96,7 @@ export class AdminAssetsController {
   }
 
   /** 쓰는 곳이 없는 그림만 지운다. 크롭도 함께 지운다. 쓰는 곳이 있으면 409 로 그 목록을 알린다. */
-  @Delete('assets/:id')
+  @Delete('images/:id')
   @HttpCode(204)
   async remove(@Param('id', new ZodValidationPipe(assetIdParam)) id: string): Promise<void> {
     let found: boolean
@@ -113,37 +113,45 @@ export class AdminAssetsController {
   }
 
   /**
-   * 경로 하나에 그림을 올린다. 본문은 파일 그대로다. 파일을 먼저 쓰고 그다음 표에 적는다.
+   * 분류 · 파일 이름 · 확장자 하나에 그림을 올린다. 본문은 파일 그대로다. 파일을 먼저 쓰고 그다음 표에 적는다.
    * 순서가 반대면 앱이 표의 해시를 받고 아직 없는 파일을 부를 수 있다.
    */
-  @Put('assets/file')
-  async putFile(@Query('path') rawPath: string | undefined, @Body() body: unknown) {
-    const parsed = rawPath === undefined ? null : parseAssetPath(rawPath)
-    if (parsed === null) throw new BadRequestException(`그림 경로 규칙에 맞지 않는다: ${rawPath}`)
+  @Put('images/file')
+  async putFile(
+    @Query('category') category: string | undefined,
+    @Query('fileName') fileName: string | undefined,
+    @Query('extension') extension: string | undefined,
+    @Body() body: unknown,
+  ) {
+    const key =
+      category === undefined || fileName === undefined || extension === undefined
+        ? null
+        : parseAssetKey({ category, fileName, extension })
+    if (key === null)
+      throw new BadRequestException(`그림 규칙에 맞지 않는다: ${category}/${fileName}.${extension}`)
     if (!Buffer.isBuffer(body)) throw new BadRequestException('그림 파일을 본문으로 보낸다')
     const sniffed = sniffImage(body)
-    if (sniffed !== parsed.ext)
+    if (sniffed !== key.extension)
       throw new BadRequestException(
-        `내용이 ${sniffed ?? '그림이 아니다'}인데 경로는 .${parsed.ext} 다`,
+        `내용이 ${sniffed ?? '그림이 아니다'}인데 확장자는 .${key.extension} 다`,
       )
     const dims = imageSize(body)
     if (dims === null) throw new BadRequestException('그림 머리에서 가로 · 세로를 읽지 못했다')
-    const path = `${parsed.dir}/${parsed.name}.${parsed.ext}`
     const sha256 = createHash('sha256').update(body).digest('hex')
-    await this.store.write(storedFileName(sha256, parsed.ext), body)
-    const result = await this.assets.put(path, sha256, { size: body.length, ...dims })
-    return { path, sha256, result }
+    await this.store.write(storedFileName(sha256, key.extension), body)
+    const result = await this.assets.put(key, sha256, { sizeBytes: body.length, ...dims })
+    return { ...key, sha256, result }
   }
 
-  @Put('image-crops/:kind/:slug')
+  @Put('image-crops/:type/:assetId')
   @HttpCode(204)
   async putCrop(
-    @Param('kind', new ZodValidationPipe(cropKindParam)) kind: ImageCropKind,
-    @Param('slug', new ZodValidationPipe(cropSlugParam)) slug: string,
+    @Param('type', new ZodValidationPipe(cropTypeParam)) type: ImageCropType,
+    @Param('assetId', new ZodValidationPipe(assetIdParam)) assetId: string,
     @Body(new ZodValidationPipe(cropBody)) body: ImageCrop,
   ): Promise<void> {
     try {
-      await this.crops.put(kind, slug.normalize('NFC'), body)
+      await this.crops.put(type, assetId, body)
     } catch (error) {
       if (error instanceof AssetNotFound)
         throw new BadRequestException(`그림 표에 없는 그림이다: ${error.message}`)
@@ -152,13 +160,13 @@ export class AdminAssetsController {
   }
 
   /** 줄을 지우면 앱은 그 그림을 기본 크롭(cover · 가운데)으로 그린다. 없으면 404 다. */
-  @Delete('image-crops/:kind/:slug')
+  @Delete('image-crops/:type/:assetId')
   @HttpCode(204)
   async removeCrop(
-    @Param('kind', new ZodValidationPipe(cropKindParam)) kind: ImageCropKind,
-    @Param('slug', new ZodValidationPipe(cropSlugParam)) slug: string,
+    @Param('type', new ZodValidationPipe(cropTypeParam)) type: ImageCropType,
+    @Param('assetId', new ZodValidationPipe(assetIdParam)) assetId: string,
   ): Promise<void> {
-    if (!(await this.crops.remove(kind, slug.normalize('NFC'))))
-      throw new NotFoundException(`크롭이 없다: ${kind}/${slug}`)
+    if (!(await this.crops.remove(type, assetId)))
+      throw new NotFoundException(`크롭이 없다: ${type}/${assetId}`)
   }
 }

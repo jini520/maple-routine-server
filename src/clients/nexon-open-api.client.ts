@@ -7,12 +7,17 @@ import { errorNameOf } from './nexon-error'
 /** 넥슨이 주는 공지 분류 넷. app 은 여기 없다. */
 export type NexonNoticeKind = 'game' | 'update' | 'event' | 'cashshop'
 
-/** 목록 항목. date 는 `2026-09-09T16:24+09:00` 꼴 원문 그대로다. */
+/** 목록 항목. 날짜는 `2026-09-09T16:24+09:00` 꼴 원문 그대로다. */
 export interface NexonNoticeItem {
   noticeId: number
   title: string
   url: string
   date: string
+  /** 배너 그림 주소. 이벤트 · 캐시샵 목록만 준다. */
+  thumbnailUrl: string | null
+  /** 기간. 이벤트는 `date_event_*`, 캐시샵은 `date_sale_*` 이고 캐시샵 상시 판매는 null 이다. */
+  startsAt: string | null
+  endsAt: string | null
 }
 
 /** 상세. 기간은 이벤트에만 있고 나머지는 null 이다. */
@@ -23,6 +28,12 @@ export interface NexonNoticeDetail {
   date: string
   eventStart: string | null
   eventEnd: string | null
+}
+
+/** 넥슨의 상태와 본문 글자. 대신 부르는 길이 그대로 넘긴다. */
+export interface NexonAnswer {
+  status: number
+  body: string
 }
 
 export class NexonOpenApiError extends Error {
@@ -97,14 +108,24 @@ export class NexonOpenApiClient {
     )
   }
 
+  /** 받은 경로를 우리 키로 불러 넥슨의 상태와 본문을 그대로 돌려준다. 웹의 넥슨 로그인 사용자 대신 부르는 길이 쓴다. */
+  async forward(path: string): Promise<NexonAnswer> {
+    const res = await this.call(path)
+    return { status: res.status, body: await res.text() }
+  }
+
   private async getJson(path: string): Promise<unknown> {
+    const res = await this.call(path)
+    if (!res.ok) throw new NexonOpenApiError(res.status, await res.text())
+    return res.json()
+  }
+
+  private call(path: string): Promise<Response> {
     if (this.key === undefined) throw new Error('NEXON_KEY 가 없어 넥슨을 부를 수 없다')
-    const res = await fetch(`${BASE_URL}${path}`, {
+    return fetch(`${BASE_URL}${path}`, {
       headers: { 'x-nxopen-api-key': this.key },
       signal: AbortSignal.timeout(TIMEOUT_MS),
     })
-    if (!res.ok) throw new NexonOpenApiError(res.status, await res.text())
-    return res.json()
   }
 }
 
@@ -122,5 +143,13 @@ function toItem(value: unknown): NexonNoticeItem | null {
   const raw = value as Record<string, unknown>
   const noticeId = typeof raw.notice_id === 'number' ? raw.notice_id : Number(raw.notice_id)
   if (!Number.isInteger(noticeId)) return null
-  return { noticeId, title: str(raw.title), url: str(raw.url), date: str(raw.date) }
+  return {
+    noticeId,
+    title: str(raw.title),
+    url: str(raw.url),
+    date: str(raw.date),
+    thumbnailUrl: strOrNull(raw.thumbnail_url),
+    startsAt: strOrNull(raw.date_event_start ?? raw.date_sale_start),
+    endsAt: strOrNull(raw.date_event_end ?? raw.date_sale_end),
+  }
 }

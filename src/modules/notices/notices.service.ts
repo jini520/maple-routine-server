@@ -1,7 +1,7 @@
 import { Injectable } from '@nestjs/common'
 
-import { toNotice, toSundayRecord } from './notice.view'
-import type { Notice, NoticeKind, SundayRecord } from './notice.types'
+import { toNotice } from './notice.view'
+import type { Notice, NoticeKind } from './notice.types'
 import { NoticesRepository } from './notices.repository'
 import { isSundayMaple } from './sunday'
 
@@ -22,12 +22,16 @@ export class NoticesService {
     return row === null ? null : toNotice(row)
   }
 
-  /** 판정은 조회 때 제목으로 한다. 판정을 고치면 쌓인 기록도 같이 바로잡힌다. */
-  async sunday(limit: number): Promise<SundayRecord[]> {
+  /**
+   * 썬데이 메이플 기록. 어느 일요일이었나가 중요해 기간을 싣고 목록인데도 blocks 를 싣는다.
+   *
+   * 판정은 조회 때 제목으로 한다. 판정을 고치면 쌓인 기록도 같이 바로잡힌다.
+   */
+  async sunday(limit: number): Promise<Notice[]> {
     const rows = await this.repo.recentEvents(SUNDAY_SCAN)
     return rows
       .filter((row) => isSundayMaple(row.title))
       .slice(0, limit)
-      .map(toSundayRecord)
+      .map(toNotice)
   }
 }

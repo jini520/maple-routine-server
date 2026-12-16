@@ -4,6 +4,7 @@ import { Test } from '@nestjs/testing'
 import { gunzipSync } from 'node:zlib'
 
 import { NexonFriendsClient } from '../../clients/nexon-friends.client'
+import { enableWebCors } from '../../common/web-cors'
 import type { Env } from '../../config/env.schema'
 import { SessionGuard } from '../auth/session.guard'
 import { SessionsRepository } from '../auth/sessions.repository'
@@ -13,6 +14,8 @@ import { FriendsService } from './friends.service'
 import { RunSlots } from './run-slots'
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+
+const WEB = 'http://localhost:3000'
 
 const ENV: Partial<Env> = {
   FRIENDS_MAX_RUNS: 1,
@@ -32,7 +35,7 @@ function lines(payload: Buffer): Record<string, unknown>[] {
 describe('FriendsController', () => {
   let app: NestFastifyApplication
   let slots: RunSlots
-  const sessions = { findByHash: jest.fn() }
+  const sessions = { findByHash: jest.fn(), touch: jest.fn() }
   const tokens = { tokenFor: jest.fn() }
   const nexon = { page: jest.fn() }
   const bearer = { authorization: 'Bearer SESSION' }
@@ -52,6 +55,8 @@ describe('FriendsController', () => {
       ],
     }).compile()
     app = moduleRef.createNestApplication<NestFastifyApplication>(new FastifyAdapter())
+    // `main.ts` 와 같이 켠다. 스트림은 헤더를 직접 써서 CORS 헤더가 빠지기 쉽다.
+    enableWebCors(app, [WEB])
     await app.init()
     await app.getHttpAdapter().getInstance().ready()
     slots = app.get(RunSlots)
@@ -60,6 +65,7 @@ describe('FriendsController', () => {
   beforeEach(() => {
     sessions.findByHash.mockReset()
     sessions.findByHash.mockResolvedValue({ id: 'sid', userId: 'uid', platform: 'ios' })
+    sessions.touch.mockReset()
     tokens.tokenFor.mockReset()
     tokens.tokenFor.mockResolvedValue('AT')
     nexon.page.mockReset()
@@ -100,6 +106,22 @@ describe('FriendsController', () => {
     expect(tokens.tokenFor).not.toHaveBeenCalled()
   })
 
+  // 이 경로는 신원 가드를 거치지 않는다. 여기서 시각을 안 고치면 프렌즈 스트림만 부르는 세션이 쓰지 않는 세션으로 보인다.
+  it('세션으로 온 스트림 요청은 슬롯이 없어 503 이어도 그 세션을 마지막으로 쓴 시각을 고친다', async () => {
+    const release = slots.tryAcquire()
+
+    const res = await app.inject({
+      method: 'POST',
+      url: '/v1/friends/stream',
+      headers: bearer,
+      payload: body,
+    })
+
+    release?.()
+    expect(res.statusCode).toBe(503)
+    expect(sessions.touch).toHaveBeenCalledWith('sid')
+  })
+
   it('토큰 갱신이 거절되면 401 이고 슬롯을 돌려준다', async () => {
     tokens.tokenFor.mockRejectedValue(new ReloginRequired('죽었다'))
 
@@ -124,11 +146,13 @@ describe('FriendsController', () => {
     const res = await app.inject({
       method: 'POST',
       url: '/v1/friends/stream',
-      headers: bearer,
+      headers: { ...bearer, origin: WEB },
       payload: body,
     })
 
     expect(res.statusCode).toBe(200)
+    // 이 헤더가 없으면 브라우저가 응답을 막아 웹 로그인이 캐릭터 목록에서 실패한다.
+    expect(res.headers['access-control-allow-origin']).toBe(WEB)
     expect(res.headers['content-type']).toBe('application/x-ndjson')
     expect(res.headers['content-encoding']).toBe('gzip')
     expect(res.headers['x-accel-buffering']).toBe('no')

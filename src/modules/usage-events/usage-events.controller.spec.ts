@@ -12,9 +12,9 @@ const batch = { platform: 'ios', appVersion: '1.0.13', events: [screen] }
 
 describe('UsageEventsController', () => {
   let app: NestFastifyApplication
-  const sessions = { findByHash: jest.fn() }
+  const sessions = { findByHash: jest.fn(), touch: jest.fn() }
   const users = {
-    upsertByApiKeyHash: jest.fn(),
+    upsertByMapleId: jest.fn(),
     findLoginAccount: jest.fn().mockResolvedValue({ nexonAccountId: 'a1' }),
     deletionRequestedAt: jest.fn().mockResolvedValue(null),
   }
@@ -56,7 +56,7 @@ describe('UsageEventsController', () => {
 
     expect(res.statusCode).toBe(200)
     expect(events.insert).toHaveBeenCalledWith(
-      { userId: 'u1', identifiedBy: 'login', platform: 'ios', appVersion: '1.0.13' },
+      { userId: 'u1', platform: 'ios', appVersion: '1.0.13' },
       [{ type: 'screen', name: 'Boss', durationMs: 4200, at: new Date(screen.at) }],
     )
   })

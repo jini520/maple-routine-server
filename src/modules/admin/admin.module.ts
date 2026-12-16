@@ -3,13 +3,13 @@ import { Module } from '@nestjs/common'
 import { AssetsModule } from '../assets/assets.module'
 import { BossDropsModule } from '../boss-drops/boss-drops.module'
 import { BossesModule } from '../bosses/bosses.module'
+import { GameRulesModule } from '../game-rules/game-rules.module'
 import { ContentsModule } from '../contents/contents.module'
 import { CrystalPricesModule } from '../crystal-prices/crystal-prices.module'
 import { DropItemsModule } from '../drop-items/drop-items.module'
 import { DropMarketModule } from '../drop-market/drop-market.module'
 import { DropPricesModule } from '../drop-prices/drop-prices.module'
 import { EnhancementCostsModule } from '../enhancement-costs/enhancement-costs.module'
-import { EquipmentItemsModule } from '../equipment-items/equipment-items.module'
 import { FaqsModule } from '../faqs/faqs.module'
 import { HexaMatrixModule } from '../hexa-matrix/hexa-matrix.module'
 import { HuntingGroundsModule } from '../hunting-grounds/hunting-grounds.module'
@@ -32,10 +32,11 @@ import { AdminNoticeImagesController } from './admin-notice-images.controller'
 import { AdminController } from './admin.controller'
 import { UsageDashboardService } from './usage-dashboard.service'
 
-/** 운영자 화면 스물넷. 공지 · FAQ 둘 · 보스 · 직접 완료 · 드롭 가격 보기 · 드롭 시세 둘 · 사용자 · 사용 로그 · 아이템 · 상자 · 드롭 표 · 결정석 가격 · 월드 · 사냥 전리품 · 지출 카탈로그 · 심볼 비용 · 헥사 매트릭스 · 컨텐츠 · 강화 비용 · MVP 등급 · 사냥터 · 그림. nginx basic auth 뒤. */
+/** 운영자 화면. 메뉴는 `views/layout.ts` 의 MENU 다. admin 주소의 nginx basic auth 뒤. */
 @Module({
   imports: [
     BossesModule,
+    GameRulesModule,
     ManualCompletionModule,
     NoticesModule,
     FaqsModule,
@@ -51,7 +52,6 @@ import { UsageDashboardService } from './usage-dashboard.service'
     SymbolCostsModule,
     HexaMatrixModule,
     ContentsModule,
-    EquipmentItemsModule,
     EnhancementCostsModule,
     MvpGradesModule,
     HuntingGroundsModule,

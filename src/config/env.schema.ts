@@ -8,8 +8,15 @@ import { z } from 'zod'
 export const envSchema = z.object({
   DATABASE_URL: z.string().min(1),
   PORT: z.coerce.number().int().positive().default(4000),
-  /** 넥슨에 등록한 redirect_uri 의 호스트. 로컬에서는 바꿔 쓴다. */
-  PUBLIC_BASE_URL: z.string().url().default('https://mapleroutine.store'),
+  /** 서버가 듣는 주소. 컨테이너는 포트를 밖에서 열어 `0.0.0.0` 이고, 박스에서 바로 돌릴 때는 nginx 만 붙게 `127.0.0.1` 이다. */
+  HOST: z.string().min(1).default('0.0.0.0'),
+  /**
+   * DB 연결 풀의 상한. DB 박스의 `max_connections` 가 20 이라 운영 서버와 다른 서버가 함께 붙으면 합이 그 아래여야 한다. 넘치면
+   * 운영 서버가 연결을 못 얻는다.
+   */
+  DATABASE_POOL_MAX: z.coerce.number().int().positive().max(15).default(10),
+  /** 넥슨에 등록한 redirect_uri 의 호스트. 관리 화면에서 올린 공지 그림의 주소도 이 값으로 만든다. 로컬에서는 바꿔 쓴다. */
+  PUBLIC_BASE_URL: z.string().url().default('https://api.mapleroutine.store'),
   /** 그림 파일을 두는 디렉터리. 같은 박스의 nginx 가 `/assets/` 로 낸다. 컨테이너에서는 볼륨을 건 경로다. */
   ASSETS_DIR: z.string().min(1).default('/data/assets'),
   /** OTA 매니페스트 · 번들 · 에셋을 두는 디렉터리. 발행 스크립트가 올리고 서버는 매니페스트만 읽는다. nginx 가 `files/` 를 `/ota/files/` 로 낸다. */
@@ -31,6 +38,27 @@ export const envSchema = z.object({
   /** 웹에서 시작한 넥슨 로그인이 끝나고 돌아갈 웹 주소. receipt 나 error_name 을 쿼리로 붙인다. 없으면 웹 로그인을 시작하지 않는다. */
   WEB_RETURN_URL: z.string().url().optional(),
   /**
+   * CORS 로 허락하는 웹 주소. 쉼표로 잇고 Origin 꼴(경로 없음)로 바꿔 둔다. 브라우저의 Origin 에는 경로와 끝의 빗금이 없어서다.
+   * 비면 CORS 를 켜지 않는다.
+   */
+  WEB_ORIGINS: z
+    .string()
+    .default('')
+    .transform((raw) =>
+      raw
+        .split(',')
+        .map((value) => value.trim())
+        .filter((value) => value !== ''),
+    )
+    .pipe(
+      z.array(
+        z
+          .string()
+          .url()
+          .transform((value) => new URL(value).origin),
+      ),
+    ),
+  /**
    * 넥슨 웹 애플리케이션에 등록한 redirect_uri. 없으면 앱과 같은 `PUBLIC_BASE_URL` 의 콜백이다. 웹 애플리케이션에는 api 주소의
    * 콜백만 등록되어 있어, `PUBLIC_BASE_URL` 이 api 주소가 아닌 서버(루트를 쓰는 운영 서버)만 이 값으로 api 콜백을 싣는다.
    */
@@ -50,6 +78,13 @@ export const envSchema = z.object({
     .positive()
     .default(16 * 1024 * 1024),
   FRIENDS_NEXON_RPS: z.coerce.number().int().positive().max(1000).default(900),
+  /** 웹의 넥슨 로그인 사용자 대신 부르는 길의 초당 상한. 같은 `NEXON_KEY` 를 공지 목록 · 결산 확인이 쓰고 키의 상한이 초당 500건이다. */
+  NEXON_PROXY_RPS: z.coerce.number().int().positive().max(500).default(400),
+  /**
+   * 동기화의 처음 올리기(`POST /v1/sync/import`)가 동시에 도는 요청 수. 한 요청이 DB 연결 하나를 잡고 여러 줄을 넣는다. DB 박스는
+   * 실제 코어가 하나라 늘려도 빨라지지 않고 연결만 더 잡는다. DB 연결 풀보다 작아야 한다(`validateEnv`).
+   */
+  SYNC_IMPORT_MAX_RUNS: z.coerce.number().int().positive().default(2),
 })
 
 export type Env = z.infer<typeof envSchema>
@@ -60,6 +95,12 @@ export function validateEnv(raw: Record<string, unknown>): Env {
   if (!result.success) {
     const lines = result.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`)
     throw new Error(`환경변수가 틀렸다\n${lines.join('\n')}`)
+  }
+  // 처음 올리기가 풀을 다 잡으면 잠금 밖의 받기 · 올리기와 넥슨 로그인의 세션 조회가 연결을 못 얻는다.
+  if (result.data.SYNC_IMPORT_MAX_RUNS >= result.data.DATABASE_POOL_MAX) {
+    throw new Error(
+      '환경변수가 틀렸다\nSYNC_IMPORT_MAX_RUNS: 처음 올리기의 동시 상한은 DATABASE_POOL_MAX 보다 작아야 한다',
+    )
   }
   return result.data
 }

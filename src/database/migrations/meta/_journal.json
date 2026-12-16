@@ -327,8 +327,211 @@
     {
       "idx": 46,
       "version": "7",
-      "when": 1795765076403,
-      "tag": "0046_platform_web",
+      "when": 1795150206657,
+      "tag": "0046_first_bundle_assets_bosses",
+      "breakpoints": true
+    },
+    {
+      "idx": 47,
+      "version": "7",
+      "when": 1795155169573,
+      "tag": "0047_item_bundle",
+      "breakpoints": true
+    },
+    {
+      "idx": 48,
+      "version": "7",
+      "when": 1795159626356,
+      "tag": "0048_hexa_bundle",
+      "breakpoints": true
+    },
+    {
+      "idx": 49,
+      "version": "7",
+      "when": 1795164226855,
+      "tag": "0049_boss_reference_bundle",
+      "breakpoints": true
+    },
+    {
+      "idx": 50,
+      "version": "7",
+      "when": 1795165970727,
+      "tag": "0050_contents_bundle",
+      "breakpoints": true
+    },
+    {
+      "idx": 51,
+      "version": "7",
+      "when": 1795172824963,
+      "tag": "0051_cashbook_reference_bundle",
+      "breakpoints": true
+    },
+    {
+      "idx": 52,
+      "version": "7",
+      "when": 1795173956209,
+      "tag": "0052_symbol_bundle",
+      "breakpoints": true
+    },
+    {
+      "idx": 53,
+      "version": "7",
+      "when": 1795176095465,
+      "tag": "0053_hunting_ground_bundle",
+      "breakpoints": true
+    },
+    {
+      "idx": 54,
+      "version": "7",
+      "when": 1795177156396,
+      "tag": "0054_enhancement_cost_bundle",
+      "breakpoints": true
+    },
+    {
+      "idx": 55,
+      "version": "7",
+      "when": 1795181470743,
+      "tag": "0055_game_rules_bundle",
+      "breakpoints": true
+    },
+    {
+      "idx": 56,
+      "version": "7",
+      "when": 1795182247547,
+      "tag": "0056_ops_bundle",
+      "breakpoints": true
+    },
+    {
+      "idx": 57,
+      "version": "7",
+      "when": 1795194688025,
+      "tag": "0057_account_bundle",
+      "breakpoints": true
+    },
+    {
+      "idx": 58,
+      "version": "7",
+      "when": 1795196169389,
+      "tag": "0058_market_bundle",
+      "breakpoints": true
+    },
+    {
+      "idx": 59,
+      "version": "7",
+      "when": 1795197039154,
+      "tag": "0059_log_bundle",
+      "breakpoints": true
+    },
+    {
+      "idx": 60,
+      "version": "7",
+      "when": 1795198236344,
+      "tag": "0060_character_records",
+      "breakpoints": true
+    },
+    {
+      "idx": 61,
+      "version": "7",
+      "when": 1795198593484,
+      "tag": "0061_account_records",
+      "breakpoints": true
+    },
+    {
+      "idx": 62,
+      "version": "7",
+      "when": 1795199268793,
+      "tag": "0062_enhancement_records",
+      "breakpoints": true
+    },
+    {
+      "idx": 63,
+      "version": "7",
+      "when": 1795200333365,
+      "tag": "0063_boss_records",
+      "breakpoints": true
+    },
+    {
+      "idx": 64,
+      "version": "7",
+      "when": 1795201034243,
+      "tag": "0064_cashbook_records",
+      "breakpoints": true
+    },
+    {
+      "idx": 65,
+      "version": "7",
+      "when": 1795326197769,
+      "tag": "0065_sync_indexes",
+      "breakpoints": true
+    },
+    {
+      "idx": 66,
+      "version": "7",
+      "when": 1795428125878,
+      "tag": "0066_settled_days_deleted_at",
+      "breakpoints": true
+    },
+    {
+      "idx": 67,
+      "version": "7",
+      "when": 1795458200050,
+      "tag": "0067_maple_point_currency",
+      "breakpoints": true
+    },
+    {
+      "idx": 68,
+      "version": "7",
+      "when": 1795458247748,
+      "tag": "0068_same_item_links_one_hop",
+      "breakpoints": true
+    },
+    {
+      "idx": 69,
+      "version": "7",
+      "when": 1795503962344,
+      "tag": "0069_deleted_row_purges",
+      "breakpoints": true
+    },
+    {
+      "idx": 70,
+      "version": "7",
+      "when": 1795513218629,
+      "tag": "0070_same_value_update_keeps_change_seq",
+      "breakpoints": true
+    },
+    {
+      "idx": 71,
+      "version": "7",
+      "when": 1795768143007,
+      "tag": "0071_platform_web",
+      "breakpoints": true
+    },
+    {
+      "idx": 72,
+      "version": "7",
+      "when": 1796097668232,
+      "tag": "0072_notice_thumbnail",
+      "breakpoints": true
+    },
+    {
+      "idx": 73,
+      "version": "7",
+      "when": 1796702537807,
+      "tag": "0073_nexon_account_from_old_db",
+      "breakpoints": true
+    },
+    {
+      "idx": 74,
+      "version": "7",
+      "when": 1797164202955,
+      "tag": "0074_enhancement_corrected_cost",
+      "breakpoints": true
+    },
+    {
+      "idx": 75,
+      "version": "7",
+      "when": 1797397029600,
+      "tag": "0075_image_crop_tile_types",
       "breakpoints": true
     }
   ]

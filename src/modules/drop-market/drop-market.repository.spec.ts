@@ -1,8 +1,26 @@
 import { randomUUID } from 'node:crypto'
 
-import { dropPrices, items, users, worlds } from '../../database/schema'
-import { describeDb, openTestDb, type TestDb } from '../../database/test-db'
+import {
+  dropSalePrices,
+  items,
+  mapleIds,
+  nexonAccounts,
+  ringLevelItems,
+  sameItemLinks,
+  subAccountRegistrations,
+  tradeGroups,
+  users,
+  worlds,
+} from '../../database/schema'
+import {
+  describeDb,
+  itemGroupId,
+  openTestDb,
+  saleItemId,
+  type TestDb,
+} from '../../database/test-db'
 import { DropMarketRepository } from './drop-market.repository'
+import { MarketDailyRepository, marketKey } from './market-daily.repository'
 
 describeDb('DropMarketRepository', () => {
   let db: TestDb
@@ -14,29 +32,22 @@ describeDb('DropMarketRepository', () => {
   const world: Record<string, string> = {}
   const since = new Date('2026-10-01T00:00:00Z')
 
-  /** 거래 한 줄. 기본은 스카니아의 반지 4레벨 completed 줄이다. */
+  /** 거래 한 줄. 기본은 스카니아의 반지 4레벨 줄이다. 레벨 줄이 없으면 반지 줄이다. */
   async function trade(
-    priceMeso: number | null,
-    over: {
-      itemKey?: string
-      world?: string | null
-      ringLevel?: number | null
-      status?: 'completed' | 'pending'
-    } = {},
+    priceMeso: number,
+    over: { itemKey?: string; world?: string; ringLevel?: number | null } = {},
   ) {
-    const status = over.status ?? 'completed'
-    const worldKey = over.world === undefined ? 'scania' : over.world
-    await db.insert(dropPrices).values({
+    await db.insert(dropSalePrices).values({
+      id: randomUUID(),
       userId: me,
-      dropRecordId: randomUUID(),
-      identifiedBy: 'key',
-      itemId: item[over.itemKey ?? 'ring'],
-      priceMeso,
-      recordStatus: status,
-      periodKey: '2026-10-15',
-      worldId: worldKey === null ? null : world[worldKey],
-      ringLevel: over.ringLevel === undefined ? 4 : over.ringLevel,
-      pricedAt: status === 'completed' ? new Date('2026-10-17T03:00:00Z') : null,
+      itemId: await saleItemId(
+        db,
+        item[over.itemKey ?? 'ring'],
+        over.ringLevel === undefined ? 4 : over.ringLevel,
+      ),
+      salePriceMeso: priceMeso,
+      worldId: world[over.world ?? 'scania'],
+      pricedAt: new Date('2026-10-17T03:00:00Z'),
     })
   }
 
@@ -51,18 +62,31 @@ describeDb('DropMarketRepository', () => {
       .insert(items)
       .values([
         { key: 'ring', name: '반지', isDrop: true },
-        { key: 'whetstone', name: '연마석', worldBound: true, isDrop: true },
+        // 소비 묶음의 아이템은 시세를 월드마다 잰다.
+        {
+          key: 'whetstone',
+          name: '연마석',
+          groupId: await itemGroupId(db, 'boss_loot'),
+          isDrop: true,
+        },
       ])
       .returning({ id: items.id, key: items.key })
     for (const r of itemRows) item[r.key] = r.id
+    const [general, heliosEos] = await db
+      .insert(tradeGroups)
+      .values([
+        { key: 'general', name: '일반 월드' },
+        { key: 'helios_eos', name: '에오스 · 핼리오스' },
+      ])
+      .returning({ id: tradeGroups.id })
     const rows = await db
       .insert(worlds)
       .values([
-        { key: 'scania', name: '스카니아', sortOrder: 0 },
-        { key: 'bera', name: '베라', sortOrder: 1 },
-        { key: 'eos', name: '에오스', sortOrder: 2, priceGroup: 'helios_eos' },
-        { key: 'helios', name: '핼리오스', sortOrder: 3, priceGroup: 'helios_eos' },
-        { key: 'special', name: '스페셜', sortOrder: 4, priceGroup: null },
+        { key: 'scania', name: '스카니아', sortOrder: 0, tradeGroupId: general?.id },
+        { key: 'bera', name: '베라', sortOrder: 1, tradeGroupId: general?.id },
+        { key: 'eos', name: '에오스', sortOrder: 2, tradeGroupId: heliosEos?.id },
+        { key: 'helios', name: '핼리오스', sortOrder: 3, tradeGroupId: heliosEos?.id },
+        { key: 'special', name: '스페셜', sortOrder: 4 },
       ])
       .returning({ id: worlds.id, key: worlds.key })
     for (const r of rows) world[r.key] = r.id
@@ -82,6 +106,39 @@ describeDb('DropMarketRepository', () => {
         { key: 'helios', name: '핼리오스' },
       ],
     })
+  })
+
+  // 한 사람이 계정마다 한 표씩 내면 혼자서 기준가의 합의 인원을 채울 수 있다.
+  it('부계정의 줄은 그 계정을 등록한 로그인과 같은 사람의 줄이다', async () => {
+    const [other] = await db.insert(users).values({}).returning({ id: users.id })
+    const [main, sub] = await db
+      .insert(nexonAccounts)
+      .values([{ userId: me }, { userId: other.id }])
+      .returning({ id: nexonAccounts.id })
+    await db.insert(mapleIds).values([
+      { nexonAccountId: main.id, hash: 'm-main' },
+      { nexonAccountId: sub.id, hash: 'm-sub' },
+    ])
+    await db
+      .insert(subAccountRegistrations)
+      .values({ loginNexonAccountId: main.id, subNexonAccountId: sub.id })
+    for (const userId of [me, other.id]) {
+      await db.insert(dropSalePrices).values({
+        id: randomUUID(),
+        userId,
+        itemId: item.ring,
+        salePriceMeso: 100,
+        worldId: world.scania,
+        pricedAt: new Date('2026-10-17T03:00:00Z'),
+      })
+    }
+
+    const shown = await repo.rows({ kind: 'equipment', key: 'general' }, since)
+    const daily = await new MarketDailyRepository(db).rowsBetween('2026-10-17', '2026-10-17')
+
+    // 시세의 사람은 사람 줄이다. 부계정의 사람은 그 계정을 등록한 로그인의 사람으로 센다.
+    expect(new Set(shown.map((r) => r.person))).toEqual(new Set([`u:${me}`]))
+    expect(new Set(daily.map((r) => r.person))).toEqual(new Set([`u:${me}`]))
   })
 
   it('장비는 거래권의 월드를 함께 세고 소비 아이템은 안 센다', async () => {
@@ -107,17 +164,25 @@ describeDb('DropMarketRepository', () => {
     expect(scania.map((r) => [r.itemKey, r.priceMeso])).toEqual([['whetstone', 9]])
   })
 
-  it('거래권이 없는 월드 · 월드 없는 줄 · completed 가 아닌 줄은 안 센다', async () => {
-    await trade(7, { world: null })
+  it('거래권이 없는 월드의 줄은 안 센다', async () => {
     await trade(8, { world: 'special' })
     await trade(9, { itemKey: 'whetstone', ringLevel: null, world: 'special' })
-    await trade(null, { status: 'pending' })
 
     expect(await repo.rows({ kind: 'equipment', key: 'general' }, since)).toEqual([])
     expect(await repo.rows({ kind: 'consumable', key: 'special' }, since)).toEqual([])
   })
 
+  // 판매가 줄은 반지를 레벨 줄로 가리킨다. 화면은 원래 반지의 이름과 레벨로 보인다.
   it('반지 레벨이 다르면 다른 시세이고 아이템 · 레벨로 거를 수 있다', async () => {
+    for (const level of [3, 4]) {
+      const [row] = await db
+        .insert(items)
+        .values({ key: `ring_lv${level}`, name: `반지 lv.${level}`, isDrop: true })
+        .returning({ id: items.id })
+      await db
+        .insert(ringLevelItems)
+        .values({ itemId: row.id, ringItemId: item.ring, ringLevel: level })
+    }
     await trade(100, { ringLevel: 4 })
     await trade(30, { ringLevel: 3 })
 
@@ -129,5 +194,43 @@ describeDb('DropMarketRepository', () => {
     expect(level4.map((r) => [r.itemKey, r.itemName, r.ringLevel, r.priceMeso])).toEqual([
       ['ring', '반지', 4, 100],
     ])
+  })
+
+  // 상자에서 나온 연마석은 드롭 기록을 가르려고 줄을 따로 뒀을 뿐 같은 물건이다. 따로 세면 연마석 시세가 둘로 갈린다.
+  it('같은 물건으로 이은 따로 둔 줄의 판매가는 화면과 하루 작업 모두 원래 아이템의 시세로 센다', async () => {
+    const [boxed] = await db
+      .insert(items)
+      .values({
+        key: 'whetstone_from_box',
+        name: '연마석',
+        groupId: await itemGroupId(db, 'boss_loot'),
+        isDrop: true,
+      })
+      .returning({ id: items.id })
+    await db.insert(sameItemLinks).values({ itemId: boxed.id, originalItemId: item.whetstone })
+    await trade(9, { itemKey: 'whetstone', ringLevel: null })
+    await db.insert(dropSalePrices).values({
+      id: randomUUID(),
+      userId: me,
+      itemId: boxed.id,
+      salePriceMeso: 11,
+      worldId: world.scania,
+      pricedAt: new Date('2026-10-17T04:00:00Z'),
+    })
+
+    const shown = await repo.rows({ kind: 'consumable', key: 'scania' }, since, {
+      itemKey: 'whetstone',
+      ringLevel: null,
+    })
+    const daily = await new MarketDailyRepository(db).rowsBetween('2026-10-17', '2026-10-17')
+
+    expect(shown.map((r) => [r.itemId, r.marketItemId, r.itemKey, r.priceMeso])).toEqual([
+      [item.whetstone, item.whetstone, 'whetstone', 9],
+      [boxed.id, item.whetstone, 'whetstone', 11],
+    ])
+    expect(new Set(daily.map((r) => r.item))).toEqual(new Set([item.whetstone]))
+    expect(new Set(daily.map((r) => r.market))).toEqual(
+      new Set([marketKey(item.whetstone, 'scania')]),
+    )
   })
 })

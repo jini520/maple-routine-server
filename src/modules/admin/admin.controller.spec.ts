@@ -3,7 +3,9 @@ import { Test } from '@nestjs/testing'
 
 import { AssetNotFound } from '../assets/asset-refs'
 import { BossDropsRepository } from '../boss-drops/boss-drops.repository'
+import { AmbiguousDropBox } from '../boss-drops/drop-box-rules'
 import { BossesRepository, BossExists, LastDifficulty } from '../bosses/bosses.repository'
+import { GameRulesRepository, NoGameRules } from '../game-rules/game-rules.repository'
 import {
   CashbookCategoriesRepository,
   CashbookCategoryExists,
@@ -47,12 +49,13 @@ import {
 } from '../hunting-grounds/hunting-grounds.repository'
 import {
   CostLevelsMismatch,
-  DefaultKindTaken,
+  DefaultTypeTaken,
+  HexaCoreExists,
   HexaMatrixRepository,
-  JobCoreExists,
+  JobExists,
   LevelsAboveMax as HexaLevelsAboveMax,
-  NameKindExists,
-  NoHexaKind,
+  NoHexaType,
+  NoJob,
 } from '../hexa-matrix/hexa-matrix.repository'
 import { MvpGradesRepository } from '../mvp-grades/mvp-grades.repository'
 import {
@@ -75,9 +78,12 @@ import {
   ManualCompletionRepository,
 } from '../manual-completion/manual-completion.repository'
 import { MarkdownRejected, markdownToNotice } from '../notices/markdown-blocks'
-import { OperatorNoticesService, SchedulePassed } from '../notices/operator-notices.service'
+import {
+  AlreadyPublished,
+  OperatorNoticesService,
+  SchedulePassed,
+} from '../notices/operator-notices.service'
 import { DropMarketService } from '../drop-market/drop-market.service'
-import { AssetsRepository } from '../assets/assets.repository'
 import { AdminController } from './admin.controller'
 import { UsageDashboardService } from './usage-dashboard.service'
 
@@ -85,16 +91,15 @@ const ROW = '0f1e2d3c-4b5a-4978-8a9b-0c1d2e3f4a5b'
 const newBoss = {
   key: 'kaling',
   name: '카링',
-  alias: '카링',
-  cycle: 'weekly',
-  portraitSlug: 'kaling',
-  difficulties: [{ difficulty: 'easy', requiredLevel: 275 }],
+  shortName: '카링',
+  isSeasonBoss: false,
+  portraitAssetId: ROW,
+  difficulties: [{ difficulty: 'easy', cycle: 'weekly', requiredLevel: 275 }],
 }
 
 describe('AdminController', () => {
   let app: NestFastifyApplication
   const bosses = {
-    setRules: jest.fn(),
     createBoss: jest.fn(),
     upsertDifficulty: jest.fn(),
     deleteDifficulty: jest.fn(),
@@ -104,7 +109,7 @@ describe('AdminController', () => {
     setMaxPartySize: jest.fn(),
     setPeriod: jest.fn(),
     setDifficultyPeriod: jest.fn(),
-    setAlias: jest.fn(),
+    setShortName: jest.fn(),
   }
   const items = {
     section: jest.fn(),
@@ -112,6 +117,7 @@ describe('AdminController', () => {
   }
   const boxes = {
     section: jest.fn(),
+    adminRows: jest.fn(),
     create: jest.fn(),
     setLevels: jest.fn(),
     addContent: jest.fn(),
@@ -122,7 +128,6 @@ describe('AdminController', () => {
     rows: jest.fn(),
     create: jest.fn(),
     update: jest.fn(),
-    remove: jest.fn(),
     move: jest.fn(),
   }
   const crystals = {
@@ -137,7 +142,7 @@ describe('AdminController', () => {
     create: jest.fn(),
     update: jest.fn(),
     remove: jest.fn(),
-    cancelSchedule: jest.fn(),
+    publishNow: jest.fn(),
   }
   const prices = { items: jest.fn(), points: jest.fn(), periods: jest.fn(), recent: jest.fn() }
   const market = { scopes: jest.fn(), overview: jest.fn(), detail: jest.fn() }
@@ -153,7 +158,7 @@ describe('AdminController', () => {
   }
   const spendRepo = {
     section: jest.fn(),
-    setRules: jest.fn(),
+    adminRows: jest.fn(),
     createGroup: jest.fn(),
     updateGroup: jest.fn(),
     moveGroup: jest.fn(),
@@ -162,14 +167,14 @@ describe('AdminController', () => {
     createItem: jest.fn(),
     updateItem: jest.fn(),
     moveItem: jest.fn(),
-    updateForm: jest.fn(),
+    updateRewardType: jest.fn(),
   }
   const cashbookRepo = {
     section: jest.fn(),
     createCategory: jest.fn(),
     updateCategory: jest.fn(),
     moveCategory: jest.fn(),
-    updateItemKind: jest.fn(),
+    updateItemType: jest.fn(),
   }
   const symbolRepo = {
     adminRows: jest.fn(),
@@ -183,6 +188,7 @@ describe('AdminController', () => {
   }
   const contentsRepo = {
     section: jest.fn(),
+    adminRows: jest.fn(),
     updateCategory: jest.fn(),
     moveCategory: jest.fn(),
     createContent: jest.fn(),
@@ -190,8 +196,7 @@ describe('AdminController', () => {
     moveContent: jest.fn(),
   }
   const enhancementRepo = {
-    section: jest.fn(),
-    setRules: jest.fn(),
+    adminRows: jest.fn(),
     setPotentialResetCost: jest.fn(),
     addPotentialResetBand: jest.fn(),
     removePotentialResetBand: jest.fn(),
@@ -205,9 +210,10 @@ describe('AdminController', () => {
     removeSuperiorItem: jest.fn(),
     setSuperiorItemIcon: jest.fn(),
   }
+  const rulesRepo = { section: jest.fn(), update: jest.fn() }
   const mvpRepo = { section: jest.fn(), update: jest.fn(), move: jest.fn() }
   const huntingRepo = {
-    section: jest.fn(),
+    adminRows: jest.fn(),
     createRegion: jest.fn(),
     updateRegion: jest.fn(),
     moveRegion: jest.fn(),
@@ -217,19 +223,25 @@ describe('AdminController', () => {
     setGroundPopular: jest.fn(),
   }
 
-  const huntLootRepo = { section: jest.fn(), create: jest.fn(), update: jest.fn(), move: jest.fn() }
+  const huntLootRepo = {
+    section: jest.fn(),
+    adminRows: jest.fn(),
+    create: jest.fn(),
+    update: jest.fn(),
+    move: jest.fn(),
+  }
 
   const hexaRepo = {
-    adminRows: jest.fn(),
-    createKind: jest.fn(),
-    updateKind: jest.fn(),
+    section: jest.fn(),
+    createType: jest.fn(),
+    updateType: jest.fn(),
     replaceCosts: jest.fn(),
-    addNameKind: jest.fn(),
-    removeNameKind: jest.fn(),
-    createJobCore: jest.fn(),
-    updateJobCore: jest.fn(),
-    removeJobCore: jest.fn(),
-    moveJobCore: jest.fn(),
+    createJob: jest.fn(),
+    updateJob: jest.fn(),
+    createCore: jest.fn(),
+    updateCore: jest.fn(),
+    removeCore: jest.fn(),
+    moveCore: jest.fn(),
     createStat: jest.fn(),
     updateStat: jest.fn(),
   }
@@ -246,7 +258,6 @@ describe('AdminController', () => {
     moveItem: jest.fn(),
   }
 
-  const assetsRepo = { missing: jest.fn() }
   const dashboard = { forUsers: jest.fn(), forUsage: jest.fn(), forScreen: jest.fn() }
 
   beforeAll(async () => {
@@ -254,6 +265,7 @@ describe('AdminController', () => {
       controllers: [AdminController],
       providers: [
         { provide: BossesRepository, useValue: bosses },
+        { provide: GameRulesRepository, useValue: rulesRepo },
         { provide: ManualCompletionRepository, useValue: manual },
         { provide: OperatorNoticesService, useValue: notices },
         { provide: DropPricesRepository, useValue: prices },
@@ -273,7 +285,6 @@ describe('AdminController', () => {
         { provide: HuntLootRepository, useValue: huntLootRepo },
         { provide: HexaMatrixRepository, useValue: hexaRepo },
         { provide: FaqsRepository, useValue: faqRepo },
-        { provide: AssetsRepository, useValue: assetsRepo },
         { provide: UsageDashboardService, useValue: dashboard },
       ],
     }).compile()
@@ -285,6 +296,7 @@ describe('AdminController', () => {
   beforeEach(() => {
     for (const mock of [
       ...Object.values(bosses),
+      ...Object.values(rulesRepo),
       ...Object.values(manual),
       ...Object.values(notices),
       ...Object.values(prices),
@@ -307,35 +319,41 @@ describe('AdminController', () => {
     ]) {
       mock.mockReset()
     }
-    assetsRepo.missing.mockReset().mockResolvedValue([])
   })
 
   const PAGES = [
-    '/admin',
-    '/admin/bosses',
-    '/admin/manual-completion',
-    '/admin/notices',
-    '/admin/faqs',
-    '/admin/drop-prices',
-    '/admin/drop-market',
-    '/admin/users',
-    '/admin/usage',
-    '/admin/drop-boxes',
-    '/admin/boss-drops',
-    '/admin/crystal-prices',
-    '/admin/worlds',
-    '/admin/cashbook-categories',
-    '/admin/hunt-loot',
-    '/admin/spend-catalog',
-    '/admin/symbol-costs',
-    '/admin/hexa-matrix',
-    '/admin/contents',
-    '/admin/enhancement-costs',
-    '/admin/mvp-grades',
-    '/admin/hunting-grounds',
+    '/',
+    '/bosses',
+    '/manual-completion',
+    '/notices',
+    '/faqs',
+    '/drop-prices',
+    '/drop-market',
+    '/users',
+    '/usage',
+    '/drop-boxes',
+    '/boss-drops',
+    '/crystal-prices',
+    '/worlds',
+    '/cashbook-categories',
+    '/cashbook-categories/item-types',
+    '/hunt-loot',
+    '/spend-catalog',
+    '/spend-catalog/tiles',
+    '/symbol-costs',
+    '/hexa-matrix',
+    '/hexa-matrix/types',
+    '/hexa-matrix/costs',
+    '/contents',
+    '/contents/categories',
+    '/enhancement-costs',
+    '/enhancement-costs/starforce',
+    '/enhancement-costs/superior',
+    '/mvp-grades',
+    '/hunting-grounds',
   ]
 
-  it('화면 셋은 HTML 이고 캐시하지 않는다', async () => {
+  it('화면은 HTML 이고 캐시하지 않는다', async () => {
     for (const url of PAGES) {
       const res = await app.inject({ method: 'GET', url })
       expect(res.statusCode).toBe(200)
@@ -349,19 +367,62 @@ describe('AdminController', () => {
     }
   })
 
-  it('보스 목록 화면은 표 하나와 새 보스 단추를 든다. 편집기는 줄 아래로 펼쳐진다', async () => {
-    const res = await app.inject({ method: 'GET', url: '/admin/bosses' })
-    expect(res.body.match(/<table/g)).toHaveLength(1)
-    expect(res.body).toContain('id="b-new"')
+  it('보스 목록 화면은 왼쪽 보스 목록 · 오른쪽 편집 칸 · 새 보스 단추를 들고, 옛 표 이름을 읽지 않는다', async () => {
+    const res = await app.inject({ method: 'GET', url: '/bosses' })
+    for (const id of ['id="list"', 'id="detail"', 'id="b-new"']) expect(res.body).toContain(id)
     expect(res.body).not.toContain('boss_difficulties')
   })
 
+  // 줄이 쌓이기만 하는 목록이 페이지를 늘리면 한 화면에 들어오지 않는다. 쪽으로 나누면 지난 줄을 찾으려고 넘겨야 한다.
+  it('늘어나기만 하는 목록(공지 · 보스 직접 완료)은 화면 아래 끝까지 채운 칸 안에서 스크롤한다', async () => {
+    for (const url of ['/notices', '/manual-completion']) {
+      const res = await app.inject({ method: 'GET', url })
+      expect(res.body).toMatch(/<div class="fill" id="list"><table[^>]*>/)
+      expect(res.body).toMatch(/fillToBottom\(document\.getElementById\('list'\), \d+\)/)
+    }
+  })
+
+  // 메뉴에 화면을 더하고 홈을 잊으면 홈의 카드와 `운영자 화면 스물넷` 이 어긋난다.
+  it('홈의 카드는 메뉴의 화면과 같다', async () => {
+    const res = await app.inject({ method: 'GET', url: '/' })
+    const nav = res.body.slice(res.body.indexOf('<nav'), res.body.indexOf('</nav>'))
+    const home = res.body.slice(res.body.indexOf('<div class="home">'))
+    const hrefs = (html: string, tag: RegExp) =>
+      [...html.matchAll(tag)].map((m) => m[1]).filter((href) => href !== '/')
+    const menu = hrefs(nav, /<a href="([^"]+)"/g)
+    const cards = hrefs(home, /<a class="card" href="([^"]+)"/g)
+    expect([...cards].sort()).toEqual([...menu].sort())
+    expect(res.body).toContain('운영자 화면 스물넷')
+    expect(cards).toHaveLength(24)
+  })
+
+  // 늘 펼쳐 둔 폼은 쓰지 않는 동안에도 화면을 차지한다.
+  it('보스 직접 완료 화면은 여는 폼을 단추가 띄우는 작은 창에 두고, 열린 줄과 이력을 표 하나에 둔다', async () => {
+    const res = await app.inject({ method: 'GET', url: '/manual-completion' })
+    const page = res.body.slice(res.body.indexOf('</nav>'))
+    expect(page).toContain("openForm('보스 열기'")
+    expect(page).not.toMatch(/<(select|input)\b/)
+    expect(page.match(/<table\b/g)).toHaveLength(1)
+  })
+
+  const MENU_OF: Record<string, string> = {
+    '/enhancement-costs/starforce': '/enhancement-costs',
+    '/enhancement-costs/superior': '/enhancement-costs',
+    '/cashbook-categories/item-types': '/cashbook-categories',
+    '/spend-catalog/tiles': '/spend-catalog',
+    '/hexa-matrix/types': '/hexa-matrix',
+    '/hexa-matrix/costs': '/hexa-matrix',
+    '/contents/categories': '/contents',
+  }
+
+  // 한 메뉴를 나눈 화면(강화 비용의 스타포스 등)은 그 메뉴 항목이 지금 화면이다. 화면 안의 전환 막대는 따로 센다.
   it('메뉴는 지금 보는 화면 하나에만 aria-current 를 단다', async () => {
     for (const url of PAGES) {
       const res = await app.inject({ method: 'GET', url })
-      const current = res.body.match(/<a [^>]*aria-current="page"[^>]*>/g) ?? []
+      const nav = res.body.slice(res.body.indexOf('<nav'), res.body.indexOf('</nav>'))
+      const current = nav.match(/<a [^>]*aria-current="page"[^>]*>/g) ?? []
       expect(current).toHaveLength(1)
-      expect(current[0]).toContain(`href="${url}"`)
+      expect(current[0]).toContain(`href="${MENU_OF[url] ?? url}"`)
     }
   })
 
@@ -383,115 +444,125 @@ describe('AdminController', () => {
         else ancestors = [...stack]
       }
       expect(ancestors).not.toBeNull()
-      if (!['/admin', '/admin/notices', '/admin/faqs'].includes(url))
-        expect(ancestors!.length).toBeGreaterThan(0)
+      if (!['/', '/notices', '/faqs'].includes(url)) expect(ancestors!.length).toBeGreaterThan(0)
       expect(ancestors!.every(Boolean)).toBe(true)
       expect(opened).toBe(ancestors!.length)
     }
   })
 
-  it('PUT /admin/bosses/rules 는 규칙 둘을 적고 204 다. 0 은 400 이다', async () => {
-    bosses.setRules.mockResolvedValue(undefined)
+  // 화면마다 자기 규칙만 보낸다. 다른 화면의 규칙을 그 화면이 읽은 옛 값으로 덮지 않으려는 것이다.
+  it('게임 규칙은 GET 이 칸 그대로이고, PUT 은 받은 규칙만 넘겨 204 다. 비거나 모르는 칸 · 범위 밖은 400, 줄이 없으면 409 다', async () => {
+    const section = { updatedAt: null, gameRules: null }
+    rulesRepo.section.mockResolvedValue(section)
+    expect((await app.inject({ method: 'GET', url: '/game-rules' })).json()).toEqual(section)
 
-    const ok = await app.inject({
-      method: 'PUT',
-      url: '/admin/bosses/rules',
-      payload: { weeklyBossSelectionLimit: 12, weeklyCrystalSaleLimit: 90, defaultMaxPartySize: 6 },
-    })
-    expect(ok.statusCode).toBe(204)
-    expect(bosses.setRules).toHaveBeenCalledWith({
-      weeklyBossSelectionLimit: 12,
-      weeklyCrystalSaleLimit: 90,
-      defaultMaxPartySize: 6,
-    })
-
-    const bad = await app.inject({
-      method: 'PUT',
-      url: '/admin/bosses/rules',
-      payload: { weeklyBossSelectionLimit: 0, weeklyCrystalSaleLimit: 90 },
-    })
-    expect(bad.statusCode).toBe(400)
+    const put = (payload: object) => app.inject({ method: 'PUT', url: '/game-rules', payload })
+    rulesRepo.update.mockResolvedValue(undefined)
+    expect((await put({ cubeAppraisalFreeMaxLevel: 121 })).statusCode).toBe(204)
+    expect(rulesRepo.update).toHaveBeenCalledWith({ cubeAppraisalFreeMaxLevel: 121 })
+    // 수수료율이 100 이면 앱의 환산이 0 으로 나눈다.
+    for (const payload of [
+      {},
+      { tariffPercent: 10 },
+      { mesoMarketFeePercent: 100 },
+      { weeklyBossSelectionLimit: 0 },
+    ]) {
+      expect((await put(payload)).statusCode).toBe(400)
+    }
+    expect(rulesRepo.update).toHaveBeenCalledTimes(1)
+    rulesRepo.update.mockRejectedValue(new NoGameRules())
+    expect((await put({ spendTariffPercent: 9 })).statusCode).toBe(409)
   })
 
-  it('POST /admin/bosses 는 새 보스를 더하고 201, 같은 key 는 409, 난이도 없으면 400 이다', async () => {
+  it('GET /bosses/rows 는 게임 데이터의 bosses 칸 그대로다', async () => {
+    const catalog = { updatedAt: null, bosses: [] }
+    bosses.catalog.mockResolvedValueOnce(catalog)
+    const res = await app.inject({ method: 'GET', url: '/bosses/rows' })
+    expect(res.statusCode).toBe(200)
+    expect(res.json()).toEqual(catalog)
+  })
+
+  it('POST /bosses 는 새 보스를 더하고 201, 같은 key 는 409, 난이도가 없거나 그림 표에 없는 초상이면 400 이다', async () => {
     bosses.createBoss.mockResolvedValueOnce({ id: 'b1' })
-    const ok = await app.inject({ method: 'POST', url: '/admin/bosses', payload: newBoss })
+    const ok = await app.inject({ method: 'POST', url: '/bosses', payload: newBoss })
     expect(ok.statusCode).toBe(201)
     expect(ok.json()).toEqual({ id: 'b1' })
     expect(bosses.createBoss).toHaveBeenCalledWith(newBoss)
 
     bosses.createBoss.mockRejectedValueOnce(new BossExists('kaling'))
-    const dup = await app.inject({ method: 'POST', url: '/admin/bosses', payload: newBoss })
+    const dup = await app.inject({ method: 'POST', url: '/bosses', payload: newBoss })
     expect(dup.statusCode).toBe(409)
 
     const bad = await app.inject({
       method: 'POST',
-      url: '/admin/bosses',
+      url: '/bosses',
       payload: { ...newBoss, difficulties: [] },
     })
     expect(bad.statusCode).toBe(400)
     expect(bosses.createBoss).toHaveBeenCalledTimes(2)
+
+    bosses.createBoss.mockRejectedValueOnce(new AssetNotFound(ROW))
+    const noPortrait = await app.inject({ method: 'POST', url: '/bosses', payload: newBoss })
+    expect(noPortrait.statusCode).toBe(400)
   })
 
-  it('PUT /admin/bosses/:key/difficulties/:difficulty 는 줄을 적고 204, 모르는 보스는 404, 모르는 난이도는 400 이다', async () => {
+  it('PUT /bosses/:key/difficulties/:difficulty 는 줄을 적고 204, 모르는 보스는 404, 모르는 난이도는 400 이다', async () => {
     bosses.upsertDifficulty.mockResolvedValueOnce(true)
     const ok = await app.inject({
       method: 'PUT',
-      url: '/admin/bosses/kaling/difficulties/hard',
-      payload: { requiredLevel: 275 },
+      url: '/bosses/kaling/difficulties/hard',
+      payload: { cycle: 'weekly', requiredLevel: 275 },
     })
     expect(ok.statusCode).toBe(204)
     expect(bosses.upsertDifficulty).toHaveBeenCalledWith('kaling', {
       difficulty: 'hard',
+      cycle: 'weekly',
       requiredLevel: 275,
-      from: null,
-      until: null,
+      validFrom: null,
+      validUntil: null,
     })
 
     bosses.upsertDifficulty.mockResolvedValueOnce(false)
     const gone = await app.inject({
       method: 'PUT',
-      url: '/admin/bosses/nobody/difficulties/hard',
-      payload: { requiredLevel: 275 },
+      url: '/bosses/nobody/difficulties/hard',
+      payload: { cycle: 'weekly', requiredLevel: 275 },
     })
     expect(gone.statusCode).toBe(404)
 
     const bad = await app.inject({
       method: 'PUT',
-      url: '/admin/bosses/kaling/difficulties/hell',
-      payload: { requiredLevel: 275 },
+      url: '/bosses/kaling/difficulties/hell',
+      payload: { cycle: 'weekly', requiredLevel: 275 },
     })
     expect(bad.statusCode).toBe(400)
   })
 
-  it('DELETE /admin/bosses/:key/difficulties/:difficulty 는 204, 없으면 404, 마지막 줄이면 409 다', async () => {
+  it('DELETE /bosses/:key/difficulties/:difficulty 는 204, 없으면 404, 마지막 줄이면 409 다', async () => {
     bosses.deleteDifficulty.mockResolvedValueOnce(true)
     expect(
-      (await app.inject({ method: 'DELETE', url: '/admin/bosses/kaling/difficulties/hard' }))
-        .statusCode,
+      (await app.inject({ method: 'DELETE', url: '/bosses/kaling/difficulties/hard' })).statusCode,
     ).toBe(204)
     expect(bosses.deleteDifficulty).toHaveBeenCalledWith('kaling', 'hard')
 
     bosses.deleteDifficulty.mockResolvedValueOnce(false)
     expect(
-      (await app.inject({ method: 'DELETE', url: '/admin/bosses/kaling/difficulties/hard' }))
-        .statusCode,
+      (await app.inject({ method: 'DELETE', url: '/bosses/kaling/difficulties/hard' })).statusCode,
     ).toBe(404)
 
     bosses.deleteDifficulty.mockRejectedValueOnce(new LastDifficulty('kaling'))
     expect(
-      (await app.inject({ method: 'DELETE', url: '/admin/bosses/kaling/difficulties/hard' }))
-        .statusCode,
+      (await app.inject({ method: 'DELETE', url: '/bosses/kaling/difficulties/hard' })).statusCode,
     ).toBe(409)
   })
 
-  it('GET /admin/manual-completion/rows 는 줄과 고를 보스를 함께 낸다', async () => {
+  it('GET /manual-completion/rows 는 줄과 고를 보스를 함께 낸다', async () => {
     manual.rows.mockResolvedValue([
       { id: ROW, boss: 'kaling', name: '카링', from: '2026-09-17', openedAt: 't', closedAt: null },
     ])
     bosses.options.mockResolvedValue([{ id: 'b1', key: 'kaling', name: '카링' }])
 
-    const res = await app.inject({ method: 'GET', url: '/admin/manual-completion/rows' })
+    const res = await app.inject({ method: 'GET', url: '/manual-completion/rows' })
 
     expect(res.json()).toEqual({
       rows: [
@@ -508,14 +579,14 @@ describe('AdminController', () => {
     })
   })
 
-  it('POST /admin/manual-completion 은 key 로 보스를 찾아 열고 201 이다', async () => {
+  it('POST /manual-completion 은 key 로 보스를 찾아 열고 201 이다', async () => {
     bosses.findByKey.mockResolvedValue({ id: 'b1' })
     manual.openBoss.mockResolvedValue({ id: ROW })
 
     const res = await app.inject({
       method: 'POST',
-      url: '/admin/manual-completion',
-      payload: { boss: 'kaling', from: '2026-09-17' },
+      url: '/manual-completion',
+      payload: { boss: 'kaling', fromDate: '2026-09-17' },
     })
 
     expect(res.statusCode).toBe(201)
@@ -527,8 +598,8 @@ describe('AdminController', () => {
     bosses.findByKey.mockResolvedValueOnce(null)
     const unknown = await app.inject({
       method: 'POST',
-      url: '/admin/manual-completion',
-      payload: { boss: 'nobody', from: '2026-09-17' },
+      url: '/manual-completion',
+      payload: { boss: 'nobody', fromDate: '2026-09-17' },
     })
     expect(unknown.statusCode).toBe(404)
 
@@ -536,38 +607,38 @@ describe('AdminController', () => {
     manual.openBoss.mockRejectedValueOnce(new AlreadyOpen())
     const dup = await app.inject({
       method: 'POST',
-      url: '/admin/manual-completion',
-      payload: { boss: 'kaling', from: '2026-09-17' },
+      url: '/manual-completion',
+      payload: { boss: 'kaling', fromDate: '2026-09-17' },
     })
     expect(dup.statusCode).toBe(409)
 
     const bad = await app.inject({
       method: 'POST',
-      url: '/admin/manual-completion',
-      payload: { boss: 'kaling', from: '20260917' },
+      url: '/manual-completion',
+      payload: { boss: 'kaling', fromDate: '20260917' },
     })
     expect(bad.statusCode).toBe(400)
     expect(bosses.findByKey).toHaveBeenCalledTimes(2)
   })
 
-  it('DELETE /admin/manual-completion/:id 는 닫으면 204, 없으면 404 다', async () => {
+  it('DELETE /manual-completion/:id 는 닫으면 204, 없으면 404 다', async () => {
     manual.close.mockResolvedValueOnce(true)
-    const ok = await app.inject({ method: 'DELETE', url: `/admin/manual-completion/${ROW}` })
+    const ok = await app.inject({ method: 'DELETE', url: `/manual-completion/${ROW}` })
     expect(ok.statusCode).toBe(204)
     expect(manual.close).toHaveBeenCalledWith(ROW)
 
     manual.close.mockResolvedValueOnce(false)
-    const gone = await app.inject({ method: 'DELETE', url: `/admin/manual-completion/${ROW}` })
+    const gone = await app.inject({ method: 'DELETE', url: `/manual-completion/${ROW}` })
     expect(gone.statusCode).toBe(404)
 
-    const bad = await app.inject({ method: 'DELETE', url: '/admin/manual-completion/not-an-id' })
+    const bad = await app.inject({ method: 'DELETE', url: '/manual-completion/not-an-id' })
     expect(bad.statusCode).toBe(400)
   })
 
   describe('공지', () => {
     const body = { title: '점검', markdown: '밤 10시', link: null, push: null }
 
-    it('GET /admin/notices/rows 는 운영자 공지를 ISO 시각으로 내고 고칠 마크다운을 싣는다', async () => {
+    it('GET /notices/rows 는 운영자 공지를 ISO 시각으로 내고 고칠 마크다운을 싣는다', async () => {
       notices.list.mockResolvedValue([
         {
           id: ROW,
@@ -585,7 +656,7 @@ describe('AdminController', () => {
         },
       ])
 
-      const res = await app.inject({ method: 'GET', url: '/admin/notices/rows' })
+      const res = await app.inject({ method: 'GET', url: '/notices/rows' })
 
       expect(res.json()).toEqual({
         rows: [
@@ -606,13 +677,13 @@ describe('AdminController', () => {
       })
     })
 
-    it('POST /admin/notices 는 검사한 본문을 서비스에 넘기고 201 이다', async () => {
+    it('POST /notices 는 올릴 시각과 알림 문구를 서비스에 넘기고 201 이다', async () => {
       notices.create.mockResolvedValue({ id: ROW, noticeKey: 'k', messageId: 'm' })
 
       const res = await app.inject({
         method: 'POST',
-        url: '/admin/notices',
-        payload: { ...body, push: { title: '제목', scheduledAt: '2026-12-01T10:00:00+09:00' } },
+        url: '/notices',
+        payload: { ...body, publishAt: '2026-12-01T10:00:00+09:00', push: { title: '제목' } },
       })
 
       expect(res.statusCode).toBe(201)
@@ -621,7 +692,8 @@ describe('AdminController', () => {
         title: '점검',
         markdown: '밤 10시',
         link: null,
-        push: { title: '제목', body: null, scheduledAt: new Date('2026-12-01T01:00:00Z') },
+        publishAt: new Date('2026-12-01T01:00:00Z'),
+        push: { title: '제목', body: null },
       })
     })
 
@@ -629,7 +701,7 @@ describe('AdminController', () => {
       notices.create.mockRejectedValueOnce(
         new MarkdownRejected('https 가 아닌 주소다: http://x.test'),
       )
-      const insecure = await app.inject({ method: 'POST', url: '/admin/notices', payload: body })
+      const insecure = await app.inject({ method: 'POST', url: '/notices', payload: body })
       expect(insecure.statusCode).toBe(400)
       expect(insecure.body).toContain('http://x.test')
 
@@ -638,7 +710,7 @@ describe('AdminController', () => {
       )
       const insecureEdit = await app.inject({
         method: 'PATCH',
-        url: `/admin/notices/${ROW}`,
+        url: `/notices/${ROW}`,
         payload: body,
       })
       expect(insecureEdit.statusCode).toBe(400)
@@ -649,61 +721,69 @@ describe('AdminController', () => {
       notices.create.mockRejectedValueOnce(new SchedulePassed())
       const passed = await app.inject({
         method: 'POST',
-        url: '/admin/notices',
-        payload: { ...body, push: { scheduledAt: '2020-01-01T00:00:00Z' } },
+        url: '/notices',
+        payload: { ...body, publishAt: '2020-01-01T00:00:00Z' },
       })
       expect(passed.statusCode).toBe(400)
+      notices.update.mockRejectedValueOnce(new AlreadyPublished())
+      const published = await app.inject({
+        method: 'PATCH',
+        url: `/notices/${ROW}`,
+        payload: { ...body, publishAt: '2030-01-01T00:00:00Z' },
+      })
+      expect(published.statusCode).toBe(409)
 
       const noTitle = await app.inject({
         method: 'POST',
-        url: '/admin/notices',
+        url: '/notices',
         payload: { ...body, title: '' },
       })
       expect(noTitle.statusCode).toBe(400)
       for (const markdown of ['', 'a'.repeat(10_001)]) {
         const res = await app.inject({
           method: 'POST',
-          url: '/admin/notices',
+          url: '/notices',
           payload: { ...body, markdown },
         })
         expect(res.statusCode).toBe(400)
       }
       const badLink = await app.inject({
         method: 'POST',
-        url: '/admin/notices',
+        url: '/notices',
         payload: { ...body, link: 'x' },
       })
       expect(badLink.statusCode).toBe(400)
       expect(notices.create).toHaveBeenCalledTimes(1)
     })
 
-    it('PATCH /admin/notices/:id 는 고치고 없으면 404 다', async () => {
+    it('PATCH /notices/:id 는 고치고 없으면 404 다', async () => {
       notices.update.mockResolvedValueOnce({ messageId: null })
-      const ok = await app.inject({ method: 'PATCH', url: `/admin/notices/${ROW}`, payload: body })
+      const ok = await app.inject({ method: 'PATCH', url: `/notices/${ROW}`, payload: body })
       expect(ok.statusCode).toBe(200)
       expect(ok.json()).toEqual({ messageId: null })
       expect(notices.update).toHaveBeenCalledWith(ROW, {
         title: '점검',
         markdown: '밤 10시',
         link: null,
+        publishAt: null,
         push: null,
       })
 
       notices.update.mockResolvedValueOnce(null)
       const gone = await app.inject({
         method: 'PATCH',
-        url: `/admin/notices/${ROW}`,
+        url: `/notices/${ROW}`,
         payload: body,
       })
       expect(gone.statusCode).toBe(404)
     })
 
-    it('POST /admin/notices/preview 는 저장과 같은 변환의 블록 · 평문을 내고, https 가 아닌 주소는 400 이다', async () => {
+    it('POST /notices/preview 는 저장과 같은 변환의 블록 · 평문을 내고, https 가 아닌 주소는 400 이다', async () => {
       const markdown =
-        '## 새 기능\n\n![](https://mapleroutine.store/assets/a.webp)\n\n메모를 붙여요'
+        '## 새 기능\n\n![](https://api.mapleroutine.store/assets/a.webp)\n\n메모를 붙여요'
       const ok = await app.inject({
         method: 'POST',
-        url: '/admin/notices/preview',
+        url: '/notices/preview',
         payload: { markdown },
       })
       expect(ok.statusCode).toBe(200)
@@ -711,7 +791,7 @@ describe('AdminController', () => {
 
       const insecure = await app.inject({
         method: 'POST',
-        url: '/admin/notices/preview',
+        url: '/notices/preview',
         payload: { markdown: '[글](http://x.test/a)' },
       })
       expect(insecure.statusCode).toBe(400)
@@ -719,31 +799,27 @@ describe('AdminController', () => {
       expect(notices.create).not.toHaveBeenCalled()
     })
 
-    it('DELETE 둘은 204 이고 없으면 404 다', async () => {
+    it('지우기와 지금 올리기는 204 이고 없으면 404, 이미 올라간 공지를 지금 올리면 409 다', async () => {
       notices.remove.mockResolvedValueOnce(true).mockResolvedValueOnce(false)
-      expect(
-        (await app.inject({ method: 'DELETE', url: `/admin/notices/${ROW}` })).statusCode,
-      ).toBe(204)
-      expect(
-        (await app.inject({ method: 'DELETE', url: `/admin/notices/${ROW}` })).statusCode,
-      ).toBe(404)
+      expect((await app.inject({ method: 'DELETE', url: `/notices/${ROW}` })).statusCode).toBe(204)
+      expect((await app.inject({ method: 'DELETE', url: `/notices/${ROW}` })).statusCode).toBe(404)
 
-      notices.cancelSchedule.mockResolvedValueOnce(true).mockResolvedValueOnce(false)
-      expect(
-        (await app.inject({ method: 'DELETE', url: `/admin/notices/${ROW}/schedule` })).statusCode,
-      ).toBe(204)
-      expect(
-        (await app.inject({ method: 'DELETE', url: `/admin/notices/${ROW}/schedule` })).statusCode,
-      ).toBe(404)
-      expect(notices.cancelSchedule).toHaveBeenCalledWith(ROW)
+      const publish = async () =>
+        (await app.inject({ method: 'POST', url: `/notices/${ROW}/publish` })).statusCode
+      notices.publishNow.mockResolvedValueOnce(true).mockResolvedValueOnce(false)
+      expect(await publish()).toBe(204)
+      expect(await publish()).toBe(404)
+      expect(notices.publishNow).toHaveBeenCalledWith(ROW)
+      notices.publishNow.mockRejectedValueOnce(new AlreadyPublished())
+      expect(await publish()).toBe(409)
     })
   })
 
   describe('사용자 · 사용 로그 대시보드', () => {
-    it('GET /admin/users/stats 는 기간과 플랫폼을 넘기고, 기간이 없으면 7일이다', async () => {
+    it('GET /users/stats 는 기간과 플랫폼을 넘기고, 기간이 없으면 7일이다', async () => {
       dashboard.forUsers.mockResolvedValue({ tiles: {} })
 
-      const res = await app.inject({ method: 'GET', url: '/admin/users/stats?platform=ios' })
+      const res = await app.inject({ method: 'GET', url: '/users/stats?platform=ios' })
 
       expect(res.statusCode).toBe(200)
       expect(res.headers['cache-control']).toBe('no-store')
@@ -752,8 +828,8 @@ describe('AdminController', () => {
     })
 
     it('모르는 플랫폼이나 보관 기간을 넘는 기간은 400 이다', async () => {
-      const platform = await app.inject({ method: 'GET', url: '/admin/users/stats?platform=web' })
-      const usage = await app.inject({ method: 'GET', url: '/admin/usage/stats?days=181' })
+      const platform = await app.inject({ method: 'GET', url: '/users/stats?platform=web' })
+      const usage = await app.inject({ method: 'GET', url: '/usage/stats?days=181' })
 
       expect(platform.statusCode).toBe(400)
       expect(usage.statusCode).toBe(400)
@@ -765,8 +841,8 @@ describe('AdminController', () => {
       dashboard.forUsage.mockResolvedValue({ tiles: {} })
       dashboard.forScreen.mockResolvedValue({ daily: [] })
 
-      const stats = await app.inject({ method: 'GET', url: '/admin/usage/stats' })
-      const screen = await app.inject({ method: 'GET', url: '/admin/usage/screen?name=Boss' })
+      const stats = await app.inject({ method: 'GET', url: '/usage/stats' })
+      const screen = await app.inject({ method: 'GET', url: '/usage/screen?name=Boss' })
 
       expect(stats.statusCode).toBe(200)
       expect(screen.statusCode).toBe(200)
@@ -774,10 +850,10 @@ describe('AdminController', () => {
       expect(dashboard.forScreen).toHaveBeenCalledWith('Boss', 7)
     })
 
-    it('GET /admin/usage/screen 은 화면 이름과 기간을 넘긴다', async () => {
+    it('GET /usage/screen 은 화면 이름과 기간을 넘긴다', async () => {
       dashboard.forScreen.mockResolvedValue({ daily: [] })
 
-      const res = await app.inject({ method: 'GET', url: '/admin/usage/screen?name=Boss&days=7' })
+      const res = await app.inject({ method: 'GET', url: '/usage/screen?name=Boss&days=7' })
 
       expect(res.statusCode).toBe(200)
       expect(dashboard.forScreen).toHaveBeenCalledWith('Boss', 7)
@@ -785,16 +861,16 @@ describe('AdminController', () => {
   })
 
   describe('드롭 가격', () => {
-    const FILTER = { itemKey: 'ring', periodKey: '2026-10-08', source: 'ring_box' }
-    const QUERY = 'itemKey=ring&periodKey=2026-10-08&source=ring_box'
+    const FILTER = { itemKey: 'ring', periodCode: 'W202641', source: 'ring_box' }
+    const QUERY = 'itemKey=ring&periodCode=W202641&source=ring_box'
 
     // 한 줄 더 읽어 다음 쪽이 있는지 안다. 줄 수를 따로 세지 않는다.
-    it('GET /admin/drop-prices/rows 는 필터와 쪽을 넘기고, 한 줄 더 읽어 더 있는지 알린다', async () => {
+    it('GET /drop-prices/rows 는 필터와 쪽을 넘기고, 한 줄 더 읽어 더 있는지 알린다', async () => {
       prices.recent.mockResolvedValue([1, 2, 3].map((n) => ({ id: `r${n}` })))
 
       const res = await app.inject({
         method: 'GET',
-        url: `/admin/drop-prices/rows?${QUERY}&limit=2&offset=4`,
+        url: `/drop-prices/rows?${QUERY}&limit=2&offset=4`,
       })
 
       expect(res.statusCode).toBe(200)
@@ -805,17 +881,17 @@ describe('AdminController', () => {
     it('필터가 없으면 null 둘 · 모든 획득처 · 50줄이고, 기간 모양 · 줄 수 · 획득처가 틀리면 400 이다', async () => {
       prices.recent.mockResolvedValue([])
 
-      const res = await app.inject({ method: 'GET', url: '/admin/drop-prices/rows' })
+      const res = await app.inject({ method: 'GET', url: '/drop-prices/rows' })
       expect(res.statusCode).toBe(200)
       expect(res.json()).toEqual({ rows: [], hasMore: false })
       expect(prices.recent).toHaveBeenCalledWith(
-        { itemKey: null, periodKey: null, source: 'all' },
+        { itemKey: null, periodCode: null, source: 'all' },
         51,
         0,
       )
 
-      for (const bad of ['periodKey=oct', 'limit=5000', 'source=Ring-Box']) {
-        const r = await app.inject({ method: 'GET', url: `/admin/drop-prices/rows?${bad}` })
+      for (const bad of ['periodCode=2026-10-08', 'limit=5000', 'source=Ring-Box']) {
+        const r = await app.inject({ method: 'GET', url: `/drop-prices/rows?${bad}` })
         expect(r.statusCode).toBe(400)
       }
     })
@@ -823,16 +899,16 @@ describe('AdminController', () => {
     it('아이템 목록과 점그림은 같은 필터로 읽고, 기간 목록을 따로 낸다', async () => {
       prices.items.mockResolvedValue([{ itemKey: 'ring' }])
       prices.points.mockResolvedValue([{ priceMeso: 1 }])
-      prices.periods.mockResolvedValue(['2026-10-08'])
+      prices.periods.mockResolvedValue(['W202641'])
 
-      const items = await app.inject({ method: 'GET', url: `/admin/drop-prices/items?${QUERY}` })
-      const points = await app.inject({ method: 'GET', url: `/admin/drop-prices/points?${QUERY}` })
-      const periods = await app.inject({ method: 'GET', url: '/admin/drop-prices/periods' })
+      const items = await app.inject({ method: 'GET', url: `/drop-prices/items?${QUERY}` })
+      const points = await app.inject({ method: 'GET', url: `/drop-prices/points?${QUERY}` })
+      const periods = await app.inject({ method: 'GET', url: '/drop-prices/periods' })
 
       expect([items.json(), points.json(), periods.json()]).toEqual([
         [{ itemKey: 'ring' }],
         [{ priceMeso: 1 }],
-        ['2026-10-08'],
+        ['W202641'],
       ])
       expect(prices.items).toHaveBeenCalledWith(FILTER)
       expect(prices.points).toHaveBeenCalledWith(FILTER)
@@ -844,9 +920,7 @@ describe('AdminController', () => {
       market.overview.mockResolvedValue([])
       market.detail.mockResolvedValue({ itemName: null, candles: [], rows: [] })
 
-      expect((await app.inject({ method: 'GET', url: '/admin/drop-market/rows' })).statusCode).toBe(
-        200,
-      )
+      expect((await app.inject({ method: 'GET', url: '/drop-market/rows' })).statusCode).toBe(200)
       expect(market.overview).toHaveBeenCalledWith(
         { kind: 'equipment', key: 'general' },
         expect.any(Date),
@@ -854,38 +928,38 @@ describe('AdminController', () => {
 
       await app.inject({
         method: 'GET',
-        url: '/admin/drop-market/item/rows?kind=consumable&key=scania&item=life_whetstone',
+        url: '/drop-market/item/rows?kind=consumable&key=scania&item=life_whetstone',
       })
       expect(market.detail).toHaveBeenLastCalledWith(
         { kind: 'consumable', key: 'scania' },
         { itemKey: 'life_whetstone', ringLevel: null },
         expect.any(Date),
       )
-      await app.inject({ method: 'GET', url: '/admin/drop-market/item/rows?item=ring&ring=4' })
+      await app.inject({ method: 'GET', url: '/drop-market/item/rows?item=ring&ring=4' })
       expect(market.detail).toHaveBeenLastCalledWith(
         { kind: 'equipment', key: 'general' },
         { itemKey: 'ring', ringLevel: 4 },
         expect.any(Date),
       )
 
-      const noItem = await app.inject({ method: 'GET', url: '/admin/drop-market/item/rows' })
+      const noItem = await app.inject({ method: 'GET', url: '/drop-market/item/rows' })
       expect(noItem.statusCode).toBe(400)
-      const badKind = await app.inject({ method: 'GET', url: '/admin/drop-market/rows?kind=etc' })
+      const badKind = await app.inject({ method: 'GET', url: '/drop-market/rows?kind=etc' })
       expect(badKind.statusCode).toBe(400)
     })
 
     // 아이템 화면은 메뉴에 없다. 목록의 하위 화면이라 메뉴는 드롭 시세에 머문다.
     it('아이템 화면은 HTML 이고 메뉴는 드롭 시세를 가리킨다', async () => {
-      const res = await app.inject({ method: 'GET', url: '/admin/drop-market/item?item=ring' })
+      const res = await app.inject({ method: 'GET', url: '/drop-market/item?item=ring' })
 
       expect(res.headers['content-type']).toContain('text/html')
       expect(res.body.match(/<a [^>]*aria-current="page"[^>]*>/g)).toEqual([
-        '<a href="/admin/drop-market" aria-current="page">',
+        '<a href="/drop-market" aria-current="page">',
       ])
     })
 
     it('차트 라이브러리를 서버가 직접 내보낸다', async () => {
-      const res = await app.inject({ method: 'GET', url: '/admin/assets/lightweight-charts.js' })
+      const res = await app.inject({ method: 'GET', url: '/drop-market/lightweight-charts.js' })
 
       expect(res.statusCode).toBe(200)
       expect(res.headers['content-type']).toContain('javascript')
@@ -898,32 +972,37 @@ describe('AdminController', () => {
       const itemSection = {
         updatedAt: null,
         items: [
-          { key: 'restraint_ring', name: '리스트레인트 링', iconFile: null, valuable: false },
+          { key: 'restraint_ring', name: '리스트레인트 링', iconAssetId: null, isValuable: false },
         ],
       }
       items.section.mockResolvedValue(itemSection)
       items.adminSection.mockResolvedValue(itemSection)
-      boxes.section.mockResolvedValue({
+      boxes.adminRows.mockResolvedValue({
         updatedAt: null,
         boxes: [
-          { item: 'green_boss_ring_box', levelMin: 1, levelMax: 3, contents: ['restraint_ring'] },
+          {
+            item: 'green_boss_ring_box',
+            ringLevelMin: 1,
+            ringLevelMax: 3,
+            contents: ['restraint_ring'],
+          },
         ],
       })
       drops.rows.mockResolvedValue([])
       crystals.pairs.mockResolvedValue([])
-      crystals.section.mockResolvedValue({ updatedAt: null, prices: [] })
-      bosses.catalog.mockResolvedValue({
+      crystals.section.mockResolvedValue({ updatedAt: null, bossCrystalPrices: [] })
+      bosses.catalog.mockResolvedValue({ updatedAt: null, bosses: [] })
+      rulesRepo.section.mockResolvedValue({
         updatedAt: null,
-        rules: { defaultMaxPartySize: 6 },
-        bosses: [],
+        gameRules: { defaultMaxPartySize: 6 },
       })
 
       expect(
-        (await app.inject({ method: 'GET', url: '/admin/drop-items/rows' })).json<{
+        (await app.inject({ method: 'GET', url: '/drop-items/rows' })).json<{
           items: unknown[]
         }>().items,
       ).toHaveLength(1)
-      const box = (await app.inject({ method: 'GET', url: '/admin/drop-boxes/rows' })).json<{
+      const box = (await app.inject({ method: 'GET', url: '/drop-boxes/rows' })).json<{
         boxes: unknown[]
         items: unknown[]
       }>()
@@ -934,35 +1013,35 @@ describe('AdminController', () => {
       expect(box.items).toEqual([{ key: 'restraint_ring', name: '리스트레인트 링' }])
       const rows = await app.inject({
         method: 'GET',
-        url: '/admin/boss-drops/rows?boss=lotus&difficulty=hard',
+        url: '/boss-drops/rows?boss=lotus&difficulty=hard',
       })
       expect(rows.statusCode).toBe(200)
       expect(drops.rows).toHaveBeenCalledWith('lotus', 'hard')
       expect(
-        (await app.inject({ method: 'GET', url: '/admin/boss-drops/rows?boss=lotus' })).statusCode,
+        (await app.inject({ method: 'GET', url: '/boss-drops/rows?boss=lotus' })).statusCode,
       ).toBe(400)
-      expect(
-        (await app.inject({ method: 'GET', url: '/admin/crystal-prices/rows' })).json(),
-      ).toEqual({ updatedAt: null, defaultMaxPartySize: 6, pairs: [] })
+      expect((await app.inject({ method: 'GET', url: '/crystal-prices/rows' })).json()).toEqual({
+        updatedAt: null,
+        defaultMaxPartySize: 6,
+        pairs: [],
+      })
     })
 
-    it('그림 칸이 그림 표에 없는 그림을 가리키면 400 이고 쓰지 않는다', async () => {
-      assetsRepo.missing.mockResolvedValue(['nobody.png'])
+    it('그림 칸이 그림 표에 없는 그림을 가리키면 400 이다', async () => {
+      huntLootRepo.create.mockRejectedValue(new AssetNotFound(ROW))
       const res = await app.inject({
         method: 'POST',
-        url: '/admin/hunt-loot',
+        url: '/hunt-loot',
         payload: {
           key: 'reindeer_milk',
-          kind: 'consumable',
+          type: 'consumable',
           name: '순록의 우유',
-          iconFile: 'nobody.png',
+          iconAssetId: ROW,
           npcPriceMeso: 2750,
         },
       })
       expect(res.statusCode).toBe(400)
-      expect(res.json<{ message: string }>().message).toContain('nobody.png')
-      expect(assetsRepo.missing).toHaveBeenCalledWith([{ ref: 'itemIcon', value: 'nobody.png' }])
-      expect(huntLootRepo.create).not.toHaveBeenCalled()
+      expect(res.json<{ message: string }>().message).toContain(ROW)
     })
 
     it('상자의 레벨 범위는 둘 다 있거나 둘 다 없어야 400 이 아니다', async () => {
@@ -971,8 +1050,8 @@ describe('AdminController', () => {
         (
           await app.inject({
             method: 'POST',
-            url: '/admin/drop-boxes',
-            payload: { item: 'green_boss_ring_box', levelMin: 1 },
+            url: '/drop-boxes',
+            payload: { item: 'green_boss_ring_box', ringLevelMin: 1 },
           })
         ).statusCode,
       ).toBe(400)
@@ -980,8 +1059,8 @@ describe('AdminController', () => {
         (
           await app.inject({
             method: 'POST',
-            url: '/admin/drop-boxes',
-            payload: { item: 'green_boss_ring_box', levelMin: 3, levelMax: 1 },
+            url: '/drop-boxes',
+            payload: { item: 'green_boss_ring_box', ringLevelMin: 3, ringLevelMax: 1 },
           })
         ).statusCode,
       ).toBe(400)
@@ -989,37 +1068,66 @@ describe('AdminController', () => {
         (
           await app.inject({
             method: 'POST',
-            url: '/admin/drop-boxes',
+            url: '/drop-boxes',
             payload: { item: 'chaos_pitch_black_accessory_box' },
           })
         ).statusCode,
       ).toBe(201)
       expect(boxes.create).toHaveBeenCalledWith({
         item: 'chaos_pitch_black_accessory_box',
-        levelMin: null,
-        levelMax: null,
+        ringLevelMin: null,
+        ringLevelMax: null,
       })
     })
 
-    it('드롭 표 줄은 더하고 고치고 옮기고 지운다. 기간 글자가 틀리면 400 이다', async () => {
+    // 드롭 기록은 상자를 적지 않아, 한 난이도에서 상자가 하나로 정해지지 않는 저장은 관리 화면에 이유를 보여 주고 막는다.
+    it('상자가 하나로 정해지지 않는 드롭 표 줄 · 상자 내용물은 409 이고 이유를 싣는다', async () => {
+      const ambiguous = new AmbiguousDropBox(
+        '한 난이도의 두 상자에 같은 아이템을 넣을 수 없다: lotus/hard restraint_ring',
+      )
+      drops.create.mockRejectedValueOnce(ambiguous)
+      boxes.addContent.mockRejectedValueOnce(ambiguous)
+
+      const created = await app.inject({
+        method: 'POST',
+        url: '/boss-drops',
+        payload: { boss: 'lotus', difficulty: 'hard', category: 'consumable', item: 'black_box' },
+      })
+      const added = await app.inject({
+        method: 'POST',
+        url: '/drop-boxes/black_box/contents',
+        payload: { item: 'restraint_ring' },
+      })
+
+      for (const response of [created, added]) {
+        expect([response.statusCode, response.json<{ message: string }>().message]).toEqual([
+          409,
+          ambiguous.message,
+        ])
+      }
+    })
+
+    // 드롭 기록은 그 보스에서 얻을 수 있는 아이템만 받아, 줄을 지우면 그 아이템의 지난 드롭이 동기화에서 거절된다. 보스가 주는
+    // 것이 바뀌면 줄을 지우지 않고 기간으로 끝낸다.
+    it('드롭 표 줄은 더하고 고치고 옮기며 지우는 경로는 없다. 기간 글자가 틀리면 400 이다', async () => {
       drops.create.mockResolvedValue({ id: ROW })
       const body = {
         boss: 'lotus',
         difficulty: 'hard',
         category: 'consumable',
         item: 'red_boss_ring_box',
-        from: '2026-09-17T10:00',
+        validFrom: '2026-09-17T10:00',
       }
       expect(
-        (await app.inject({ method: 'POST', url: '/admin/boss-drops', payload: body })).statusCode,
+        (await app.inject({ method: 'POST', url: '/boss-drops', payload: body })).statusCode,
       ).toBe(201)
-      expect(drops.create).toHaveBeenCalledWith({ ...body, amount: null, until: null })
+      expect(drops.create).toHaveBeenCalledWith({ ...body, quantity: null, validUntil: null })
       expect(
         (
           await app.inject({
             method: 'POST',
-            url: '/admin/boss-drops',
-            payload: { ...body, from: '2026-9-17' },
+            url: '/boss-drops',
+            payload: { ...body, validFrom: '2026-9-17' },
           })
         ).statusCode,
       ).toBe(400)
@@ -1028,30 +1136,29 @@ describe('AdminController', () => {
         (
           await app.inject({
             method: 'PUT',
-            url: `/admin/boss-drops/${ROW}`,
-            payload: { until: '2026-09-17' },
+            url: `/boss-drops/${ROW}`,
+            payload: { validUntil: '2026-09-17' },
           })
         ).statusCode,
       ).toBe(204)
       expect(drops.update).toHaveBeenCalledWith(ROW, {
-        amount: null,
-        from: null,
-        until: '2026-09-17',
+        quantity: null,
+        validFrom: null,
+        validUntil: '2026-09-17',
       })
       drops.move.mockResolvedValue(true)
       expect(
         (
           await app.inject({
             method: 'POST',
-            url: `/admin/boss-drops/${ROW}/move`,
+            url: `/boss-drops/${ROW}/move`,
             payload: { direction: 'up' },
           })
         ).statusCode,
       ).toBe(204)
-      drops.remove.mockResolvedValue(false)
-      expect(
-        (await app.inject({ method: 'DELETE', url: `/admin/boss-drops/${ROW}` })).statusCode,
-      ).toBe(404)
+      expect((await app.inject({ method: 'DELETE', url: `/boss-drops/${ROW}` })).statusCode).toBe(
+        404,
+      )
     })
 
     it('결정석 가격은 새 줄을 열고(경계가 아니면 400), 지금 줄을 거두고, 상한을 적는다', async () => {
@@ -1060,22 +1167,22 @@ describe('AdminController', () => {
         (
           await app.inject({
             method: 'POST',
-            url: '/admin/crystal-prices/lotus/hard',
-            payload: { priceMeso: 100, from: '2026-10-22' },
+            url: '/crystal-prices/lotus/hard',
+            payload: { priceMeso: 100, validFrom: '2026-10-22' },
           })
         ).statusCode,
       ).toBe(201)
       expect(crystals.addPrice).toHaveBeenCalledWith('lotus', 'hard', {
         priceMeso: 100,
-        from: '2026-10-22',
+        validFrom: '2026-10-22',
       })
       crystals.addPrice.mockRejectedValue(new NotBoundary('2026-10-23'))
       expect(
         (
           await app.inject({
             method: 'POST',
-            url: '/admin/crystal-prices/lotus/hard',
-            payload: { priceMeso: 100, from: '2026-10-23' },
+            url: '/crystal-prices/lotus/hard',
+            payload: { priceMeso: 100, validFrom: '2026-10-23' },
           })
         ).statusCode,
       ).toBe(400)
@@ -1083,22 +1190,21 @@ describe('AdminController', () => {
         (
           await app.inject({
             method: 'POST',
-            url: '/admin/crystal-prices/lotus/ultra',
+            url: '/crystal-prices/lotus/ultra',
             payload: { priceMeso: 100 },
           })
         ).statusCode,
       ).toBe(400)
       crystals.removeLatest.mockResolvedValue(true)
       expect(
-        (await app.inject({ method: 'DELETE', url: `/admin/crystal-prices/rows/${ROW}` }))
-          .statusCode,
+        (await app.inject({ method: 'DELETE', url: `/crystal-prices/rows/${ROW}` })).statusCode,
       ).toBe(204)
       bosses.setMaxPartySize.mockResolvedValue(true)
       expect(
         (
           await app.inject({
             method: 'PUT',
-            url: '/admin/crystal-prices/lotus/hard/max-party-size',
+            url: '/crystal-prices/lotus/hard/max-party-size',
             payload: { maxPartySize: null },
           })
         ).statusCode,
@@ -1108,7 +1214,7 @@ describe('AdminController', () => {
         (
           await app.inject({
             method: 'PUT',
-            url: '/admin/crystal-prices/lotus/hard/max-party-size',
+            url: '/crystal-prices/lotus/hard/max-party-size',
             payload: { maxPartySize: 7 },
           })
         ).statusCode,
@@ -1116,49 +1222,48 @@ describe('AdminController', () => {
     })
   })
 
-  it('PUT /admin/bosses/:key/period 는 기간 둘을 적고 204, 모르는 보스는 404, 끝이 앞이면 400 이다', async () => {
+  it('PUT /bosses/:key/period 는 기간 둘을 적고 204, 모르는 보스는 404, 끝이 앞이면 400 이다', async () => {
     bosses.setPeriod.mockResolvedValue(true)
     const ok = await app.inject({
       method: 'PUT',
-      url: '/admin/bosses/meirin/period',
-      payload: { until: '2026-11-05' },
+      url: '/bosses/meirin/period',
+      payload: { validUntil: '2026-11-05' },
     })
     expect(ok.statusCode).toBe(204)
-    expect(bosses.setPeriod).toHaveBeenCalledWith('meirin', { until: '2026-11-05' })
+    expect(bosses.setPeriod).toHaveBeenCalledWith('meirin', { validUntil: '2026-11-05' })
 
     bosses.setPeriod.mockResolvedValue(false)
     expect(
-      (await app.inject({ method: 'PUT', url: '/admin/bosses/nobody/period', payload: {} }))
-        .statusCode,
+      (await app.inject({ method: 'PUT', url: '/bosses/nobody/period', payload: {} })).statusCode,
     ).toBe(404)
     expect(
       (
         await app.inject({
           method: 'PUT',
-          url: '/admin/bosses/meirin/period',
-          payload: { from: '2026-11-05', until: '2026-07-03' },
+          url: '/bosses/meirin/period',
+          payload: { validFrom: '2026-11-05', validUntil: '2026-07-03' },
         })
       ).statusCode,
     ).toBe(400)
   })
 
-  it('PUT /admin/bosses/:key/alias 는 앞뒤 공백을 걷어 적고 204, 모르는 보스는 404, 빈 별칭은 400 이다', async () => {
-    bosses.setAlias.mockResolvedValue(true)
+  it('PUT /bosses/:key/short-name 은 앞뒤 공백을 걷어 적고 204, 모르는 보스는 404, 빈 이름은 400 이다', async () => {
+    bosses.setShortName.mockResolvedValue(true)
     const ok = await app.inject({
       method: 'PUT',
-      url: '/admin/bosses/meirin/alias',
-      payload: { alias: ' 메이린 ' },
+      url: '/bosses/meirin/short-name',
+      payload: { shortName: ' 메이린 ' },
     })
     expect(ok.statusCode).toBe(204)
-    expect(bosses.setAlias).toHaveBeenCalledWith('meirin', '메이린')
+    expect(bosses.setShortName).toHaveBeenCalledWith('meirin', '메이린')
 
-    bosses.setAlias.mockResolvedValue(false)
+    bosses.setShortName.mockResolvedValue(false)
     expect(
       (
         await app.inject({
           method: 'PUT',
-          url: '/admin/bosses/nobody/alias',
-          payload: { alias: '누구' },
+          url: '/bosses/nobody/short-name',
+          payload: { shortName: '누구' },
         })
       ).statusCode,
     ).toBe(404)
@@ -1166,30 +1271,30 @@ describe('AdminController', () => {
       (
         await app.inject({
           method: 'PUT',
-          url: '/admin/bosses/meirin/alias',
-          payload: { alias: '  ' },
+          url: '/bosses/meirin/short-name',
+          payload: { shortName: '  ' },
         })
       ).statusCode,
     ).toBe(400)
   })
 
-  it('PUT /admin/bosses/:key/difficulties/:difficulty/period 는 204, 모르는 조합은 404 다', async () => {
+  it('PUT /bosses/:key/difficulties/:difficulty/period 는 204, 모르는 조합은 404 다', async () => {
     bosses.setDifficultyPeriod.mockResolvedValue(true)
     const ok = await app.inject({
       method: 'PUT',
-      url: '/admin/bosses/lotus/difficulties/extreme/period',
-      payload: { from: '2026-11-05T10:00' },
+      url: '/bosses/lotus/difficulties/extreme/period',
+      payload: { validFrom: '2026-11-05T10:00' },
     })
     expect(ok.statusCode).toBe(204)
     expect(bosses.setDifficultyPeriod).toHaveBeenCalledWith('lotus', 'extreme', {
-      from: '2026-11-05T10:00',
+      validFrom: '2026-11-05T10:00',
     })
     bosses.setDifficultyPeriod.mockResolvedValue(false)
     expect(
       (
         await app.inject({
           method: 'PUT',
-          url: '/admin/bosses/lotus/difficulties/easy/period',
+          url: '/bosses/lotus/difficulties/easy/period',
           payload: {},
         })
       ).statusCode,
@@ -1198,79 +1303,56 @@ describe('AdminController', () => {
       (
         await app.inject({
           method: 'PUT',
-          url: '/admin/bosses/lotus/difficulties/ultra/period',
+          url: '/bosses/lotus/difficulties/ultra/period',
           payload: {},
         })
       ).statusCode,
     ).toBe(400)
   })
 
-  it('PUT /admin/bosses/:key/difficulties/:difficulty 는 새 줄의 유효 기간도 함께 넘긴다', async () => {
+  it('PUT /bosses/:key/difficulties/:difficulty 는 새 줄의 주기 · 유효 기간도 함께 넘기고, 주기가 없으면 400 이다', async () => {
     bosses.upsertDifficulty.mockResolvedValue(true)
     const res = await app.inject({
       method: 'PUT',
-      url: '/admin/bosses/bardrix/difficulties/extreme',
-      payload: { requiredLevel: 290, from: '2026-10-22T10:00' },
+      url: '/bosses/bardrix/difficulties/extreme',
+      payload: { cycle: 'monthly', requiredLevel: 290, validFrom: '2026-10-22T10:00' },
     })
     expect(res.statusCode).toBe(204)
     expect(bosses.upsertDifficulty).toHaveBeenCalledWith('bardrix', {
       difficulty: 'extreme',
+      cycle: 'monthly',
       requiredLevel: 290,
-      from: '2026-10-22T10:00',
-      until: null,
+      validFrom: '2026-10-22T10:00',
+      validUntil: null,
     })
+    const noCycle = await app.inject({
+      method: 'PUT',
+      url: '/bosses/bardrix/difficulties/extreme',
+      payload: { requiredLevel: 290 },
+    })
+    expect(noCycle.statusCode).toBe(400)
   })
 
   describe('지출 카탈로그', () => {
-    it('rows 는 칸 그대로이고, 규칙은 204 · 범위 밖은 400, 묶음은 201 · 같은 key 409 · 모르면 404 다', async () => {
+    it('rows 는 관리 줄 그대로이고, 묶음은 201 · 같은 key 409 · 모르면 404 다', async () => {
       const section = {
         updatedAt: null,
-        rules: { tariffPercent: 10, rewardCoinPriceMeso: 40_000_000, mesoMarketFeePercent: 1 },
+        rewardTypes: [],
         groups: [],
         tiles: [],
         items: [],
         itemOptions: [],
-        itemForms: [],
+        itemRewardTypes: [],
       }
-      spendRepo.section.mockResolvedValue(section)
-      expect(
-        (await app.inject({ method: 'GET', url: '/admin/spend-catalog/rows' })).json(),
-      ).toEqual(section)
-
-      expect(
-        (
-          await app.inject({
-            method: 'PUT',
-            url: '/admin/spend-catalog/rules',
-            payload: {
-              tariffPercent: 10,
-              rewardCoinPriceMeso: 40_000_000,
-              mesoMarketFeePercent: 1,
-            },
-          })
-        ).statusCode,
-      ).toBe(204)
-      expect(spendRepo.setRules).toHaveBeenCalledWith({
-        tariffPercent: 10,
-        rewardCoinPriceMeso: 40_000_000,
-        mesoMarketFeePercent: 1,
-      })
-      // 수수료율이 100 이면 앱의 환산이 0 으로 나눈다. 빠진 칸도 앱이 표 전체를 버리므로 막는다.
-      for (const payload of [
-        { tariffPercent: 101, rewardCoinPriceMeso: 1, mesoMarketFeePercent: 1 },
-        { tariffPercent: 10, rewardCoinPriceMeso: 1, mesoMarketFeePercent: 100 },
-        { tariffPercent: 10, rewardCoinPriceMeso: 1 },
-      ]) {
-        expect(
-          (await app.inject({ method: 'PUT', url: '/admin/spend-catalog/rules', payload }))
-            .statusCode,
-        ).toBe(400)
-      }
+      spendRepo.adminRows.mockResolvedValue(section)
+      expect((await app.inject({ method: 'GET', url: '/spend-catalog/rows' })).json()).toEqual(
+        section,
+      )
 
       spendRepo.createGroup.mockResolvedValue({ id: ROW })
       const created = await app.inject({
         method: 'POST',
-        url: '/admin/spend-catalog/groups',
+        url: '/spend-catalog/groups',
         payload: { key: 'event', name: '이벤트', category: 'event_bm', cardTitle: '이벤트' },
       })
       expect(created.statusCode).toBe(201)
@@ -1279,14 +1361,14 @@ describe('AdminController', () => {
         name: '이벤트',
         category: 'event_bm',
         cardTitle: '이벤트',
-        active: true,
+        isActive: true,
       })
       spendRepo.createGroup.mockRejectedValue(new SpendGroupExists('event'))
       expect(
         (
           await app.inject({
             method: 'POST',
-            url: '/admin/spend-catalog/groups',
+            url: '/spend-catalog/groups',
             payload: { key: 'event', name: '이벤트', category: 'event_bm', cardTitle: '이벤트' },
           })
         ).statusCode,
@@ -1296,7 +1378,7 @@ describe('AdminController', () => {
         (
           await app.inject({
             method: 'POST',
-            url: '/admin/spend-catalog/groups',
+            url: '/spend-catalog/groups',
             payload: { key: 'hunt', name: '사냥', category: 'hunting', cardTitle: '사냥' },
           })
         ).statusCode,
@@ -1306,18 +1388,18 @@ describe('AdminController', () => {
         (
           await app.inject({
             method: 'PUT',
-            url: '/admin/spend-catalog/groups/nobody',
-            payload: { name: 'x', category: 'buff', cardTitle: 'x', active: false },
+            url: '/spend-catalog/groups/nobody',
+            payload: { name: 'x', category: 'buff', cardTitle: 'x', isActive: false },
           })
         ).statusCode,
       ).toBe(404)
     })
 
-    it('항목은 nullish 칸을 null 로 넘기고 축 값 · 형태가 비면 빈 배열이다. 모양 오류는 400, 모르는 타일은 404 다', async () => {
+    it('항목은 nullish 칸을 null 로 넘기고 축 값 · 추가 리워드 종류가 비면 빈 배열이다. 모양 오류는 400, 모르는 타일은 404 다', async () => {
       spendRepo.createItem.mockResolvedValue({ id: ROW })
       const created = await app.inject({
         method: 'POST',
-        url: '/admin/spend-catalog/items',
+        url: '/spend-catalog/items',
         payload: {
           key: 'boss_killer_potion',
           group: 'boss_buff',
@@ -1334,22 +1416,21 @@ describe('AdminController', () => {
         group: 'boss_buff',
         tile: 'boss_killer_potion',
         name: '보스 킬러 비약',
-        shortName: null,
         tier: null,
         currency: 'meso',
         unitPrice: null,
         unit: '개',
         maxQuantity: null,
-        rewardCoins: null,
-        from: null,
-        until: null,
+        rewardCoinQuantity: null,
+        validFrom: null,
+        validUntil: null,
         options: [],
-        forms: [],
+        rewardTypes: [],
       })
       spendRepo.createItem.mockRejectedValue(new SpendItemShape('단계와 축 값을 함께 못 든다'))
       const shape = await app.inject({
         method: 'POST',
-        url: '/admin/spend-catalog/items',
+        url: '/spend-catalog/items',
         payload: {
           key: 'x',
           group: 'scroll',
@@ -1368,7 +1449,7 @@ describe('AdminController', () => {
         (
           await app.inject({
             method: 'PUT',
-            url: '/admin/spend-catalog/items/x',
+            url: '/spend-catalog/items/x',
             payload: { tile: 'nobody', name: 'x', currency: 'meso', unit: '개' },
           })
         ).statusCode,
@@ -1377,14 +1458,14 @@ describe('AdminController', () => {
         (
           await app.inject({
             method: 'PUT',
-            url: '/admin/spend-catalog/items/x',
+            url: '/spend-catalog/items/x',
             payload: {
               tile: 't',
               name: 'x',
               currency: 'meso',
               unit: '개',
-              from: '2026-10-22',
-              until: '2026-10-01',
+              validFrom: '2026-10-22',
+              validUntil: '2026-10-01',
             },
           })
         ).statusCode,
@@ -1392,20 +1473,20 @@ describe('AdminController', () => {
     })
   })
 
-  describe('가계부 갈래', () => {
+  describe('가계부 분류', () => {
     const hexa = {
       entryType: 'spend',
       key: 'hexa_skill',
       name: '헥사 스킬 강화',
       cardTitle: '헥사강화',
-      iconFile: 'sol_erda_fragment.webp',
+      iconAssetId: ROW,
     }
 
-    it('갈래를 더하면 빈 설명 · 단위를 채워 넘기고, 같은 쪽의 같은 key 는 409 다', async () => {
+    it('분류를 더하면 빈 설명 · 단위를 채워 넘기고, 같은 쪽의 같은 key 는 409, 그림 표에 없는 그림은 400 이다', async () => {
       cashbookRepo.createCategory.mockResolvedValue({ id: ROW })
       const created = await app.inject({
         method: 'POST',
-        url: '/admin/cashbook-categories',
+        url: '/cashbook-categories',
         payload: hexa,
       })
       expect(created.statusCode).toBe(201)
@@ -1416,26 +1497,31 @@ describe('AdminController', () => {
       })
       cashbookRepo.createCategory.mockRejectedValue(new CashbookCategoryExists('spend.hexa_skill'))
       expect(
-        (await app.inject({ method: 'POST', url: '/admin/cashbook-categories', payload: hexa }))
+        (await app.inject({ method: 'POST', url: '/cashbook-categories', payload: hexa }))
           .statusCode,
       ).toBe(409)
+      cashbookRepo.createCategory.mockRejectedValue(new AssetNotFound(ROW))
+      expect(
+        (await app.inject({ method: 'POST', url: '/cashbook-categories', payload: hexa }))
+          .statusCode,
+      ).toBe(400)
       expect(
         (
           await app.inject({
             method: 'POST',
-            url: '/admin/cashbook-categories',
+            url: '/cashbook-categories',
             payload: { ...hexa, entryType: 'transfer' },
           })
         ).statusCode,
       ).toBe(400)
     })
 
-    it('갈래 고치기 · 옮기기는 수입 · 지출과 key 로 찾고, 모르면 404 다', async () => {
+    it('분류 고치기 · 옮기기는 수입 · 지출과 key 로 찾고, 모르면 404 다', async () => {
       cashbookRepo.updateCategory.mockResolvedValue(true)
       const body = {
         name: '사냥',
         cardTitle: '사냥',
-        iconFile: 'wealth.webp',
+        iconAssetId: ROW,
         description: '',
         unit: '소재',
       }
@@ -1443,7 +1529,7 @@ describe('AdminController', () => {
         (
           await app.inject({
             method: 'PUT',
-            url: '/admin/cashbook-categories/income/hunting',
+            url: '/cashbook-categories/income/hunting',
             payload: body,
           })
         ).statusCode,
@@ -1454,45 +1540,45 @@ describe('AdminController', () => {
         (
           await app.inject({
             method: 'POST',
-            url: '/admin/cashbook-categories/spend/nobody/move',
+            url: '/cashbook-categories/spend/nobody/move',
             payload: { direction: 'up' },
           })
         ).statusCode,
       ).toBe(404)
     })
 
-    it('아이템 종류는 단위를 비우면 수량 없음으로 넘기고, 형태는 이름만 바꾼다', async () => {
-      cashbookRepo.updateItemKind.mockResolvedValue(true)
+    it('아이템 종류는 단위를 비우면 수량 없음으로 넘기고, 추가 리워드 종류는 이름만 바꾼다', async () => {
+      cashbookRepo.updateItemType.mockResolvedValue(true)
       expect(
         (
           await app.inject({
             method: 'PUT',
-            url: '/admin/cashbook-item-kinds/equipment',
+            url: '/cashbook-item-types/equipment',
             payload: { name: '장비', hasTariff: true },
           })
         ).statusCode,
       ).toBe(204)
-      expect(cashbookRepo.updateItemKind).toHaveBeenCalledWith('equipment', {
+      expect(cashbookRepo.updateItemType).toHaveBeenCalledWith('equipment', {
         name: '장비',
         unit: null,
         hasTariff: true,
       })
-      spendRepo.updateForm.mockResolvedValue(true)
+      spendRepo.updateRewardType.mockResolvedValue(true)
       expect(
         (
           await app.inject({
             method: 'PUT',
-            url: '/admin/spend-catalog/forms/exp',
+            url: '/spend-catalog/reward-types/exp',
             payload: { name: '경험치' },
           })
         ).statusCode,
       ).toBe(204)
-      expect(spendRepo.updateForm).toHaveBeenCalledWith('exp', '경험치')
+      expect(spendRepo.updateRewardType).toHaveBeenCalledWith('exp', '경험치')
       expect(
         (
           await app.inject({
             method: 'PUT',
-            url: '/admin/spend-catalog/forms/meso',
+            url: '/spend-catalog/reward-types/meso',
             payload: { name: '메소' },
           })
         ).statusCode,
@@ -1503,26 +1589,29 @@ describe('AdminController', () => {
   describe('사냥 전리품', () => {
     const milk = {
       key: 'reindeer_milk',
-      kind: 'consumable',
+      type: 'consumable',
       name: '순록의 우유',
-      iconFile: 'reindeer_milk.png',
+      iconAssetId: ROW,
       npcPriceMeso: 2750,
     }
     const magnifier = {
       key: 'suspicious_magnifier',
-      kind: 'event',
+      type: 'event',
       name: '수상한 돋보기',
-      iconFile: 'suspicious_magnifier.webp',
-      from: '2026-10-22',
-      until: '2026-11-19',
+      iconAssetId: ROW,
+      validFrom: '2026-10-22',
+      validUntil: '2026-11-19',
     }
-    const post = (payload: object) =>
-      app.inject({ method: 'POST', url: '/admin/hunt-loot', payload })
+    const post = (payload: object) => app.inject({ method: 'POST', url: '/hunt-loot', payload })
 
     it('더하면 빈 가격 · 기간을 null 로 채워 넘기고, 같은 key 는 409 다', async () => {
       huntLootRepo.create.mockResolvedValue({ id: ROW })
       expect((await post(milk)).statusCode).toBe(201)
-      expect(huntLootRepo.create).toHaveBeenCalledWith({ ...milk, from: null, until: null })
+      expect(huntLootRepo.create).toHaveBeenCalledWith({
+        ...milk,
+        validFrom: null,
+        validUntil: null,
+      })
       expect((await post(magnifier)).statusCode).toBe(201)
       expect(huntLootRepo.create).toHaveBeenLastCalledWith({ ...magnifier, npcPriceMeso: null })
       huntLootRepo.create.mockRejectedValue(new HuntLootExists('reindeer_milk'))
@@ -1531,27 +1620,27 @@ describe('AdminController', () => {
       expect((await post(milk)).statusCode).toBe(409)
     })
 
-    it('NPC 가격이 분류와 안 맞거나 기간이 거꾸로이거나 그림이 그림 표에 없으면 400 이고 리포지토리를 안 부른다', async () => {
+    it('NPC 가격이 종류와 안 맞거나 기간이 거꾸로이거나 그림이 줄 id 가 아니면 400 이고 리포지토리를 안 부른다', async () => {
       expect((await post({ ...milk, npcPriceMeso: null })).statusCode).toBe(400)
       expect((await post({ ...magnifier, npcPriceMeso: 100 })).statusCode).toBe(400)
       expect(
-        (await post({ ...magnifier, from: '2026-11-19', until: '2026-10-22' })).statusCode,
+        (await post({ ...magnifier, validFrom: '2026-11-19', validUntil: '2026-10-22' }))
+          .statusCode,
       ).toBe(400)
-      assetsRepo.missing.mockResolvedValue(['reindeer_milk.png'])
-      expect((await post(milk)).statusCode).toBe(400)
+      expect((await post({ ...milk, iconAssetId: 'reindeer_milk.png' })).statusCode).toBe(400)
       expect(huntLootRepo.create).not.toHaveBeenCalled()
     })
 
-    it('고치기 · 옮기기는 key 로 찾고 모르면 404, 가격이 분류와 안 맞으면 400 이다', async () => {
-      const body = { name: '순록의 우유', iconFile: 'reindeer_milk.png', npcPriceMeso: 3000 }
+    it('고치기 · 옮기기는 key 로 찾고 모르면 404, 가격이 종류와 안 맞으면 400 이다', async () => {
+      const body = { name: '순록의 우유', iconAssetId: ROW, npcPriceMeso: 3000 }
       const put = () =>
-        app.inject({ method: 'PUT', url: '/admin/hunt-loot/reindeer_milk', payload: body })
+        app.inject({ method: 'PUT', url: '/hunt-loot/reindeer_milk', payload: body })
       huntLootRepo.update.mockResolvedValue(true)
       expect((await put()).statusCode).toBe(204)
       expect(huntLootRepo.update).toHaveBeenCalledWith('reindeer_milk', {
         ...body,
-        from: null,
-        until: null,
+        validFrom: null,
+        validUntil: null,
       })
       huntLootRepo.update.mockResolvedValue(false)
       expect((await put()).statusCode).toBe(404)
@@ -1562,7 +1651,7 @@ describe('AdminController', () => {
         (
           await app.inject({
             method: 'POST',
-            url: '/admin/hunt-loot/nobody/move',
+            url: '/hunt-loot/nobody/move',
             payload: { direction: 'up' },
           })
         ).statusCode,
@@ -1572,17 +1661,17 @@ describe('AdminController', () => {
 
   describe('FAQ', () => {
     const createSheet = (payload: object) =>
-      app.inject({ method: 'POST', url: '/admin/faqs/sheets', payload })
+      app.inject({ method: 'POST', url: '/faqs/sheets', payload })
     const createItem = (payload: object) =>
-      app.inject({ method: 'POST', url: '/admin/faqs/sheets/boss-manage/items', payload })
+      app.inject({ method: 'POST', url: '/faqs/sheets/boss-manage/items', payload })
 
     it('묶음 화면은 HTML 이고 메뉴는 FAQ 에 표시를 단다', async () => {
-      const res = await app.inject({ method: 'GET', url: '/admin/faqs/sheets/boss-manage' })
+      const res = await app.inject({ method: 'GET', url: '/faqs/sheets/boss-manage' })
       expect(res.statusCode).toBe(200)
       expect(res.headers['content-type']).toContain('text/html')
       expect(res.headers['cache-control']).toBe('no-store')
       expect(res.body.match(/<a [^>]*aria-current="page"[^>]*>/g)).toEqual([
-        '<a href="/admin/faqs" aria-current="page">',
+        '<a href="/faqs" aria-current="page">',
       ])
     })
 
@@ -1610,13 +1699,11 @@ describe('AdminController', () => {
       expect((await createSheet({ key: 'boss-manage', title: '보스 관리' })).statusCode).toBe(409)
     })
 
-    it('답은 빈 줄로 나눈 문단마다 앞뒤 공백을 걷어 문단 블록이 되고, 빈 문단은 버린다', async () => {
+    // 앱은 빈 줄에서 문단을 나눠 그린다. 빈 줄이 여럿이거나 공백만 든 줄이 섞이면 빈 문단이 그려진다.
+    it('답은 빈 줄로 나눈 문단마다 앞뒤 공백을 걷고 빈 문단을 버려 빈 줄 하나로 이은 글이 된다', async () => {
       const answer =
         '  추가 버튼을 누릅니다.\n이름을 고릅니다.  \n\n \n\n  다시 켜면 보입니다. \n\n'
-      const blocks = [
-        { kind: 'paragraph', text: '추가 버튼을 누릅니다.\n이름을 고릅니다.' },
-        { kind: 'paragraph', text: '다시 켜면 보입니다.' },
-      ]
+      const blocks = '추가 버튼을 누릅니다.\n이름을 고릅니다.\n\n다시 켜면 보입니다.'
       faqRepo.createItem.mockResolvedValue({ id: ROW })
       expect((await createItem({ question: ' 보스는 어떻게 더하나요? ', answer })).statusCode).toBe(
         201,
@@ -1629,7 +1716,7 @@ describe('AdminController', () => {
       faqRepo.updateItem.mockResolvedValue(true)
       const put = await app.inject({
         method: 'PUT',
-        url: '/admin/faqs/items/' + ROW,
+        url: '/faqs/items/' + ROW,
         payload: { question: '보스 추가', answer },
       })
       expect(put.statusCode).toBe(204)
@@ -1661,12 +1748,12 @@ describe('AdminController', () => {
       faqRepo.moveItem.mockResolvedValue(false)
       const move = { direction: 'up' }
       for (const [method, url, payload] of [
-        ['PUT', '/admin/faqs/sheets/nobody', { title: '누구' }],
-        ['DELETE', '/admin/faqs/sheets/nobody', undefined],
-        ['POST', '/admin/faqs/sheets/nobody/move', move],
-        ['PUT', '/admin/faqs/items/' + ROW, { question: '누구', answer: '누구' }],
-        ['DELETE', '/admin/faqs/items/' + ROW, undefined],
-        ['POST', '/admin/faqs/items/' + ROW + '/move', move],
+        ['PUT', '/faqs/sheets/nobody', { title: '누구' }],
+        ['DELETE', '/faqs/sheets/nobody', undefined],
+        ['POST', '/faqs/sheets/nobody/move', move],
+        ['PUT', '/faqs/items/' + ROW, { question: '누구', answer: '누구' }],
+        ['DELETE', '/faqs/items/' + ROW, undefined],
+        ['POST', '/faqs/items/' + ROW + '/move', move],
       ] as const) {
         expect((await app.inject({ method, url, payload })).statusCode).toBe(404)
       }
@@ -1674,27 +1761,47 @@ describe('AdminController', () => {
   })
 
   describe('심볼 비용', () => {
-    it('rows 는 관리 줄이고, 묶음 수정은 비용 줄 위로 내리면 409, 심볼은 모르는 묶음이면 404 다', async () => {
+    it('rows 는 관리 줄이고, 묶음 수정은 비용 줄 위로 내리면 409, 심볼은 모르는 묶음이면 404 · 그림 표에 없는 그림이면 400 이다', async () => {
       symbolRepo.adminRows.mockResolvedValue({ updatedAt: null, groups: [] })
-      expect((await app.inject({ method: 'GET', url: '/admin/symbol-costs/rows' })).json()).toEqual(
-        { updatedAt: null, groups: [] },
-      )
+      expect((await app.inject({ method: 'GET', url: '/symbol-costs/rows' })).json()).toEqual({
+        updatedAt: null,
+        groups: [],
+      })
       symbolRepo.createGroup.mockResolvedValue({ id: ROW })
       expect(
         (
           await app.inject({
             method: 'POST',
-            url: '/admin/symbol-costs/groups',
-            payload: { key: 'arcane', name: '아케인', maxLevel: 20, defaultFrom: 7, defaultTo: 12 },
+            url: '/symbol-costs/groups',
+            payload: {
+              key: 'arcane',
+              name: '아케인',
+              maxLevel: 20,
+              defaultFromLevel: 7,
+              defaultToLevel: 12,
+            },
           })
         ).statusCode,
       ).toBe(201)
+      expect(symbolRepo.createGroup).toHaveBeenCalledWith({
+        key: 'arcane',
+        name: '아케인',
+        maxLevel: 20,
+        defaultFromLevel: 7,
+        defaultToLevel: 12,
+      })
       expect(
         (
           await app.inject({
             method: 'POST',
-            url: '/admin/symbol-costs/groups',
-            payload: { key: 'arcane', name: '아케인', maxLevel: 20, defaultFrom: 12, defaultTo: 7 },
+            url: '/symbol-costs/groups',
+            payload: {
+              key: 'arcane',
+              name: '아케인',
+              maxLevel: 20,
+              defaultFromLevel: 12,
+              defaultToLevel: 7,
+            },
           })
         ).statusCode,
       ).toBe(400)
@@ -1703,182 +1810,182 @@ describe('AdminController', () => {
         (
           await app.inject({
             method: 'PUT',
-            url: '/admin/symbol-costs/groups/arcane',
-            payload: { name: '아케인', maxLevel: 10, defaultFrom: 1, defaultTo: 2 },
+            url: '/symbol-costs/groups/arcane',
+            payload: { name: '아케인', maxLevel: 10, defaultFromLevel: 1, defaultToLevel: 2 },
           })
         ).statusCode,
       ).toBe(409)
+      const tallahart = {
+        key: 'tallahart',
+        group: 'nobody',
+        name: '탈라하트',
+        requiredLevel: 290,
+        iconAssetId: ROW,
+      }
+      const postSymbol = (payload: object) =>
+        app.inject({ method: 'POST', url: '/symbol-costs/symbols', payload })
       symbolRepo.createSymbol.mockRejectedValue(new NoSymbolGroup('nobody'))
+      expect((await postSymbol(tallahart)).statusCode).toBe(404)
+      expect(symbolRepo.createSymbol).toHaveBeenCalledWith(tallahart)
+      symbolRepo.createSymbol.mockRejectedValue(new AssetNotFound(ROW))
+      const missing = await postSymbol(tallahart)
+      expect(missing.statusCode).toBe(400)
+      expect(missing.json<{ message: string }>().message).toContain(ROW)
+      expect((await postSymbol({ ...tallahart, iconAssetId: 't.webp' })).statusCode).toBe(400)
+      symbolRepo.updateSymbol.mockRejectedValue(new AssetNotFound(ROW))
       expect(
         (
           await app.inject({
-            method: 'POST',
-            url: '/admin/symbol-costs/symbols',
-            payload: {
-              key: 'tallahart',
-              group: 'nobody',
-              name: '탈라하트',
-              requiredLevel: 290,
-              iconFile: 't.webp',
-            },
+            method: 'PUT',
+            url: '/symbol-costs/symbols/tallahart',
+            payload: { name: '탈라하트', requiredLevel: 290, iconAssetId: ROW },
           })
         ).statusCode,
-      ).toBe(404)
+      ).toBe(400)
     })
 
     it('비용은 시작 없이도 넘기고 빠진 레벨은 400, 거두기는 유일한 줄이면 409 · 없으면 404 다', async () => {
       symbolRepo.addCosts.mockResolvedValue({ inserted: 2 })
       const added = await app.inject({
         method: 'POST',
-        url: '/admin/symbol-costs/symbols/tallahart/costs',
+        url: '/symbol-costs/symbols/tallahart/costs',
         payload: {
           costs: [
-            { level: 1, costMeso: 100 },
-            { level: 2, costMeso: 200 },
+            { fromLevel: 1, costMeso: 100 },
+            { fromLevel: 2, costMeso: 200 },
           ],
         },
       })
       expect(added.statusCode).toBe(201)
       expect(symbolRepo.addCosts).toHaveBeenCalledWith('tallahart', {
-        from: null,
+        validFrom: null,
         costs: [
-          { level: 1, costMeso: 100 },
-          { level: 2, costMeso: 200 },
+          { fromLevel: 1, costMeso: 100 },
+          { fromLevel: 2, costMeso: 200 },
         ],
       })
       symbolRepo.addCosts.mockRejectedValue(new LevelsIncomplete('3'))
       const incomplete = await app.inject({
         method: 'POST',
-        url: '/admin/symbol-costs/symbols/tallahart/costs',
-        payload: { from: '2026-10-22', costs: [{ level: 1, costMeso: 100 }] },
+        url: '/symbol-costs/symbols/tallahart/costs',
+        payload: { validFrom: '2026-10-22', costs: [{ fromLevel: 1, costMeso: 100 }] },
       })
       expect(incomplete.statusCode).toBe(400)
       expect(incomplete.json<{ message: string }>().message).toContain('레벨 3')
 
       symbolRepo.removeLatest.mockRejectedValue(new OnlyRow(ROW))
       expect(
-        (await app.inject({ method: 'DELETE', url: `/admin/symbol-costs/rows/${ROW}` })).statusCode,
+        (await app.inject({ method: 'DELETE', url: `/symbol-costs/rows/${ROW}` })).statusCode,
       ).toBe(409)
       symbolRepo.removeLatest.mockResolvedValue(false)
       expect(
-        (await app.inject({ method: 'DELETE', url: `/admin/symbol-costs/rows/${ROW}` })).statusCode,
+        (await app.inject({ method: 'DELETE', url: `/symbol-costs/rows/${ROW}` })).statusCode,
       ).toBe(404)
     })
   })
 
   describe('헥사 매트릭스', () => {
-    const kind = {
+    const type = {
       key: 'skill_3rd',
       name: '3rd 스킬 코어',
       apiType: '스킬 코어',
-      iconFile: 'hexa_core_skill.webp',
+      iconAssetId: ROW,
     }
-    const core = {
-      job: '아크메이지(불,독)',
-      name: '인페르날 웨이브',
-      apiType: '스킬 코어',
-      iconFile: 'KFPDKDPEMA.webp',
-    }
+    const core = { jobId: ROW, name: '인페르날 웨이브', typeKey: 'skill', iconAssetId: ROW }
     const send = (method: 'POST' | 'PUT' | 'DELETE', url: string, payload?: object) =>
-      app.inject({ method, url: `/admin/hexa-matrix${url}`, payload })
+      app.inject({ method, url: `/hexa-matrix${url}`, payload })
 
-    it('종류는 기본값을 채워 넘기고, 같은 API 타입의 기본 종류가 겹치면 409 · 그림이 그림 표에 없으면 400 이다', async () => {
-      hexaRepo.createKind.mockResolvedValue({ id: ROW })
-      expect((await send('POST', '/kinds', kind)).statusCode).toBe(201)
-      expect(hexaRepo.createKind).toHaveBeenCalledWith({ ...kind, isDefault: false, maxLevel: 30 })
-      hexaRepo.createKind.mockRejectedValue(new DefaultKindTaken('skill'))
-      expect((await send('POST', '/kinds', { ...kind, isDefault: true })).statusCode).toBe(409)
-      assetsRepo.missing.mockResolvedValue(['hexa_core_skill.webp'])
-      hexaRepo.createKind.mockReset()
-      expect((await send('POST', '/kinds', kind)).statusCode).toBe(400)
-      expect(hexaRepo.createKind).not.toHaveBeenCalled()
-      expect(assetsRepo.missing).toHaveBeenLastCalledWith([
-        { ref: 'itemIcon', value: 'hexa_core_skill.webp' },
-      ])
+    it('종류는 기본값을 채워 넘기고, 같은 넥슨 타입의 기본 종류가 겹치면 409 · 그림 표에 없는 그림은 400 이다', async () => {
+      hexaRepo.createType.mockResolvedValue({ id: ROW })
+      expect((await send('POST', '/types', type)).statusCode).toBe(201)
+      expect(hexaRepo.createType).toHaveBeenCalledWith({ ...type, isDefault: false, maxLevel: 30 })
+      hexaRepo.createType.mockRejectedValue(new DefaultTypeTaken('skill'))
+      expect((await send('POST', '/types', { ...type, isDefault: true })).statusCode).toBe(409)
+      hexaRepo.createType.mockRejectedValue(new AssetNotFound(ROW))
+      expect((await send('POST', '/types', type)).statusCode).toBe(400)
+      expect((await send('POST', '/types', { ...type, iconAssetId: 'x.webp' })).statusCode).toBe(
+        400,
+      )
     })
 
     it('종류 고치기는 모르면 404, 기본 종류가 겹치거나 만렙이 비용 줄 아래면 409 다', async () => {
-      const body = { ...kind, key: undefined, isDefault: false, maxLevel: 30 }
-      hexaRepo.updateKind.mockResolvedValue(true)
-      expect((await send('PUT', '/kinds/skill_3rd', body)).statusCode).toBe(204)
-      expect(hexaRepo.updateKind).toHaveBeenCalledWith('skill_3rd', {
-        name: kind.name,
-        apiType: kind.apiType,
-        isDefault: false,
-        maxLevel: 30,
-        iconFile: kind.iconFile,
-      })
-      hexaRepo.updateKind.mockResolvedValue(false)
-      expect((await send('PUT', '/kinds/skill_3rd', body)).statusCode).toBe(404)
-      hexaRepo.updateKind.mockRejectedValue(new DefaultKindTaken('skill'))
-      expect((await send('PUT', '/kinds/skill_3rd', body)).statusCode).toBe(409)
-      hexaRepo.updateKind.mockRejectedValue(new HexaLevelsAboveMax('29'))
-      expect((await send('PUT', '/kinds/skill_3rd', body)).statusCode).toBe(409)
+      const body = { name: type.name, apiType: type.apiType, isDefault: false, maxLevel: 30 }
+      hexaRepo.updateType.mockResolvedValue(true)
+      expect(
+        (await send('PUT', '/types/skill_3rd', { ...body, iconAssetId: ROW })).statusCode,
+      ).toBe(204)
+      expect(hexaRepo.updateType).toHaveBeenCalledWith('skill_3rd', { ...body, iconAssetId: ROW })
+      hexaRepo.updateType.mockResolvedValue(false)
+      expect(
+        (await send('PUT', '/types/skill_3rd', { ...body, iconAssetId: ROW })).statusCode,
+      ).toBe(404)
+      hexaRepo.updateType.mockRejectedValue(new DefaultTypeTaken('skill'))
+      expect(
+        (await send('PUT', '/types/skill_3rd', { ...body, iconAssetId: ROW })).statusCode,
+      ).toBe(409)
+      hexaRepo.updateType.mockRejectedValue(new HexaLevelsAboveMax('29'))
+      expect(
+        (await send('PUT', '/types/skill_3rd', { ...body, iconAssetId: ROW })).statusCode,
+      ).toBe(409)
     })
 
     it('비용 갈아 끼우기는 레벨이 어긋나면 400 이고 그 이유를 싣는다. 모르는 종류는 404 다', async () => {
-      const costs = [{ level: 0, fragments: 140, solErda: 7 }]
+      const costs = [{ fromLevel: 0, fragmentQuantity: 140, solErdaQuantity: 7 }]
       hexaRepo.replaceCosts.mockResolvedValue(undefined)
-      expect((await send('PUT', '/kinds/skill_3rd/costs', { costs })).statusCode).toBe(204)
+      expect((await send('PUT', '/types/skill_3rd/costs', { costs })).statusCode).toBe(204)
       expect(hexaRepo.replaceCosts).toHaveBeenCalledWith('skill_3rd', costs)
       expect(
-        (await send('PUT', '/kinds/skill_3rd/costs', { costs: [{ ...costs[0], fragments: -1 }] }))
-          .statusCode,
+        (
+          await send('PUT', '/types/skill_3rd/costs', {
+            costs: [{ ...costs[0], fragmentQuantity: -1 }],
+          })
+        ).statusCode,
       ).toBe(400)
       hexaRepo.replaceCosts.mockRejectedValue(new CostLevelsMismatch('레벨 1 의 비용이 없다'))
-      const mismatch = await send('PUT', '/kinds/skill_3rd/costs', { costs })
+      const mismatch = await send('PUT', '/types/skill_3rd/costs', { costs })
       expect(mismatch.statusCode).toBe(400)
       expect(mismatch.json<{ message: string }>().message).toContain('레벨 1 의 비용이 없다')
-      hexaRepo.replaceCosts.mockRejectedValue(new NoHexaKind('nobody'))
-      expect((await send('PUT', '/kinds/nobody/costs', { costs })).statusCode).toBe(404)
+      hexaRepo.replaceCosts.mockRejectedValue(new NoHexaType('nobody'))
+      expect((await send('PUT', '/types/nobody/costs', { costs })).statusCode).toBe(404)
     })
 
-    it('이름 표는 앞뒤 공백을 걷어 넘기고, 모르는 종류는 400 · 같은 이름은 409 · 없는 줄 지우기는 404 다', async () => {
-      hexaRepo.addNameKind.mockResolvedValue({ id: ROW })
-      expect(
-        (await send('POST', '/names', { name: ' 셀레스티얼 클리브 ', kind: 'skill_3rd' }))
-          .statusCode,
-      ).toBe(201)
-      expect(hexaRepo.addNameKind).toHaveBeenCalledWith({
-        name: '셀레스티얼 클리브',
-        kind: 'skill_3rd',
-      })
-      hexaRepo.addNameKind.mockRejectedValue(new NoHexaKind('nobody'))
-      expect((await send('POST', '/names', { name: 'x', kind: 'nobody' })).statusCode).toBe(400)
-      hexaRepo.addNameKind.mockRejectedValue(new NameKindExists('x'))
-      expect((await send('POST', '/names', { name: 'x', kind: 'skill_3rd' })).statusCode).toBe(409)
-      hexaRepo.removeNameKind.mockResolvedValue(false)
-      expect((await send('DELETE', `/names/${ROW}`)).statusCode).toBe(404)
-      hexaRepo.removeNameKind.mockResolvedValue(true)
-      expect((await send('DELETE', `/names/${ROW}`)).statusCode).toBe(204)
+    it('직업은 이름을 걷어 넘기고, 같은 이름은 409 · 모르는 직업 고치기는 404 다', async () => {
+      hexaRepo.createJob.mockResolvedValue({ id: ROW })
+      expect((await send('POST', '/jobs', { name: ' 렌 ' })).statusCode).toBe(201)
+      expect(hexaRepo.createJob).toHaveBeenCalledWith({ name: '렌' })
+      hexaRepo.createJob.mockRejectedValue(new JobExists('렌'))
+      expect((await send('POST', '/jobs', { name: '렌' })).statusCode).toBe(409)
+      hexaRepo.updateJob.mockResolvedValue(false)
+      expect((await send('PUT', `/jobs/${ROW}`, { name: '렌' })).statusCode).toBe(404)
+      hexaRepo.updateJob.mockRejectedValue(new JobExists('렌'))
+      expect((await send('PUT', `/jobs/${ROW}`, { name: '렌' })).statusCode).toBe(409)
     })
 
-    it('직업별 코어는 스킬 그림을 보고, 같은 직업에 같은 이름은 409 · 모르는 줄은 404 다', async () => {
-      hexaRepo.createJobCore.mockResolvedValue({ id: ROW })
-      expect((await send('POST', '/job-cores', core)).statusCode).toBe(201)
-      expect(hexaRepo.createJobCore).toHaveBeenCalledWith(core)
-      expect(assetsRepo.missing).toHaveBeenLastCalledWith([
-        { ref: 'skillIcon', value: 'KFPDKDPEMA.webp' },
-      ])
-      hexaRepo.createJobCore.mockRejectedValue(new JobCoreExists('x'))
-      expect((await send('POST', '/job-cores', core)).statusCode).toBe(409)
+    it('코어는 직업 줄 id · 종류 key · 그림 줄 id 를 넘기고, 모르는 직업 · 종류 · 그림은 400 · 같은 이름은 409 · 모르는 줄은 404 다', async () => {
+      hexaRepo.createCore.mockResolvedValue({ id: ROW })
+      expect((await send('POST', '/cores', core)).statusCode).toBe(201)
+      expect(hexaRepo.createCore).toHaveBeenCalledWith(core)
+      for (const rejection of [new NoJob(ROW), new NoHexaType('x'), new AssetNotFound(ROW)]) {
+        hexaRepo.createCore.mockRejectedValue(rejection)
+        expect((await send('POST', '/cores', core)).statusCode).toBe(400)
+      }
+      hexaRepo.createCore.mockRejectedValue(new HexaCoreExists('x'))
+      expect((await send('POST', '/cores', core)).statusCode).toBe(409)
 
-      const update = { name: core.name, apiType: core.apiType, iconFile: core.iconFile }
-      hexaRepo.updateJobCore.mockResolvedValue(false)
-      expect((await send('PUT', `/job-cores/${ROW}`, update)).statusCode).toBe(404)
-      hexaRepo.updateJobCore.mockRejectedValue(new JobCoreExists('x'))
-      expect((await send('PUT', `/job-cores/${ROW}`, update)).statusCode).toBe(409)
-      hexaRepo.removeJobCore.mockResolvedValue(false)
-      expect((await send('DELETE', `/job-cores/${ROW}`)).statusCode).toBe(404)
-      hexaRepo.moveJobCore.mockResolvedValue(true)
-      expect((await send('POST', `/job-cores/${ROW}/move`, { direction: 'down' })).statusCode).toBe(
-        204,
-      )
-      expect(hexaRepo.moveJobCore).toHaveBeenCalledWith(ROW, 'down')
-      expect((await send('DELETE', '/job-cores/not-a-uuid')).statusCode).toBe(400)
+      const update = { name: core.name, typeKey: core.typeKey, iconAssetId: ROW }
+      hexaRepo.updateCore.mockResolvedValue(false)
+      expect((await send('PUT', `/cores/${ROW}`, update)).statusCode).toBe(404)
+      hexaRepo.updateCore.mockRejectedValue(new HexaCoreExists('x'))
+      expect((await send('PUT', `/cores/${ROW}`, update)).statusCode).toBe(409)
+      hexaRepo.removeCore.mockResolvedValue(false)
+      expect((await send('DELETE', `/cores/${ROW}`)).statusCode).toBe(404)
+      hexaRepo.moveCore.mockResolvedValue(true)
+      expect((await send('POST', `/cores/${ROW}/move`, { direction: 'down' })).statusCode).toBe(204)
+      expect(hexaRepo.moveCore).toHaveBeenCalledWith(ROW, 'down')
+      expect((await send('DELETE', '/cores/not-a-uuid')).statusCode).toBe(400)
     })
 
-    it('스탯은 활성화 비용을 비우면 null 로 넘기고, 모르는 key 고치기는 404 다', async () => {
+    it('스탯은 활성화 조각을 비우면 null 로 넘기고, 모르는 key 고치기는 404 다', async () => {
       hexaRepo.createStat.mockResolvedValue({ id: ROW })
       expect(
         (await send('POST', '/stats', { key: 'hexa_stat_4', name: '헥사 스탯 Ⅳ' })).statusCode,
@@ -1886,11 +1993,12 @@ describe('AdminController', () => {
       expect(hexaRepo.createStat).toHaveBeenCalledWith({
         key: 'hexa_stat_4',
         name: '헥사 스탯 Ⅳ',
-        activationFragments: null,
+        activationFragmentQuantity: null,
       })
       hexaRepo.updateStat.mockResolvedValue(false)
       expect(
-        (await send('PUT', '/stats/nobody', { name: 'x', activationFragments: 1 })).statusCode,
+        (await send('PUT', '/stats/nobody', { name: 'x', activationFragmentQuantity: 1 }))
+          .statusCode,
       ).toBe(404)
     })
   })
@@ -1898,7 +2006,7 @@ describe('AdminController', () => {
   describe('월드', () => {
     it('rows 는 칸 그대로이고, POST 는 201 · 같은 key 409, PUT 은 204 · 모르면 404, move 는 204 다', async () => {
       worldsRepo.adminSection.mockResolvedValue({ updatedAt: null, worlds: [] })
-      expect((await app.inject({ method: 'GET', url: '/admin/worlds/rows' })).json()).toEqual({
+      expect((await app.inject({ method: 'GET', url: '/worlds/rows' })).json()).toEqual({
         updatedAt: null,
         worlds: [],
       })
@@ -1906,29 +2014,29 @@ describe('AdminController', () => {
       worldsRepo.create.mockResolvedValue({ id: ROW })
       const created = await app.inject({
         method: 'POST',
-        url: '/admin/worlds',
+        url: '/worlds',
         payload: {
           key: 'challengers_5',
           name: '챌린저스5',
-          emblem: 'challengers',
-          challengers: true,
+          emblemAssetId: ROW,
+          isChallengers: true,
         },
       })
       expect(created.statusCode).toBe(201)
       expect(worldsRepo.create).toHaveBeenCalledWith({
         key: 'challengers_5',
         name: '챌린저스5',
-        emblem: 'challengers',
-        challengers: true,
-        event: false,
-        priceGroup: 'general',
+        emblemAssetId: ROW,
+        isChallengers: true,
+        isEvent: false,
+        tradeGroupKey: 'general',
       })
       worldsRepo.create.mockRejectedValue(new WorldExists('challengers_5'))
       expect(
         (
           await app.inject({
             method: 'POST',
-            url: '/admin/worlds',
+            url: '/worlds',
             payload: { key: 'challengers_5', name: 'x' },
           })
         ).statusCode,
@@ -1939,20 +2047,20 @@ describe('AdminController', () => {
         (
           await app.inject({
             method: 'PUT',
-            url: '/admin/worlds/special',
-            payload: { name: '스페셜', event: true },
+            url: '/worlds/special',
+            payload: { name: '스페셜', isEvent: true },
           })
         ).statusCode,
       ).toBe(204)
       expect(worldsRepo.update).toHaveBeenCalledWith('special', {
         name: '스페셜',
-        emblem: null,
-        challengers: false,
-        event: true,
+        emblemAssetId: null,
+        isChallengers: false,
+        isEvent: true,
       })
       worldsRepo.update.mockResolvedValue(false)
       expect(
-        (await app.inject({ method: 'PUT', url: '/admin/worlds/nobody', payload: { name: 'x' } }))
+        (await app.inject({ method: 'PUT', url: '/worlds/nobody', payload: { name: 'x' } }))
           .statusCode,
       ).toBe(404)
 
@@ -1961,7 +2069,7 @@ describe('AdminController', () => {
         (
           await app.inject({
             method: 'POST',
-            url: '/admin/worlds/special/move',
+            url: '/worlds/special/move',
             payload: { direction: 'down' },
           })
         ).statusCode,
@@ -1969,46 +2077,46 @@ describe('AdminController', () => {
     })
 
     it('기간은 POST 201 · 모르는 월드 404 · 겹침과 순서 400 · 틀린 날짜 400, PUT 과 DELETE 는 204 · 모르면 404 다', async () => {
-      const period = { from: '2025-11-20', until: '2025-12-19' }
+      const period = { validFrom: '2025-11-20', validUntil: '2025-12-19' }
       const send = (method: 'POST' | 'PUT' | 'DELETE', url: string, payload?: object) =>
         app.inject({ method, url, ...(payload === undefined ? {} : { payload }) })
 
       worldsRepo.addPeriod.mockResolvedValue({ id: ROW })
-      const added = await send('POST', '/admin/worlds/special/periods', period)
+      const added = await send('POST', '/worlds/special/periods', period)
       expect(added.statusCode).toBe(201)
       expect(added.json()).toEqual({ id: ROW })
       expect(worldsRepo.addPeriod).toHaveBeenCalledWith('special', period)
       worldsRepo.addPeriod.mockRejectedValueOnce(new NoWorld('nobody'))
-      expect((await send('POST', '/admin/worlds/nobody/periods', period)).statusCode).toBe(404)
+      expect((await send('POST', '/worlds/nobody/periods', period)).statusCode).toBe(404)
       worldsRepo.addPeriod.mockRejectedValueOnce(new PeriodOverlap('special'))
-      expect((await send('POST', '/admin/worlds/special/periods', period)).statusCode).toBe(400)
+      expect((await send('POST', '/worlds/special/periods', period)).statusCode).toBe(400)
       worldsRepo.addPeriod.mockRejectedValueOnce(new PeriodNotAfter('2025-11-20'))
-      expect((await send('POST', '/admin/worlds/special/periods', period)).statusCode).toBe(400)
+      expect((await send('POST', '/worlds/special/periods', period)).statusCode).toBe(400)
 
       worldsRepo.addPeriod.mockClear()
       for (const bad of [
-        { from: '2025-11-20T10:00', until: '2025-12-19' },
-        { from: '2025-13-01', until: '2025-12-19' },
-        { from: '2025-12-19', until: '2025-11-20' },
-        { from: '2025-11-20' },
+        { validFrom: '2025-11-20T10:00', validUntil: '2025-12-19' },
+        { validFrom: '2025-13-01', validUntil: '2025-12-19' },
+        { validFrom: '2025-12-19', validUntil: '2025-11-20' },
+        { validFrom: '2025-11-20' },
       ]) {
-        expect((await send('POST', '/admin/worlds/special/periods', bad)).statusCode).toBe(400)
+        expect((await send('POST', '/worlds/special/periods', bad)).statusCode).toBe(400)
       }
       expect(worldsRepo.addPeriod).not.toHaveBeenCalled()
 
       worldsRepo.updatePeriod.mockResolvedValue(true)
-      expect((await send('PUT', `/admin/worlds/periods/${ROW}`, period)).statusCode).toBe(204)
+      expect((await send('PUT', `/worlds/periods/${ROW}`, period)).statusCode).toBe(204)
       expect(worldsRepo.updatePeriod).toHaveBeenCalledWith(ROW, period)
       worldsRepo.updatePeriod.mockResolvedValueOnce(false)
-      expect((await send('PUT', `/admin/worlds/periods/${ROW}`, period)).statusCode).toBe(404)
+      expect((await send('PUT', `/worlds/periods/${ROW}`, period)).statusCode).toBe(404)
       worldsRepo.updatePeriod.mockRejectedValueOnce(new PeriodOverlap('special'))
-      expect((await send('PUT', `/admin/worlds/periods/${ROW}`, period)).statusCode).toBe(400)
+      expect((await send('PUT', `/worlds/periods/${ROW}`, period)).statusCode).toBe(400)
 
       worldsRepo.removePeriod.mockResolvedValue(true)
-      expect((await send('DELETE', `/admin/worlds/periods/${ROW}`)).statusCode).toBe(204)
+      expect((await send('DELETE', `/worlds/periods/${ROW}`)).statusCode).toBe(204)
       expect(worldsRepo.removePeriod).toHaveBeenCalledWith(ROW)
       worldsRepo.removePeriod.mockResolvedValueOnce(false)
-      expect((await send('DELETE', `/admin/worlds/periods/${ROW}`)).statusCode).toBe(404)
+      expect((await send('DELETE', `/worlds/periods/${ROW}`)).statusCode).toBe(404)
     })
   })
 
@@ -2016,39 +2124,36 @@ describe('AdminController', () => {
     const highMountain = {
       apiName: '에픽 던전 : 하이마운틴',
       category: 'epic_dungeon',
-      displayName: '하이마운틴',
-      shortName: '에픽 던전 : 하이마운틴',
-      backgroundPortrait: 'ancientGodMitra',
+      name: '하이마운틴',
+      shortName: '하이마운틴',
+      backgroundPortraitAssetId: ROW,
       type: 'contents',
+      checkType: 'count_only',
       maxCount: 5,
       requiredLevel: 260,
       shareScope: 'account',
-      sharedShortName: '하이마운틴',
     }
     const highMountainFields = {
       apiName: '에픽 던전 : 하이마운틴',
       category: 'epic_dungeon',
-      displayName: '하이마운틴',
-      shortName: '에픽 던전 : 하이마운틴',
-      backgroundMap: null,
-      backgroundPortrait: 'ancientGodMitra',
+      name: '하이마운틴',
+      shortName: '하이마운틴',
       countTag: null,
       type: 'contents',
+      checkType: 'count_only',
       maxCount: 5,
       requiredLevel: 260,
-      from: null,
-      until: null,
+      validFrom: null,
+      validUntil: null,
       shareScope: 'account',
-      sharedShortName: '하이마운틴',
-      onlyWhenScheduled: false,
-      trustRegistrationFlag: false,
-      cumulativeScore: false,
-      maxCountOverride: null,
+      backgroundMapAssetId: null,
+      backgroundPortraitAssetId: ROW,
+      regionIconAssetId: null,
     }
 
-    it('rows 는 칸 그대로이고, 갈래는 PUT 204 · 모르면 404, move 는 204 다', async () => {
-      contentsRepo.section.mockResolvedValue({ updatedAt: null, categories: [], contents: [] })
-      expect((await app.inject({ method: 'GET', url: '/admin/contents/rows' })).json()).toEqual({
+    it('rows 는 관리 줄 그대로이고, 분류는 PUT 204 · 모르면 404, move 는 204 다', async () => {
+      contentsRepo.adminRows.mockResolvedValue({ updatedAt: null, categories: [], contents: [] })
+      expect((await app.inject({ method: 'GET', url: '/contents/rows' })).json()).toEqual({
         updatedAt: null,
         categories: [],
         contents: [],
@@ -2059,25 +2164,30 @@ describe('AdminController', () => {
         (
           await app.inject({
             method: 'PUT',
-            url: '/admin/contents/categories/epic_dungeon',
-            payload: { name: '에픽 던전', countTag: 'ID당 1회', weeklyLimit: 3, sharedOrder: 2 },
+            url: '/contents/categories/epic_dungeon',
+            payload: {
+              name: '에픽 던전',
+              countTag: 'ID당 1회',
+              weeklyMaxCount: 3,
+              sharedSortOrder: 2,
+            },
           })
         ).statusCode,
       ).toBe(204)
       expect(contentsRepo.updateCategory).toHaveBeenCalledWith('epic_dungeon', {
         name: '에픽 던전',
         countTag: 'ID당 1회',
-        hideCountTag: false,
-        weeklyLimit: 3,
-        sharedOrder: 2,
+        hidesCountTag: false,
+        weeklyMaxCount: 3,
+        sharedSortOrder: 2,
       })
-      // 글자와 숨김을 함께 못 든다. 갈래 key 는 ENUM 밖이면 경로에서 400 이다.
+      // 글자와 숨김을 함께 못 든다. 분류 key 는 ENUM 밖이면 경로에서 400 이다.
       expect(
         (
           await app.inject({
             method: 'PUT',
-            url: '/admin/contents/categories/epic_dungeon',
-            payload: { name: '에픽 던전', countTag: 'ID당 1회', hideCountTag: true },
+            url: '/contents/categories/epic_dungeon',
+            payload: { name: '에픽 던전', countTag: 'ID당 1회', hidesCountTag: true },
           })
         ).statusCode,
       ).toBe(400)
@@ -2085,7 +2195,7 @@ describe('AdminController', () => {
         (
           await app.inject({
             method: 'PUT',
-            url: '/admin/contents/categories/misc',
+            url: '/contents/categories/misc',
             payload: { name: 'x' },
           })
         ).statusCode,
@@ -2095,7 +2205,7 @@ describe('AdminController', () => {
         (
           await app.inject({
             method: 'PUT',
-            url: '/admin/contents/categories/guild',
+            url: '/contents/categories/guild',
             payload: { name: '길드' },
           })
         ).statusCode,
@@ -2106,7 +2216,7 @@ describe('AdminController', () => {
         (
           await app.inject({
             method: 'POST',
-            url: '/admin/contents/categories/guild/move',
+            url: '/contents/categories/guild/move',
             payload: { direction: 'up' },
           })
         ).statusCode,
@@ -2114,17 +2224,17 @@ describe('AdminController', () => {
       expect(contentsRepo.moveCategory).toHaveBeenCalledWith('guild', 'up')
     })
 
-    it('컨텐츠 POST 는 201 · 모르는 갈래 404 · 같은 key 와 겹치는 API 이름 409 · 모양이 틀리면 400 이다', async () => {
+    it('컨텐츠 POST 는 201 · 모르는 분류 404 · 같은 key 와 겹치는 API 이름 409 · 없는 그림과 모양이 틀리면 400 이다', async () => {
       contentsRepo.createContent.mockResolvedValue({ id: ROW })
       const created = await app.inject({
         method: 'POST',
-        url: '/admin/contents',
-        payload: { key: 'epic_dungeon_high_mountain', section: 'weekly', ...highMountain },
+        url: '/contents',
+        payload: { key: 'epic_dungeon_high_mountain', cycle: 'weekly', ...highMountain },
       })
       expect(created.statusCode).toBe(201)
       expect(contentsRepo.createContent).toHaveBeenCalledWith({
         key: 'epic_dungeon_high_mountain',
-        section: 'weekly',
+        cycle: 'weekly',
         ...highMountainFields,
       })
 
@@ -2133,40 +2243,44 @@ describe('AdminController', () => {
         (
           await app.inject({
             method: 'POST',
-            url: '/admin/contents',
-            payload: { key: 'epic_dungeon_high_mountain', section: 'weekly', ...highMountain },
+            url: '/contents',
+            payload: { key: 'epic_dungeon_high_mountain', cycle: 'weekly', ...highMountain },
           })
         ).statusCode,
       ).toBe(404)
       contentsRepo.createContent.mockRejectedValue(new ApiNameTaken('epic_dungeon_high_mountain'))
       const taken = await app.inject({
         method: 'POST',
-        url: '/admin/contents',
-        payload: { key: 'epic_dungeon_high_mountain_2', section: 'weekly', ...highMountain },
+        url: '/contents',
+        payload: { key: 'epic_dungeon_high_mountain_2', cycle: 'weekly', ...highMountain },
       })
       expect(taken.statusCode).toBe(409)
       expect(taken.json<{ message: string }>().message).toContain('epic_dungeon_high_mountain')
+      contentsRepo.createContent.mockRejectedValue(new AssetNotFound(ROW))
+      expect(
+        (
+          await app.inject({
+            method: 'POST',
+            url: '/contents',
+            payload: { key: 'epic_dungeon_high_mountain', cycle: 'weekly', ...highMountain },
+          })
+        ).statusCode,
+      ).toBe(400)
 
-      // 캐릭터 줄이 위젯 글자를 들거나, 공유 줄이 안 들거나, 그림 둘을 다 들면 400 이다.
+      // 최대 횟수가 완료 조건과 어긋나거나, 그림 둘을 다 들거나, 기간이 거꾸로면 400 이다.
       for (const bad of [
-        { ...highMountain, shareScope: 'character' },
-        { ...highMountain, sharedShortName: null },
-        { ...highMountain, backgroundMap: 'highMountain' },
-        {
-          ...highMountain,
-          shareScope: 'character',
-          sharedShortName: null,
-          onlyWhenScheduled: true,
-        },
-        { ...highMountain, from: '2026-09-17', until: '2026-09-10' },
+        { ...highMountain, maxCount: null },
+        { ...highMountain, checkType: 'state_only' },
+        { ...highMountain, backgroundMapAssetId: ROW },
+        { ...highMountain, validFrom: '2026-09-17', validUntil: '2026-09-10' },
       ]) {
         contentsRepo.createContent.mockClear()
         expect(
           (
             await app.inject({
               method: 'POST',
-              url: '/admin/contents',
-              payload: { key: 'epic_dungeon_high_mountain', section: 'weekly', ...bad },
+              url: '/contents',
+              payload: { key: 'epic_dungeon_high_mountain', cycle: 'weekly', ...bad },
             })
           ).statusCode,
         ).toBe(400)
@@ -2174,27 +2288,27 @@ describe('AdminController', () => {
       }
     })
 
-    it('컨텐츠 PUT 은 204 · 모르면 404 이고 key 와 섹션은 안 받는다. move 는 204 다', async () => {
+    it('컨텐츠 PUT 은 204 · 모르면 404 이고 key 와 주기는 안 받는다. move 는 204 다', async () => {
       contentsRepo.updateContent.mockResolvedValue(true)
       expect(
         (
           await app.inject({
             method: 'PUT',
-            url: '/admin/contents/epic_dungeon_high_mountain',
-            payload: { ...highMountain, until: '2027-01-01' },
+            url: '/contents/epic_dungeon_high_mountain',
+            payload: { ...highMountain, validUntil: '2027-01-01' },
           })
         ).statusCode,
       ).toBe(204)
       expect(contentsRepo.updateContent).toHaveBeenCalledWith('epic_dungeon_high_mountain', {
         ...highMountainFields,
-        until: '2027-01-01',
+        validUntil: '2027-01-01',
       })
       contentsRepo.updateContent.mockResolvedValue(false)
       expect(
         (
           await app.inject({
             method: 'PUT',
-            url: '/admin/contents/nobody',
+            url: '/contents/nobody',
             payload: highMountain,
           })
         ).statusCode,
@@ -2205,7 +2319,7 @@ describe('AdminController', () => {
         (
           await app.inject({
             method: 'POST',
-            url: '/admin/contents/epic_dungeon_high_mountain/move',
+            url: '/contents/epic_dungeon_high_mountain/move',
             payload: { direction: 'down' },
           })
         ).statusCode,
@@ -2214,33 +2328,18 @@ describe('AdminController', () => {
   })
 
   describe('강화 비용', () => {
-    it('규칙 PUT 204, 칸 PUT 204 · 모르면 404, 구간 POST 201 · 같은 구간 409, 구간 DELETE 204 · 1 구간 409 다', async () => {
-      enhancementRepo.setRules.mockResolvedValue(undefined)
-      expect(
-        (
-          await app.inject({
-            method: 'PUT',
-            url: '/admin/enhancement-costs/rules',
-            payload: {
-              cubeAppraisalFreeMaxLevel: 120,
-              cubeAppraisalCoefficient: 20,
-              starforceDestroyDefenceSurchargePercent: 200,
-            },
-          })
-        ).statusCode,
-      ).toBe(204)
-      expect(enhancementRepo.setRules).toHaveBeenCalledWith({
-        cubeAppraisalFreeMaxLevel: 120,
-        cubeAppraisalCoefficient: 20,
-        starforceDestroyDefenceSurchargePercent: 200,
-      })
-
+    it('rows 는 관리 줄이고, 칸 PUT 204 · 모르면 404, 구간 POST 201 · 같은 구간 409, 구간 DELETE 204 · 1 구간 409 다', async () => {
+      const rows = { updatedAt: null, superiorSeries: [], superiorItems: [] }
+      enhancementRepo.adminRows.mockResolvedValue(rows)
+      expect((await app.inject({ method: 'GET', url: '/enhancement-costs/rows' })).json()).toEqual(
+        rows,
+      )
       enhancementRepo.setPotentialResetCost.mockResolvedValue(true)
       expect(
         (
           await app.inject({
             method: 'PUT',
-            url: '/admin/enhancement-costs/potential/additional/250/epic',
+            url: '/enhancement-costs/potential/additional/250/epic',
             payload: { costMeso: 34_300_000 },
           })
         ).statusCode,
@@ -2256,7 +2355,7 @@ describe('AdminController', () => {
         (
           await app.inject({
             method: 'PUT',
-            url: '/admin/enhancement-costs/potential/potential/275/epic',
+            url: '/enhancement-costs/potential/potential/275/epic',
             payload: { costMeso: 1 },
           })
         ).statusCode,
@@ -2266,7 +2365,7 @@ describe('AdminController', () => {
         (
           await app.inject({
             method: 'PUT',
-            url: '/admin/enhancement-costs/potential/potential/250/normal',
+            url: '/enhancement-costs/potential/potential/250/normal',
             payload: { costMeso: 1 },
           })
         ).statusCode,
@@ -2275,14 +2374,14 @@ describe('AdminController', () => {
       enhancementRepo.addPotentialResetBand.mockResolvedValue(undefined)
       const bandBody = {
         type: 'potential',
-        minLevel: 275,
+        minRequiredLevel: 275,
         costs: { rare: 1, epic: 2, unique: 3, legendary: 4 },
       }
       expect(
         (
           await app.inject({
             method: 'POST',
-            url: '/admin/enhancement-costs/potential',
+            url: '/enhancement-costs/potential',
             payload: bandBody,
           })
         ).statusCode,
@@ -2298,7 +2397,7 @@ describe('AdminController', () => {
         (
           await app.inject({
             method: 'POST',
-            url: '/admin/enhancement-costs/potential',
+            url: '/enhancement-costs/potential',
             payload: bandBody,
           })
         ).statusCode,
@@ -2309,7 +2408,7 @@ describe('AdminController', () => {
         (
           await app.inject({
             method: 'DELETE',
-            url: '/admin/enhancement-costs/potential/potential/275',
+            url: '/enhancement-costs/potential/potential/275',
           })
         ).statusCode,
       ).toBe(204)
@@ -2318,7 +2417,7 @@ describe('AdminController', () => {
         (
           await app.inject({
             method: 'DELETE',
-            url: '/admin/enhancement-costs/potential/potential/1',
+            url: '/enhancement-costs/potential/potential/1',
           })
         ).statusCode,
       ).toBe(409)
@@ -2330,7 +2429,7 @@ describe('AdminController', () => {
         (
           await app.inject({
             method: 'PUT',
-            url: '/admin/enhancement-costs/soul/unique',
+            url: '/enhancement-costs/soul/unique',
             payload: { costMeso: 65_000_000 },
           })
         ).statusCode,
@@ -2342,7 +2441,7 @@ describe('AdminController', () => {
         (
           await app.inject({
             method: 'PUT',
-            url: '/admin/enhancement-costs/starforce/15',
+            url: '/enhancement-costs/starforce/15',
             payload: { exponent: 2.7, divisor: 200 },
           })
         ).statusCode,
@@ -2356,7 +2455,7 @@ describe('AdminController', () => {
         (
           await app.inject({
             method: 'PUT',
-            url: '/admin/enhancement-costs/starforce/40',
+            url: '/enhancement-costs/starforce/40',
             payload: { exponent: 2.7, divisor: 200 },
           })
         ).statusCode,
@@ -2365,7 +2464,7 @@ describe('AdminController', () => {
       enhancementRepo.addStarforceStep.mockResolvedValue({ fromStar: 30 })
       const added = await app.inject({
         method: 'POST',
-        url: '/admin/enhancement-costs/starforce',
+        url: '/enhancement-costs/starforce',
         payload: { exponent: 2.7, divisor: 200 },
       })
       expect(added.statusCode).toBe(201)
@@ -2373,12 +2472,12 @@ describe('AdminController', () => {
 
       enhancementRepo.removeLastStarforceStep.mockResolvedValue(true)
       expect(
-        (await app.inject({ method: 'DELETE', url: '/admin/enhancement-costs/starforce/last' }))
+        (await app.inject({ method: 'DELETE', url: '/enhancement-costs/starforce/last' }))
           .statusCode,
       ).toBe(204)
       enhancementRepo.removeLastStarforceStep.mockResolvedValue(false)
       expect(
-        (await app.inject({ method: 'DELETE', url: '/admin/enhancement-costs/starforce/last' }))
+        (await app.inject({ method: 'DELETE', url: '/enhancement-costs/starforce/last' }))
           .statusCode,
       ).toBe(404)
     })
@@ -2389,12 +2488,12 @@ describe('AdminController', () => {
       const series = { key: 'tyrant', name: '타일런트', starforceCostMeso: 55_382_200 }
 
       enhancementRepo.addSuperiorSeries.mockResolvedValue(undefined)
-      expect(await inject('POST', '/admin/enhancement-costs/superior-series', series)).toBe(201)
+      expect(await inject('POST', '/enhancement-costs/superior-series', series)).toBe(201)
       expect(enhancementRepo.addSuperiorSeries).toHaveBeenCalledWith(series)
       enhancementRepo.addSuperiorSeries.mockRejectedValue(new SuperiorSeriesExists('tyrant'))
-      expect(await inject('POST', '/admin/enhancement-costs/superior-series', series)).toBe(409)
+      expect(await inject('POST', '/enhancement-costs/superior-series', series)).toBe(409)
       expect(
-        await inject('POST', '/admin/enhancement-costs/superior-series', {
+        await inject('POST', '/enhancement-costs/superior-series', {
           ...series,
           starforceCostMeso: 0,
         }),
@@ -2402,7 +2501,7 @@ describe('AdminController', () => {
 
       enhancementRepo.setSuperiorSeries.mockResolvedValue(true)
       expect(
-        await inject('PUT', '/admin/enhancement-costs/superior-series/tyrant', {
+        await inject('PUT', '/enhancement-costs/superior-series/tyrant', {
           name: '타일런트',
           starforceCostMeso: 55_000_000,
         }),
@@ -2413,7 +2512,7 @@ describe('AdminController', () => {
       })
       enhancementRepo.setSuperiorSeries.mockResolvedValue(false)
       expect(
-        await inject('PUT', '/admin/enhancement-costs/superior-series/nova', {
+        await inject('PUT', '/enhancement-costs/superior-series/nova', {
           name: '노바',
           starforceCostMeso: 1,
         }),
@@ -2421,52 +2520,52 @@ describe('AdminController', () => {
 
       const item = { name: '타일런트 리카온 벨트', seriesKey: 'tyrant' }
       enhancementRepo.addSuperiorItem.mockResolvedValue(undefined)
-      expect(await inject('POST', '/admin/enhancement-costs/superior-items', item)).toBe(201)
+      expect(await inject('POST', '/enhancement-costs/superior-items', item)).toBe(201)
       expect(enhancementRepo.addSuperiorItem).toHaveBeenCalledWith('타일런트 리카온 벨트', 'tyrant')
       enhancementRepo.addSuperiorItem.mockRejectedValue(new NoSuperiorSeries('nova'))
-      expect(await inject('POST', '/admin/enhancement-costs/superior-items', item)).toBe(404)
+      expect(await inject('POST', '/enhancement-costs/superior-items', item)).toBe(404)
       enhancementRepo.addSuperiorItem.mockRejectedValue(
         new SuperiorItemNameTaken('타일런트 리카온 벨트'),
       )
-      expect(await inject('POST', '/admin/enhancement-costs/superior-items', item)).toBe(409)
+      expect(await inject('POST', '/enhancement-costs/superior-items', item)).toBe(409)
       expect(
-        await inject('POST', '/admin/enhancement-costs/superior-items', { ...item, name: ' ' }),
+        await inject('POST', '/enhancement-costs/superior-items', { ...item, name: ' ' }),
       ).toBe(400)
 
       const encoded = encodeURIComponent('타일런트 리카온 벨트')
       enhancementRepo.removeSuperiorItem.mockResolvedValue(true)
-      expect(await inject('DELETE', `/admin/enhancement-costs/superior-items/${encoded}`)).toBe(204)
+      expect(await inject('DELETE', `/enhancement-costs/superior-items/${encoded}`)).toBe(204)
       expect(enhancementRepo.removeSuperiorItem).toHaveBeenCalledWith('타일런트 리카온 벨트')
       enhancementRepo.removeSuperiorItem.mockResolvedValue(false)
-      expect(await inject('DELETE', `/admin/enhancement-costs/superior-items/${encoded}`)).toBe(404)
+      expect(await inject('DELETE', `/enhancement-costs/superior-items/${encoded}`)).toBe(404)
     })
 
     it('슈페리얼 장비 그림 PUT 204 · 모르는 장비 404 · 그림 표에 없는 그림 400 · uuid 가 아니면 400 이다', async () => {
-      const url = `/admin/enhancement-costs/superior-items/${encodeURIComponent('타일런트 리카온 벨트')}/icon`
-      const assetId = '49d165ed-66b2-40f0-9013-753e2d94d3bb'
+      const url = `/enhancement-costs/superior-items/${encodeURIComponent('타일런트 리카온 벨트')}/icon`
+      const iconAssetId = '49d165ed-66b2-40f0-9013-753e2d94d3bb'
       const put = async (payload: object) =>
         (await app.inject({ method: 'PUT', url, payload })).statusCode
 
       enhancementRepo.setSuperiorItemIcon.mockResolvedValue(true)
-      expect(await put({ assetId })).toBe(204)
+      expect(await put({ iconAssetId })).toBe(204)
       expect(enhancementRepo.setSuperiorItemIcon).toHaveBeenCalledWith(
         '타일런트 리카온 벨트',
-        assetId,
+        iconAssetId,
       )
       enhancementRepo.setSuperiorItemIcon.mockResolvedValue(false)
-      expect(await put({ assetId })).toBe(404)
-      enhancementRepo.setSuperiorItemIcon.mockRejectedValue(new AssetNotFound(assetId))
-      expect(await put({ assetId })).toBe(400)
-      expect(await put({ assetId: 'tyrant_lycaon_belt' })).toBe(400)
+      expect(await put({ iconAssetId })).toBe(404)
+      enhancementRepo.setSuperiorItemIcon.mockRejectedValue(new AssetNotFound(iconAssetId))
+      expect(await put({ iconAssetId })).toBe(400)
+      expect(await put({ iconAssetId: 'tyrant_lycaon_belt' })).toBe(400)
     })
   })
 
   describe('MVP 등급', () => {
     it('rows 는 칸 그대로이고, PUT 은 204 · 모르면 404 · ENUM 밖 key 는 400, move 는 204 다', async () => {
-      mvpRepo.section.mockResolvedValue({ updatedAt: null, grades: [] })
-      expect((await app.inject({ method: 'GET', url: '/admin/mvp-grades/rows' })).json()).toEqual({
+      mvpRepo.section.mockResolvedValue({ updatedAt: null, mvpGrades: [] })
+      expect((await app.inject({ method: 'GET', url: '/mvp-grades/rows' })).json()).toEqual({
         updatedAt: null,
-        grades: [],
+        mvpGrades: [],
       })
 
       mvpRepo.update.mockResolvedValue(true)
@@ -2474,7 +2573,7 @@ describe('AdminController', () => {
         (
           await app.inject({
             method: 'PUT',
-            url: '/admin/mvp-grades/gold',
+            url: '/mvp-grades/gold',
             payload: { name: '골드', auctionFeePercent: 3, starforceDiscountPercent: 5 },
           })
         ).statusCode,
@@ -2489,7 +2588,7 @@ describe('AdminController', () => {
         (
           await app.inject({
             method: 'PUT',
-            url: '/admin/mvp-grades/black',
+            url: '/mvp-grades/black',
             payload: { name: '블랙', auctionFeePercent: 3, starforceDiscountPercent: 10 },
           })
         ).statusCode,
@@ -2498,7 +2597,7 @@ describe('AdminController', () => {
         (
           await app.inject({
             method: 'PUT',
-            url: '/admin/mvp-grades/platinum',
+            url: '/mvp-grades/platinum',
             payload: { name: 'x', auctionFeePercent: 3, starforceDiscountPercent: 10 },
           })
         ).statusCode,
@@ -2509,7 +2608,7 @@ describe('AdminController', () => {
         (
           await app.inject({
             method: 'POST',
-            url: '/admin/mvp-grades/gold/move',
+            url: '/mvp-grades/gold/move',
             payload: { direction: 'down' },
           })
         ).statusCode,
@@ -2523,37 +2622,53 @@ describe('AdminController', () => {
       key: 'road_of_vanishing_weathered_land_of_joy',
       region: 'road_of_vanishing',
       name: '풍화된 기쁨의 땅',
-      force: 30,
-      mobs: 22,
-      levels: [200],
+      requiredForce: 30,
+      mobQuantity: 22,
+      mobLevels: [200],
     }
 
-    it('지역 아이콘은 그림 표에 있어야 적고, 없으면 400 이다', async () => {
-      huntingRepo.createRegion.mockResolvedValue({ id: ROW })
+    it('지역 아이콘은 그림 줄 id 로 받아 넘기고, 그림 표에 없으면 400 · 줄 id 가 아니면 저장소를 안 부르고 400 이다', async () => {
       huntingRepo.updateRegion.mockResolvedValue(true)
       expect(
         (
           await app.inject({
             method: 'PUT',
-            url: '/admin/hunting-grounds/regions/cernium',
-            payload: { name: '세르니움', forceType: 'authentic', iconMap: 'cernium' },
+            url: '/hunting-grounds/regions/cernium',
+            payload: { name: '세르니움', forceType: 'authentic', iconAssetId: ROW },
           })
         ).statusCode,
       ).toBe(204)
-      expect(assetsRepo.missing).toHaveBeenCalledWith([{ ref: 'mapIcon', value: 'cernium' }])
       expect(huntingRepo.updateRegion).toHaveBeenCalledWith('cernium', {
         name: '세르니움',
         forceType: 'authentic',
-        iconMap: 'cernium',
+        iconAssetId: ROW,
       })
+      huntingRepo.updateRegion.mockRejectedValue(new AssetNotFound(ROW))
+      const missing = await app.inject({
+        method: 'PUT',
+        url: '/hunting-grounds/regions/cernium',
+        payload: { name: '세르니움', forceType: 'authentic', iconAssetId: ROW },
+      })
+      expect(missing.statusCode).toBe(400)
+      expect(missing.json<{ message: string }>().message).toContain(ROW)
 
-      assetsRepo.missing.mockResolvedValue(['maps/icons/nobody'])
+      huntingRepo.createRegion.mockRejectedValue(new AssetNotFound(ROW))
       expect(
         (
           await app.inject({
             method: 'POST',
-            url: '/admin/hunting-grounds/regions',
-            payload: { key: 'limen', name: '리멘', forceType: 'arcane', iconMap: 'nobody' },
+            url: '/hunting-grounds/regions',
+            payload: { key: 'limen', name: '리멘', forceType: 'arcane', iconAssetId: ROW },
+          })
+        ).statusCode,
+      ).toBe(400)
+      huntingRepo.createRegion.mockClear()
+      expect(
+        (
+          await app.inject({
+            method: 'POST',
+            url: '/hunting-grounds/regions',
+            payload: { key: 'limen', name: '리멘', forceType: 'arcane', iconAssetId: 'limen' },
           })
         ).statusCode,
       ).toBe(400)
@@ -2561,22 +2676,25 @@ describe('AdminController', () => {
     })
 
     it('지역 POST 201 · 같은 key 409, PUT 204 · 모르면 404, move 204 다', async () => {
-      huntingRepo.section.mockResolvedValue({
+      huntingRepo.adminRows.mockResolvedValue({
         updatedAt: null,
         regions: [],
         grounds: [],
         groundLevels: [],
       })
-      expect(
-        (await app.inject({ method: 'GET', url: '/admin/hunting-grounds/rows' })).json(),
-      ).toEqual({ updatedAt: null, regions: [], grounds: [], groundLevels: [] })
+      expect((await app.inject({ method: 'GET', url: '/hunting-grounds/rows' })).json()).toEqual({
+        updatedAt: null,
+        regions: [],
+        grounds: [],
+        groundLevels: [],
+      })
 
       huntingRepo.createRegion.mockResolvedValue({ id: ROW })
       expect(
         (
           await app.inject({
             method: 'POST',
-            url: '/admin/hunting-grounds/regions',
+            url: '/hunting-grounds/regions',
             payload: { key: 'road_of_vanishing', name: '소멸의 여로', forceType: 'arcane' },
           })
         ).statusCode,
@@ -2585,14 +2703,14 @@ describe('AdminController', () => {
         key: 'road_of_vanishing',
         name: '소멸의 여로',
         forceType: 'arcane',
-        iconMap: null,
+        iconAssetId: null,
       })
       huntingRepo.createRegion.mockRejectedValue(new RegionExists('road_of_vanishing'))
       expect(
         (
           await app.inject({
             method: 'POST',
-            url: '/admin/hunting-grounds/regions',
+            url: '/hunting-grounds/regions',
             payload: { key: 'road_of_vanishing', name: '소멸의 여로', forceType: 'arcane' },
           })
         ).statusCode,
@@ -2601,7 +2719,7 @@ describe('AdminController', () => {
         (
           await app.inject({
             method: 'POST',
-            url: '/admin/hunting-grounds/regions',
+            url: '/hunting-grounds/regions',
             payload: { key: 'limen', name: '리멘', forceType: 'sacred' },
           })
         ).statusCode,
@@ -2612,7 +2730,7 @@ describe('AdminController', () => {
         (
           await app.inject({
             method: 'PUT',
-            url: '/admin/hunting-grounds/regions/cernium',
+            url: '/hunting-grounds/regions/cernium',
             payload: { name: '세르니움', forceType: 'authentic' },
           })
         ).statusCode,
@@ -2622,7 +2740,7 @@ describe('AdminController', () => {
         (
           await app.inject({
             method: 'PUT',
-            url: '/admin/hunting-grounds/regions/nobody',
+            url: '/hunting-grounds/regions/nobody',
             payload: { name: 'x', forceType: 'arcane' },
           })
         ).statusCode,
@@ -2633,7 +2751,7 @@ describe('AdminController', () => {
         (
           await app.inject({
             method: 'POST',
-            url: '/admin/hunting-grounds/regions/cernium/move',
+            url: '/hunting-grounds/regions/cernium/move',
             payload: { direction: 'up' },
           })
         ).statusCode,
@@ -2643,7 +2761,7 @@ describe('AdminController', () => {
     it('사냥터 POST 201 · 모르는 지역 404 · 접두 어긋남 400 · 같은 이름 409 · 겹친 레벨 400, PUT 204 · 모르면 404, move 204 다', async () => {
       huntingRepo.createGround.mockResolvedValue({ id: ROW })
       expect(
-        (await app.inject({ method: 'POST', url: '/admin/hunting-grounds/grounds', payload: joy }))
+        (await app.inject({ method: 'POST', url: '/hunting-grounds/grounds', payload: joy }))
           .statusCode,
       ).toBe(201)
       expect(huntingRepo.createGround).toHaveBeenCalledWith(joy)
@@ -2652,7 +2770,7 @@ describe('AdminController', () => {
         (
           await app.inject({
             method: 'POST',
-            url: '/admin/hunting-grounds/grounds',
+            url: '/hunting-grounds/grounds',
             payload: { ...joy, region: 'limen' },
           })
         ).statusCode,
@@ -2662,7 +2780,7 @@ describe('AdminController', () => {
         (
           await app.inject({
             method: 'POST',
-            url: '/admin/hunting-grounds/grounds',
+            url: '/hunting-grounds/grounds',
             payload: { ...joy, key: 'weathered_land' },
           })
         ).statusCode,
@@ -2670,7 +2788,7 @@ describe('AdminController', () => {
       huntingRepo.createGround.mockRejectedValue(new GroundNameTaken(joy.key))
       const taken = await app.inject({
         method: 'POST',
-        url: '/admin/hunting-grounds/grounds',
+        url: '/hunting-grounds/grounds',
         payload: { ...joy, key: 'road_of_vanishing_other' },
       })
       expect(taken.statusCode).toBe(409)
@@ -2680,8 +2798,8 @@ describe('AdminController', () => {
         (
           await app.inject({
             method: 'POST',
-            url: '/admin/hunting-grounds/grounds',
-            payload: { ...joy, levels: [200, 200] },
+            url: '/hunting-grounds/grounds',
+            payload: { ...joy, mobLevels: [200, 200] },
           })
         ).statusCode,
       ).toBe(400)
@@ -2692,24 +2810,29 @@ describe('AdminController', () => {
         (
           await app.inject({
             method: 'PUT',
-            url: '/admin/hunting-grounds/grounds/' + joy.key,
-            payload: { name: '풍화된 기쁨의 땅', force: 30, mobs: 30, levels: [200, 201] },
+            url: '/hunting-grounds/grounds/' + joy.key,
+            payload: {
+              name: '풍화된 기쁨의 땅',
+              requiredForce: 30,
+              mobQuantity: 30,
+              mobLevels: [200, 201],
+            },
           })
         ).statusCode,
       ).toBe(204)
       expect(huntingRepo.updateGround).toHaveBeenCalledWith(joy.key, {
         name: '풍화된 기쁨의 땅',
-        force: 30,
-        mobs: 30,
-        levels: [200, 201],
+        requiredForce: 30,
+        mobQuantity: 30,
+        mobLevels: [200, 201],
       })
       huntingRepo.updateGround.mockResolvedValue(false)
       expect(
         (
           await app.inject({
             method: 'PUT',
-            url: '/admin/hunting-grounds/grounds/nobody',
-            payload: { name: 'x', force: 0, mobs: 1, levels: [1] },
+            url: '/hunting-grounds/grounds/nobody',
+            payload: { name: 'x', requiredForce: 0, mobQuantity: 1, mobLevels: [1] },
           })
         ).statusCode,
       ).toBe(404)
@@ -2719,7 +2842,7 @@ describe('AdminController', () => {
         (
           await app.inject({
             method: 'POST',
-            url: '/admin/hunting-grounds/grounds/' + joy.key + '/move',
+            url: '/hunting-grounds/grounds/' + joy.key + '/move',
             payload: { direction: 'down' },
           })
         ).statusCode,
@@ -2732,8 +2855,8 @@ describe('AdminController', () => {
         (
           await app.inject({
             method: 'PUT',
-            url: '/admin/hunting-grounds/grounds/' + joy.key + '/popular',
-            payload: { popular: true },
+            url: '/hunting-grounds/grounds/' + joy.key + '/popular',
+            payload: { isPopular: true },
           })
         ).statusCode,
       ).toBe(204)
@@ -2742,8 +2865,8 @@ describe('AdminController', () => {
         (
           await app.inject({
             method: 'PUT',
-            url: '/admin/hunting-grounds/grounds/' + joy.key + '/popular',
-            payload: { popular: 'true' },
+            url: '/hunting-grounds/grounds/' + joy.key + '/popular',
+            payload: { isPopular: 'true' },
           })
         ).statusCode,
       ).toBe(400)
@@ -2754,8 +2877,8 @@ describe('AdminController', () => {
         (
           await app.inject({
             method: 'PUT',
-            url: '/admin/hunting-grounds/grounds/nobody/popular',
-            payload: { popular: false },
+            url: '/hunting-grounds/grounds/nobody/popular',
+            payload: { isPopular: false },
           })
         ).statusCode,
       ).toBe(404)

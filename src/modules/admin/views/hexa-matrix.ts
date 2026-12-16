@@ -1,263 +1,233 @@
 import { ASSET_PICKER } from './asset-picker'
+import { subNav } from './edit-kit'
 import { layout } from './layout'
 
-/**
- * 헥사 매트릭스. 카드 넷이다. 코어 종류(줄의 수정을 누르면 그 아래로 레벨마다 비용 칸이 펼쳐진다) · 이름 표 · 직업별 코어 · 헥사 스탯.
- *
- * 코어의 종류는 이름 표에 있으면 그 종류, 없으면 API 타입의 기본 종류다. 그래서 새 종류는 종류 한 줄과 이름 몇 줄로 끝난다.
- * 비용은 기간 줄 없이 레벨 전부를 한 번에 갈아 끼운다. 빈 레벨이 있으면 앱의 구간 합이 틀려서다.
- */
-export const HEXA_MATRIX_HTML = layout(
-  '/admin/hexa-matrix',
-  '헥사 매트릭스',
-  `<div class="head">
-  <div>
-    <h1>헥사 매트릭스</h1>
-    <p>가계부 헥사 강화 지출의 데이터다. 코어의 종류는 이름 표에 그 이름이 있으면 그 종류이고, 없으면 그 API 타입의 기본 종류다. 비용은 Lv.n → n+1 의 솔 에르다 조각과 솔 에르다이고 레벨 전부를 한 번에 적는다. 바꾸면 <code>hexaMatrix.updatedAt</code> 이 움직인다.</p>
-  </div>
-  <div class="stats">
-    <div class="stat"><b id="stat-kinds">–</b><span>종류</span></div>
-    <div class="stat"><b id="stat-names">–</b><span>이름 표</span></div>
-    <div class="stat"><b id="stat-jobs">–</b><span>직업</span></div>
-    <div class="stat"><b id="stat-cores">–</b><span>직업별 코어</span></div>
-    <div class="stat"><b id="stat-updated" class="mono">–</b><span>마지막 갱신</span></div>
-  </div>
-</div>
+const NAV = [
+  ['/hexa-matrix', '직업별 코어'],
+  ['/hexa-matrix/types', '코어 종류 · 스탯'],
+  ['/hexa-matrix/costs', '레벨 비용'],
+] as const
+
+/** 세 화면이 함께 쓰는 읽기. */
+const COMMON_JS = `
+  var D = null, assets = {};
+  var batch = editing(function () { load(); });
+  function lookup(id) { return assets[id]; }
+  function typeById(id) { return D.hexaCoreTypes.filter(function (t) { return t.id === id; })[0]; }
+  async function load() {
+    var r = await call('GET', '/hexa-matrix/rows'); var a = await call('GET', '/images/list');
+    if (!r.ok || !a.ok) { show('못 읽었다 ' + (r.ok ? a.status : r.status), true); return; }
+    D = r.json; assets = {}; a.json.rows.forEach(function (row) { assets[row.id] = row; });
+    document.getElementById('updated').textContent = D.updatedAt ? '마지막 갱신 ' + when(D.updatedAt) : '';
+    render();
+  }
+`
+
+function page(current: string, top: string, body: string, script: string): string {
+  return layout(
+    '/hexa-matrix',
+    '헥사 매트릭스',
+    `<div class="top"><h1>헥사 매트릭스</h1>${subNav(NAV, current)}<span class="grow"></span><span class="updated" id="updated"></span>${top}</div>
 <div id="message" class="msg" role="status" hidden></div>
-
-<section class="card">
-  <header><h2>코어 종류</h2><p>API 타입마다 기본 종류는 하나다. 줄의 수정에서 레벨 전부의 비용을 적는다</p></header>
-  <div class="table"><table><thead><tr><th>key</th><th>이름</th><th>API 타입</th><th>기본</th><th class="num">만렙</th><th>그림 파일</th><th class="num">비용 레벨</th><th></th></tr></thead><tbody id="kinds"></tbody></table></div>
-  <div class="body"><div class="row">
-    <div class="field"><label for="k-key">key</label><input id="k-key" class="mono" placeholder="skill_3rd"></div>
-    <div class="field"><label for="k-name">이름</label><input id="k-name" placeholder="3rd 스킬 코어"></div>
-    <div class="field"><label for="k-api">API 타입 <small>hexa_core_type</small></label><input id="k-api" placeholder="스킬 코어"></div>
-    <div class="field w-sm"><label for="k-max">만렙</label><input id="k-max" type="number" min="1" value="30"></div>
-    <div class="field"><label for="k-icon">그림 파일 <small>src/assets/items/</small></label><input id="k-icon" class="mono" placeholder="hexa_core_skill.webp" data-asset="itemIcon"></div>
-    <label class="check"><input id="k-default" type="checkbox"> 기본 종류</label>
-    <button id="k-add" class="btn" type="button">종류 추가</button>
-  </div></div>
-</section>
-
-<section class="card">
-  <header><h2>이름 표</h2><p>기본 종류가 아닌 코어만 적는다. 이름은 앞뒤 공백을 걷어 적는다</p></header>
-  <div class="body"><div class="row">
-    <div class="field"><label for="n-name">코어 이름</label><input id="n-name" placeholder="레이지 익스플로젼"></div>
-    <div class="field w-md"><label for="n-kind">종류</label><select id="n-kind"></select></div>
-    <button id="n-add" class="btn" type="button">이름 추가</button>
-  </div></div>
-  <div class="table"><table><thead><tr><th>코어 이름</th><th>종류</th><th></th></tr></thead><tbody id="names"></tbody></table></div>
-</section>
-
-<section class="card">
-  <header><h2>직업별 코어</h2><p>직업 안 차례가 hexamatrix 응답의 차례다. 그림은 그림 화면의 스킬(skills/)에 먼저 올린다</p></header>
-  <div class="body"><div class="row">
-    <div class="field w-md"><label for="j-filter">직업</label><select id="j-filter"></select></div>
-  </div><div class="row">
-    <div class="field"><label for="j-job">직업 <small>character_class</small></label><input id="j-job" list="j-jobs" placeholder="아크메이지(불,독)"><datalist id="j-jobs"></datalist></div>
-    <div class="field"><label for="j-name">코어 이름</label><input id="j-name" placeholder="인페르날 웨이브"></div>
-    <div class="field"><label for="j-api">API 타입</label><input id="j-api" list="api-types" placeholder="스킬 코어"><datalist id="api-types"></datalist></div>
-    <div class="field"><label for="j-icon">그림 파일 <small>src/assets/skills/</small></label><input id="j-icon" class="mono" placeholder="KFPDKDPEMA.webp" data-asset="skillIcon"></div>
-    <button id="j-add" class="btn" type="button">코어 추가</button>
-  </div></div>
-  <div class="table"><table><thead><tr><th>#</th><th>코어 이름</th><th>API 타입</th><th>그림 파일</th><th></th></tr></thead><tbody id="cores"></tbody></table></div>
-</section>
-
-<section class="card">
-  <header><h2>헥사 스탯</h2><p>활성화 비용을 모르면 비운다. 앱이 활성화 체크를 막는다</p></header>
-  <div class="table"><table><thead><tr><th>key</th><th>이름</th><th class="num">활성화 조각</th><th></th></tr></thead><tbody id="stats"></tbody></table></div>
-  <div class="body"><div class="row">
-    <div class="field"><label for="s-key">key</label><input id="s-key" class="mono" placeholder="hexa_stat_4"></div>
-    <div class="field"><label for="s-name">이름</label><input id="s-name" placeholder="헥사 스탯 Ⅳ"></div>
-    <div class="field w-sm"><label for="s-act">활성화 조각</label><input id="s-act" type="number" min="0"></div>
-    <button id="s-add" class="btn" type="button">스탯 추가</button>
-  </div></div>
-</section>
+${body}
 ${ASSET_PICKER}
 <script>
-  var state = { data: null, openKind: null, editingCore: null, editingStat: null, job: null };
-  function numOrNull(v) { v = (v || '').trim(); return v === '' ? null : Number(v); }
-  function costsOf(kind) { return state.data.levelCosts.filter(function (c) { return c.kind === kind; }); }
-  function v(id) { return document.getElementById(id).value.trim(); }
-  function after(r, okText, failText) { show(r.ok ? okText : fail(failText, r), !r.ok); return r.ok; }
+${COMMON_JS}
+${script}
+  load();
+</script>`,
+  )
+}
 
-  function kindRow(k, tbody) {
-    var isOpen = state.openKind === k.key; var tr = el('tr', undefined, isOpen ? 'open' : '');
-    cell(tr, k.key, 'mono'); cell(tr, k.name); cell(tr, k.apiType); cell(tr, k.isDefault ? span('기본', 'tag accent') : '');
-    cell(tr, k.maxLevel, 'num'); cell(tr, k.iconFile, 'mono');
-    var have = costsOf(k.key).length; cell(tr, have === k.maxLevel ? String(have) : span(have + ' / ' + k.maxLevel, 'tag'), 'num');
-    var toggle = button(isOpen ? '닫기' : '수정', 'btn ghost sm');
-    toggle.addEventListener('click', function () { state.openKind = isOpen ? null : k.key; render(); });
-    cell(tr, toggle, 'act'); tbody.appendChild(tr);
-    if (isOpen) tbody.appendChild(kindEditor(k));
-  }
+/**
+ * 직업마다의 코어. 왼쪽에서 직업을 고르면 그 직업의 코어가 선다. 그림 · 이름 · 종류는 칸에서 바로 고친다.
+ *
+ * 코어는 종류를 직접 가리킨다. 차례는 같은 직업 · 같은 종류 안의 차례이고, 앱이 전직업의 코어를 섞어 종류 차례로 다시 늘어놓는다.
+ * 모든 직업이 쓰는 코어는 전직업에 둔다.
+ */
+export const HEXA_MATRIX_HTML = page(
+  '/hexa-matrix',
+  '<button id="add-job" class="btn ghost sm" type="button">직업 추가</button>',
+  `<div class="split"><div class="picklist-wrap"><input id="filter" class="on-bg" placeholder="직업 찾기"><nav class="picklist" id="list" aria-label="직업"></nav></div><section class="panel" id="detail"></section></div>
+<style>
+  .picklist-wrap { display: grid; gap: 8px; position: sticky; top: 16px }
+  .picklist-wrap .picklist { position: static; max-height: calc(100vh - 160px) }
+</style>`,
+  `
+  var current = null;
+  async function move(c, direction) { var r = await call('POST', '/hexa-matrix/cores/' + c.id + '/move', { direction: direction }); if (!r.ok) show(fail('못 옮겼다', r), true); load(); }
+  function typeChoices() { return D.hexaCoreTypes.map(function (t) { return [t.key, t.name]; }); }
 
-  function kindEditor(k) {
-    var tr = el('tr', undefined, 'expand'); var td = document.createElement('td'); td.colSpan = 8;
-    var box = el('div', undefined, 'editor'); box.appendChild(el('h3', k.name + ' 의 칸과 비용'));
-    var name = input('text'); name.value = k.name; var api = input('text'); api.value = k.apiType;
-    var max = input('number'); max.min = '1'; max.value = k.maxLevel; var icon = input('text', 'mono'); icon.value = k.iconFile;
-    var def = input('checkbox'); def.checked = k.isDefault; var defLabel = el('label', undefined, 'check'); defLabel.appendChild(def); defLabel.appendChild(document.createTextNode(' 기본 종류'));
-    var saveMeta = button('종류 저장', 'btn ghost sm');
-    saveMeta.addEventListener('click', async function () {
-      var r = await call('PUT', '/admin/hexa-matrix/kinds/' + k.key, { name: name.value.trim(), apiType: api.value.trim(), isDefault: def.checked, maxLevel: Number(max.value), iconFile: icon.value.trim() });
-      after(r, k.key + ' 를 적었다', '못 적었다'); load();
-    });
-    var meta = el('div', undefined, 'row'); meta.appendChild(field('이름', undefined, name)); meta.appendChild(field('API 타입', undefined, api)); meta.appendChild(field('만렙', '비용 줄 아래로는 못 내린다', max)); meta.appendChild(field('그림 파일', undefined, inline(icon, assetPickButton(icon, 'itemIcon')))); meta.appendChild(defLabel); meta.appendChild(saveMeta); box.appendChild(meta);
-
-    var current = {}; costsOf(k.key).forEach(function (c) { current[c.level] = c; });
-    var inputs = []; var tbody = el('tbody');
-    for (var level = 0; level < k.maxLevel; level++) {
-      var row = el('tr'); var c = current[level];
-      cell(row, 'Lv.' + level + ' → ' + (level + 1), 'mono');
-      var frag = input('number'); frag.min = '0'; frag.value = c ? c.fragments : '';
-      var sol = input('number'); sol.min = '0'; sol.value = c ? c.solErda : '';
-      cell(row, frag); cell(row, sol); inputs.push({ level: level, frag: frag, sol: sol }); tbody.appendChild(row);
-    }
-    box.appendChild(mini(['레벨', '조각', '솔 에르다'], tbody));
-    var saveCosts = button('비용 전부 저장', 'btn sm');
-    saveCosts.addEventListener('click', async function () {
-      var costs = inputs.map(function (i) { return { level: i.level, fragments: numOrNull(i.frag.value), solErda: numOrNull(i.sol.value) }; });
-      if (costs.some(function (c) { return c.fragments === null || c.solErda === null; })) { show('빈 칸이 있다. 레벨 전부를 적는다', true); return; }
-      var r = await call('PUT', '/admin/hexa-matrix/kinds/' + k.key + '/costs', { costs: costs });
-      after(r, k.key + ' 의 비용 ' + costs.length + '줄을 적었다', '못 적었다'); load();
-    });
-    box.appendChild(saveCosts);
-    box.appendChild(el('p', '만렙을 바꾸면 먼저 종류를 저장하고 비용 칸을 다시 연다. 레벨이 빠지거나 겹치면 서버가 거절한다.', 'hint'));
-    td.appendChild(box); tr.appendChild(td); return tr;
-  }
-
-  function nameRow(n, tbody) {
-    var tr = el('tr'); cell(tr, n.name); var kind = state.data.kinds.filter(function (k) { return k.key === n.kind; })[0];
-    cell(tr, kind ? kind.name : n.kind);
-    var del = button('지우기', 'btn danger sm');
-    del.addEventListener('click', async function () {
-      if (!window.confirm(n.name + ' 를 이름 표에서 지운다. 그 코어는 API 타입의 기본 종류가 된다.')) return;
-      var r = await call('DELETE', '/admin/hexa-matrix/names/' + n.id); after(r, '지웠다', '못 지웠다'); load();
-    });
-    cell(tr, del, 'act'); tbody.appendChild(tr);
-  }
-
-  function coreRow(c, i, count, tbody) {
-    var editing = state.editingCore === c.id; var tr = el('tr', undefined, editing ? 'open' : '');
-    cell(tr, i + 1, 'n');
-    if (!editing) {
-      cell(tr, c.name); cell(tr, c.apiType); cell(tr, c.iconFile, 'mono');
-      var up = button('↑', 'btn ghost sm'), down = button('↓', 'btn ghost sm'), edit = button('수정', 'btn ghost sm'), del = button('지우기', 'btn danger sm');
-      up.disabled = i === 0; down.disabled = i === count - 1;
-      up.addEventListener('click', function () { moveCore(c, 'up'); });
-      down.addEventListener('click', function () { moveCore(c, 'down'); });
-      edit.addEventListener('click', function () { state.editingCore = c.id; render(); });
-      del.addEventListener('click', async function () {
-        if (!window.confirm(c.job + ' 의 ' + c.name + ' 를 지운다.')) return;
-        var r = await call('DELETE', '/admin/hexa-matrix/job-cores/' + c.id); after(r, '지웠다', '못 지웠다'); load();
+  function renderDetail(j) {
+    var box = document.getElementById('detail'); box.innerHTML = '';
+    if (!j) { box.appendChild(el('p', '직업이 없다', 'dim')); return; }
+    var head = el('div', undefined, 'panel-head');
+    var name = textCell(batch, '직업 이름', j.name, function () { return call('PUT', '/hexa-matrix/jobs/' + j.id, { name: name.value() }); });
+    var w = el('span', '직업 이름 ', 'rule'); w.appendChild(name.input); head.appendChild(w);
+    head.appendChild(el('p', j.isAllJobs ? '모든 직업이 함께 쓰는 코어' : '넥슨 character_class 이름'));
+    head.appendChild(span('', 'grow'));
+    var add = button('코어 추가', 'btn ghost sm'); add.addEventListener('click', function () { addCore(j); }); head.appendChild(add);
+    box.appendChild(head);
+    var cores = D.hexaCores.filter(function (c) { return c.jobId === j.id; });
+    var tb = el('tbody');
+    D.hexaCoreTypes.forEach(function (t) {
+      var mine = cores.filter(function (c) { return c.typeId === t.id; });
+      if (mine.length === 0) return;
+      var g = el('tr', undefined, 'group'); var gd = document.createElement('td'); gd.colSpan = 5; gd.textContent = t.name + ' ' + mine.length; g.appendChild(gd); tb.appendChild(g);
+      mine.forEach(function (c, i) {
+        var tr = el('tr'); cell(tr, i + 1, 'n'); var nm, type, icon;
+        var send = function () { return call('PUT', '/hexa-matrix/cores/' + c.id, { name: nm.value(), typeKey: type.value(), iconAssetId: icon.value() }); };
+        icon = assetCell(batch, c.name, c.iconAssetId, send, { categories: ['skill'], uploadCategory: 'skill', lookup: lookup, compact: true });
+        nm = textCell(batch, c.name, c.name, send, 'w-long'); type = selectCell(batch, c.name, t.key, send, typeChoices());
+        cell(tr, icon.input); cell(tr, nm.input); cell(tr, type.input);
+        var up = button('↑', 'btn ghost sm'), down = button('↓', 'btn ghost sm'), rm = button('지우기', 'btn danger sm');
+        up.addEventListener('click', function () { move(c, 'up'); }); down.addEventListener('click', function () { move(c, 'down'); });
+        rm.addEventListener('click', async function () { if (!window.confirm(c.name + ' 코어를 지운다.')) return; var r = await call('DELETE', '/hexa-matrix/cores/' + c.id); show(r.ok ? '지웠다' : fail('못 지웠다', r), !r.ok); load(); });
+        var act = inline(up, down, rm); act.className = 'inline row-act'; cell(tr, act, 'act');
+        tb.appendChild(tr);
       });
-      cell(tr, inline(up, down, edit, del), 'act'); tbody.appendChild(tr); return;
-    }
-    var name = input('text'); name.value = c.name; var api = input('text'); api.value = c.apiType; api.setAttribute('list', 'api-types');
-    var icon = input('text', 'mono'); icon.value = c.iconFile;
-    cell(tr, name); cell(tr, api); cell(tr, inline(icon, assetPickButton(icon, 'skillIcon')));
-    var save = button('저장', 'btn sm'), close = button('닫기', 'btn ghost sm');
-    save.addEventListener('click', async function () {
-      var r = await call('PUT', '/admin/hexa-matrix/job-cores/' + c.id, { name: name.value.trim(), apiType: api.value.trim(), iconFile: icon.value.trim() });
-      if (after(r, c.name + ' 를 적었다', '못 적었다')) state.editingCore = null; load();
     });
-    close.addEventListener('click', function () { state.editingCore = null; render(); });
-    cell(tr, inline(save, close), 'act'); tbody.appendChild(tr);
+    if (cores.length === 0) { var e = el('tr'); var td = cell(e, '코어가 없다', 'empty'); td.colSpan = 5; tb.appendChild(e); }
+    var t = el('table', undefined, 'sheet'); t.appendChild(tb); box.appendChild(t);
+    var foot = el('div', undefined, 'panel-head'); foot.style.marginTop = '10px';
+    foot.appendChild(el('p', cores.length + '코어 · 차례는 같은 종류 안에서 hexamatrix 응답의 차례다. 그림은 스킬 분류의 그림이다.')); box.appendChild(foot);
   }
 
-  async function moveCore(c, direction) {
-    var r = await call('POST', '/admin/hexa-matrix/job-cores/' + c.id + '/move', { direction: direction });
-    if (!r.ok) show(fail('못 옮겼다', r), true); load();
-  }
-
-  function statRow(s, tbody) {
-    var editing = state.editingStat === s.key; var tr = el('tr', undefined, editing ? 'open' : '');
-    cell(tr, s.key, 'mono');
-    if (!editing) {
-      cell(tr, s.name); cell(tr, s.activationFragments === null ? span('모름', 'tag') : meso(s.activationFragments), 'num');
-      var edit = button('수정', 'btn ghost sm'); edit.addEventListener('click', function () { state.editingStat = s.key; render(); });
-      cell(tr, edit, 'act'); tbody.appendChild(tr); return;
-    }
-    var name = input('text'); name.value = s.name; var act = input('number'); act.min = '0'; act.value = s.activationFragments === null ? '' : s.activationFragments;
-    cell(tr, name); cell(tr, act);
-    var save = button('저장', 'btn sm'), close = button('닫기', 'btn ghost sm');
-    save.addEventListener('click', async function () {
-      var r = await call('PUT', '/admin/hexa-matrix/stats/' + s.key, { name: name.value.trim(), activationFragments: numOrNull(act.value) });
-      if (after(r, s.key + ' 를 적었다', '못 적었다')) state.editingStat = null; load();
+  function addCore(j) {
+    var form = el('div', undefined, 'form-body'); var name = input('text'); name.placeholder = '인페르날 웨이브'; var type = select(typeChoices());
+    var icon = { id: null }; var iconText = span('고르지 않았다', 'mono dim'); var pick = button('고르기', 'btn ghost sm');
+    pick.addEventListener('click', function () { openAssetPicker({ categories: ['skill'], uploadCategory: 'skill', current: icon.id, onPick: function (f) { icon.id = f ? f.id : null; iconText.textContent = f ? f.fileName + '.' + f.extension : '고르지 않았다'; } }); });
+    form.appendChild(field('코어 이름', '넥슨 응답의 이름 그대로', name)); form.appendChild(field('종류', undefined, type)); form.appendChild(field('그림', '스킬 분류의 그림', inline(iconText, pick)));
+    var go = button('코어 추가', 'btn'); form.appendChild(go); var d = openForm(j.name + ' 코어 추가', form);
+    go.addEventListener('click', async function () {
+      var r = await call('POST', '/hexa-matrix/cores', { jobId: j.id, name: name.value.trim(), typeKey: type.value, iconAssetId: icon.id });
+      show(r.ok ? name.value.trim() + ' 를 더했다' : fail('더하지 못했다', r), !r.ok); if (r.ok) { d.close(); load(); }
     });
-    close.addEventListener('click', function () { state.editingStat = null; render(); });
-    cell(tr, inline(save, close), 'act'); tbody.appendChild(tr);
-  }
-
-  function empty(tbody, cols) { var tr = el('tr'); var td = cell(tr, '없다', 'empty'); td.colSpan = cols; tbody.appendChild(tr); }
-
-  function jobsOf() { var seen = {}; var jobs = []; state.data.jobCores.forEach(function (c) { if (!seen[c.job]) { seen[c.job] = true; jobs.push(c.job); } }); return jobs; }
-
-  function fillSelect(sel, options, keep) {
-    sel.innerHTML = ''; options.forEach(function (o) { var opt = document.createElement('option'); opt.value = o[0]; opt.textContent = o[1]; sel.appendChild(opt); });
-    if (keep && options.some(function (o) { return o[0] === keep; })) sel.value = keep;
   }
 
   function render() {
-    var d = state.data;
-    var kinds = document.getElementById('kinds'); kinds.innerHTML = '';
-    d.kinds.forEach(function (k) { kindRow(k, kinds); }); if (d.kinds.length === 0) empty(kinds, 8);
-    var names = document.getElementById('names'); names.innerHTML = '';
-    d.nameKinds.forEach(function (n) { nameRow(n, names); }); if (d.nameKinds.length === 0) empty(names, 3);
-    var stats = document.getElementById('stats'); stats.innerHTML = '';
-    d.stats.forEach(function (s) { statRow(s, stats); }); if (d.stats.length === 0) empty(stats, 4);
-
-    fillSelect(document.getElementById('n-kind'), d.kinds.filter(function (k) { return !k.isDefault; }).map(function (k) { return [k.key, k.name + ' (' + k.apiType + ')']; }), document.getElementById('n-kind').value);
-    var jobs = jobsOf(); if (state.job === null || jobs.indexOf(state.job) === -1) state.job = jobs[0] || null;
-    fillSelect(document.getElementById('j-filter'), jobs.map(function (j) { return [j, j]; }), state.job);
-    var list = document.getElementById('j-jobs'); list.innerHTML = ''; jobs.forEach(function (j) { var o = document.createElement('option'); o.value = j; list.appendChild(o); });
-    var apis = document.getElementById('api-types'); apis.innerHTML = '';
-    d.kinds.map(function (k) { return k.apiType; }).filter(function (a, i, all) { return all.indexOf(a) === i; }).forEach(function (a) { var o = document.createElement('option'); o.value = a; apis.appendChild(o); });
-    var cores = document.getElementById('cores'); cores.innerHTML = '';
-    var mine = d.jobCores.filter(function (c) { return c.job === state.job; });
-    mine.forEach(function (c, i) { coreRow(c, i, mine.length, cores); }); if (mine.length === 0) empty(cores, 5);
+    batch.clear();
+    if (current === null) current = hashKey();
+    if (!D.jobs.some(function (j) { return j.id === current; })) current = D.jobs.length ? D.jobs[0].id : null;
+    var q = document.getElementById('filter').value.trim();
+    var jobs = D.jobs.filter(function (j) { return !q || j.name.indexOf(q) >= 0 || j.id === current; });
+    pickList(document.getElementById('list'), jobs.map(function (j) { return { key: j.id, title: j.name, meta: String(D.hexaCores.filter(function (c) { return c.jobId === j.id; }).length) }; }), current, function (k) { if (!discardOk(batch)) return; current = k; setHashKey(k); render(); });
+    renderDetail(D.jobs.filter(function (j) { return j.id === current; })[0]);
   }
+  document.getElementById('filter').addEventListener('input', function () {
+    var q = this.value.trim();
+    pickList(document.getElementById('list'), D.jobs.filter(function (j) { return !q || j.name.indexOf(q) >= 0; }).map(function (j) { return { key: j.id, title: j.name, meta: String(D.hexaCores.filter(function (c) { return c.jobId === j.id; }).length) }; }), current, function (k) { if (!discardOk(batch)) return; current = k; setHashKey(k); render(); });
+  });
+  document.getElementById('add-job').addEventListener('click', function () {
+    var form = el('div', undefined, 'form-body'); var name = input('text'); name.placeholder = '아크메이지(불,독)';
+    form.appendChild(field('직업 이름', '넥슨 character_class 그대로', name)); var go = button('직업 추가', 'btn'); form.appendChild(go); var d = openForm('직업 추가', form);
+    go.addEventListener('click', async function () {
+      var r = await call('POST', '/hexa-matrix/jobs', { name: name.value.trim() });
+      show(r.ok ? name.value.trim() + ' 를 더했다' : fail('더하지 못했다', r), !r.ok); if (r.ok) { d.close(); if (r.json && r.json.id) { current = r.json.id; setHashKey(current); } load(); }
+    });
+  });
+`,
+)
 
-  document.getElementById('j-filter').addEventListener('change', function (e) { state.job = e.target.value; state.editingCore = null; render(); });
-
-  document.getElementById('k-add').addEventListener('click', async function () {
-    var body = { key: v('k-key'), name: v('k-name'), apiType: v('k-api'), isDefault: document.getElementById('k-default').checked, maxLevel: Number(v('k-max')), iconFile: v('k-icon') };
-    var r = await call('POST', '/admin/hexa-matrix/kinds', body);
-    if (after(r, body.key + ' 를 더했다. 수정에서 레벨 전부의 비용을 넣는다', '더하지 못했다')) ['k-key', 'k-name', 'k-api', 'k-icon'].forEach(function (id) { document.getElementById(id).value = ''; });
-    load();
-  });
-  document.getElementById('n-add').addEventListener('click', async function () {
-    var body = { name: v('n-name'), kind: v('n-kind') };
-    var r = await call('POST', '/admin/hexa-matrix/names', body);
-    if (after(r, body.name + ' 를 더했다', '더하지 못했다')) document.getElementById('n-name').value = '';
-    load();
-  });
-  document.getElementById('j-add').addEventListener('click', async function () {
-    var body = { job: v('j-job'), name: v('j-name'), apiType: v('j-api'), iconFile: v('j-icon') };
-    var r = await call('POST', '/admin/hexa-matrix/job-cores', body);
-    if (after(r, body.job + ' 에 ' + body.name + ' 를 더했다', '더하지 못했다')) { state.job = body.job; ['j-name', 'j-icon'].forEach(function (id) { document.getElementById(id).value = ''; }); }
-    load();
-  });
-  document.getElementById('s-add').addEventListener('click', async function () {
-    var body = { key: v('s-key'), name: v('s-name'), activationFragments: numOrNull(v('s-act')) };
-    var r = await call('POST', '/admin/hexa-matrix/stats', body);
-    if (after(r, body.key + ' 를 더했다', '더하지 못했다')) ['s-key', 's-name', 's-act'].forEach(function (id) { document.getElementById(id).value = ''; });
-    load();
-  });
-
-  async function load() {
-    var r = await call('GET', '/admin/hexa-matrix/rows');
-    if (!r.ok) { show('못 읽었다 ' + r.status, true); return; }
-    state.data = r.json;
-    document.getElementById('stat-kinds').textContent = r.json.kinds.length;
-    document.getElementById('stat-names').textContent = r.json.nameKinds.length;
-    document.getElementById('stat-jobs').textContent = jobsOf().length;
-    document.getElementById('stat-cores').textContent = r.json.jobCores.length;
-    document.getElementById('stat-updated').textContent = r.json.updatedAt ? when(r.json.updatedAt) : '없음';
-    render();
+/** 코어 종류와 헥사 스탯. 종류는 넥슨 타입마다 기본이 하나이고, 표에 없는 코어를 넥슨 타입으로 맞출 때 쓴다. */
+export const HEXA_TYPES_HTML = page(
+  '/hexa-matrix/types',
+  '<button id="add-type" class="btn ghost sm" type="button">종류 추가</button><button id="add-stat" class="btn ghost sm" type="button">스탯 추가</button>',
+  `<section class="panel">
+  <table class="sheet"><thead><tr><th>key</th><th>그림</th><th>이름</th><th>넥슨 타입</th><th>기본</th><th class="num">만렙</th></tr></thead><tbody id="types"></tbody></table>
+  <div class="panel-head" style="margin-top:10px"><p>기본 종류는 넥슨 타입마다 하나다. 표에 없는 코어가 오면 넥슨 타입의 기본 종류로 센다. 만렙을 바꾸면 레벨 비용도 그 레벨까지 다시 적는다.</p></div>
+</section>
+<section class="panel">
+  <table class="sheet"><thead><tr><th>헥사 스탯 key</th><th>이름</th><th class="num">활성화 조각</th></tr></thead><tbody id="stats"></tbody></table>
+  <div class="panel-head" style="margin-top:10px"><p>활성화 조각을 모르면 비운다. 앱이 활성화 체크를 막는다.</p></div>
+</section>`,
+  `
+  function render() {
+    batch.clear();
+    var tb = document.getElementById('types'); tb.innerHTML = '';
+    D.hexaCoreTypes.forEach(function (t) {
+      var tr = el('tr'); cell(tr, t.key, 'label'); var icon, name, api, def, max;
+      var send = function () { return call('PUT', '/hexa-matrix/types/' + t.key, { name: name.value(), apiType: api.value(), isDefault: def.value(), maxLevel: max.value(), iconAssetId: icon.value() }); };
+      icon = assetCell(batch, t.key, t.iconAssetId, send, { categories: ['item', 'item_ring'], uploadCategory: 'item', lookup: lookup, compact: true });
+      name = textCell(batch, t.key, t.name, send, 'w-name'); api = textCell(batch, t.key, t.apiType, send, 'w-name'); def = checkCell(batch, t.key, t.isDefault, send, '기본'); max = numCell(batch, t.key, t.maxLevel, send, 'short');
+      cell(tr, icon.input); cell(tr, name.input); cell(tr, api.input); cell(tr, def.input); cell(tr, max.input, 'num');
+      tb.appendChild(tr);
+    });
+    var sb = document.getElementById('stats'); sb.innerHTML = '';
+    D.hexaStats.forEach(function (s) {
+      var tr = el('tr'); cell(tr, s.key, 'label'); var name, act;
+      var send = function () { return call('PUT', '/hexa-matrix/stats/' + s.key, { name: name.value(), activationFragmentQuantity: act.value() }); };
+      name = textCell(batch, s.key, s.name, send, 'w-name'); act = numCell(batch, s.key, s.activationFragmentQuantity, send, 'short'); act.input.placeholder = '모름';
+      cell(tr, name.input); cell(tr, act.input, 'num'); sb.appendChild(tr);
+    });
   }
-  load();
-  attachAssetPickers();
-</script>`,
+  document.getElementById('add-type').addEventListener('click', function () {
+    var form = el('div', undefined, 'form-body'); var grid = el('div', undefined, 'grid2');
+    var key = input('text', 'mono'); key.placeholder = 'skill_3rd'; var name = input('text'); var api = input('text'); api.placeholder = '스킬 코어'; var max = input('number'); max.value = '30'; var def = input('checkbox');
+    var icon = { id: null }; var iconText = span('고르지 않았다', 'mono dim'); var pick = button('고르기', 'btn ghost sm');
+    pick.addEventListener('click', function () { openAssetPicker({ categories: ['item', 'item_ring'], uploadCategory: 'item', current: icon.id, onPick: function (f) { icon.id = f ? f.id : null; iconText.textContent = f ? f.fileName + '.' + f.extension : '고르지 않았다'; } }); });
+    var defLabel = el('label', undefined, 'check'); defLabel.appendChild(def); defLabel.appendChild(document.createTextNode('기본 종류'));
+    grid.appendChild(field('key', undefined, key)); grid.appendChild(field('이름', undefined, name)); grid.appendChild(field('넥슨 타입', 'hexa_core_type', api)); grid.appendChild(field('만렙', undefined, max));
+    grid.appendChild(field('그림', '아이템 분류의 그림', inline(iconText, pick))); grid.appendChild(defLabel);
+    form.appendChild(grid); form.appendChild(el('p', '더한 뒤 레벨 비용 화면에서 레벨 전부의 비용을 적는다.', 'hint'));
+    var go = button('종류 추가', 'btn'); form.appendChild(go); var d = openForm('종류 추가', form); d.classList.add('mid');
+    go.addEventListener('click', async function () {
+      var r = await call('POST', '/hexa-matrix/types', { key: key.value.trim(), name: name.value.trim(), apiType: api.value.trim(), isDefault: def.checked, maxLevel: Number(max.value), iconAssetId: icon.id });
+      show(r.ok ? key.value.trim() + ' 를 더했다' : fail('더하지 못했다', r), !r.ok); if (r.ok) { d.close(); load(); }
+    });
+  });
+  document.getElementById('add-stat').addEventListener('click', function () {
+    var form = el('div', undefined, 'form-body'); var key = input('text', 'mono'); key.placeholder = 'hexa_stat_4'; var name = input('text'); var act = input('number'); act.min = '0';
+    form.appendChild(field('key', undefined, key)); form.appendChild(field('이름', undefined, name)); form.appendChild(field('활성화 조각', '모르면 비운다', act));
+    var go = button('스탯 추가', 'btn'); form.appendChild(go); var d = openForm('스탯 추가', form);
+    go.addEventListener('click', async function () {
+      var r = await call('POST', '/hexa-matrix/stats', { key: key.value.trim(), name: name.value.trim(), activationFragmentQuantity: act.value.trim() === '' ? null : Number(act.value) });
+      show(r.ok ? key.value.trim() + ' 를 더했다' : fail('더하지 못했다', r), !r.ok); if (r.ok) { d.close(); load(); }
+    });
+  });
+`,
+)
+
+/**
+ * 코어 종류마다 Lv.n → n+1 의 솔 에르다 조각과 솔 에르다. 위에서 종류를 고르고, 레벨을 두 단으로 나눠 한 화면에 세운다.
+ * 비용은 기간 줄 없이 레벨 전부를 한 번에 갈아 끼운다. 빈 레벨이 있으면 앱의 구간 합이 틀려서다.
+ */
+export const HEXA_COSTS_HTML = page(
+  '/hexa-matrix/costs',
+  '',
+  `<section class="panel">
+  <div class="panel-head" id="types"></div>
+  <div class="cost-cols" id="cols"></div>
+  <div class="panel-head" style="margin-top:10px"><p>저장하면 그 종류의 레벨 전부가 한 번에 바뀐다. 0 부터 만렙 - 1 까지 빈 칸이 없어야 한다.</p></div>
+</section>
+<style>
+  .cost-cols { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 28px }
+  .cost-cols .num-in { width: 96px }
+</style>`,
+  `
+  var current = null;
+  function render() {
+    batch.clear();
+    if (current === null) current = hashKey();
+    if (!D.hexaCoreTypes.some(function (t) { return t.key === current; })) current = D.hexaCoreTypes.length ? D.hexaCoreTypes[0].key : null;
+    var head = document.getElementById('types'); head.innerHTML = '';
+    head.appendChild(segButtons(D.hexaCoreTypes.map(function (t) { return [t.key, t.name]; }), current, function (k) { if (!discardOk(batch)) return; current = k; setHashKey(k); render(); }));
+    var t = D.hexaCoreTypes.filter(function (x) { return x.key === current; })[0]; var cols = document.getElementById('cols'); cols.innerHTML = '';
+    if (!t) return;
+    head.appendChild(el('p', '만렙 ' + t.maxLevel));
+    var cells = [];
+    var send = function () { return call('PUT', '/hexa-matrix/types/' + t.key + '/costs', { costs: cells.map(function (x) { return { fromLevel: x.fromLevel, fragmentQuantity: x.fragment.value(), solErdaQuantity: x.erda.value() }; }) }); };
+    for (var lv = 0; lv < t.maxLevel; lv++) {
+      var c = D.hexaCoreLevelCosts.filter(function (x) { return x.typeId === t.id && x.fromLevel === lv; })[0];
+      var f = numCell(batch, t.name + ' 비용', c ? c.fragmentQuantity : null, send); var e = numCell(batch, t.name + ' 비용', c ? c.solErdaQuantity : null, send);
+      f.input.placeholder = '없음'; e.input.placeholder = '없음'; cells.push({ fromLevel: lv, fragment: f, erda: e });
+    }
+    var half = Math.ceil(cells.length / 2);
+    [cells.slice(0, half), cells.slice(half)].forEach(function (part) {
+      var tbl = el('table', undefined, 'sheet'); var thead = el('thead'); var hr = el('tr'); hr.appendChild(el('th', '레벨')); hr.appendChild(el('th', '솔 에르다 조각', 'num')); hr.appendChild(el('th', '솔 에르다', 'num')); thead.appendChild(hr); tbl.appendChild(thead);
+      var tb = el('tbody'); part.forEach(function (x) { var tr = el('tr'); cell(tr, 'Lv.' + x.fromLevel + ' → ' + (x.fromLevel + 1), 'label'); cell(tr, x.fragment.input, 'num'); cell(tr, x.erda.input, 'num'); tb.appendChild(tr); });
+      tbl.appendChild(tb); cols.appendChild(tbl);
+    });
+  }
+`,
 )

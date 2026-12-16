@@ -6,7 +6,7 @@ import { drizzle, type NodePgDatabase } from 'drizzle-orm/node-postgres'
 import { migrate } from 'drizzle-orm/node-postgres/migrator'
 import { Pool } from 'pg'
 
-import { migrationFoldersUpTo } from './migration-folders'
+import { MIGRATION_HOOK_TIMEOUT_MS, migrationFoldersUpTo } from './migration-folders'
 import { describeDb, TEST_DATABASE_URL } from './test-db'
 
 const BEFORE = '0032_item_names_kms'
@@ -30,13 +30,15 @@ describeDb('0033 그림 이름 칸과 안 쓰는 그림 하나', () => {
     const url = new URL(TEST_DATABASE_URL ?? '')
     url.pathname = `/${name}`
     pool = new Pool({ connectionString: url.toString() })
+    // DB 를 지울 때 남은 연결이 끊기며 내는 오류다. 처리기가 없으면 다음 테스트의 실패로 올라온다.
+    pool.on('error', () => undefined)
     db = drizzle(pool)
     await migrate(db, { migrationsFolder: folders[BEFORE] })
-  })
+  }, MIGRATION_HOOK_TIMEOUT_MS)
   afterEach(async () => {
     await pool.end()
     await admin.query(`DROP DATABASE ${name} WITH (FORCE)`)
-  })
+  }, MIGRATION_HOOK_TIMEOUT_MS)
   afterAll(async () => {
     cleanup()
     await admin.end()

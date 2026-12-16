@@ -1,0 +1,1 @@
+ALTER TABLE "nexon_accounts" ADD COLUMN "is_from_old_db" boolean DEFAULT false NOT NULL;

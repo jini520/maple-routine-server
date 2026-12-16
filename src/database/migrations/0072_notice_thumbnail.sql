@@ -1,0 +1,1 @@
+ALTER TABLE "notices" ADD COLUMN "thumbnail_url" text;

@@ -56,7 +56,6 @@ describeDb('NoticesRepository', () => {
       notice({
         noticeKey: 'game-1',
         blocks: [{ type: 'image', src: 'x' }],
-        sourceId: 1,
         link: 'https://g',
       }),
     )
@@ -65,7 +64,6 @@ describeDb('NoticesRepository', () => {
     expect(row).toMatchObject({
       noticeKey: 'game-1',
       kind: 'game',
-      sourceId: 1,
       link: 'https://g',
       blocks: [{ type: 'image', src: 'x' }],
     })
@@ -92,7 +90,17 @@ describeDb('NoticesRepository', () => {
       await repo.markSent(id, T0)
 
       await repo.refresh(
-        [{ noticeKey: 'game-1', title: '새 제목', link: 'https://new', publishedAt: T1 }],
+        [
+          {
+            noticeKey: 'game-1',
+            title: '새 제목',
+            link: 'https://new',
+            publishedAt: T1,
+            thumbnailUrl: null,
+            startsAt: null,
+            endsAt: null,
+          },
+        ],
         T1,
       )
 
@@ -106,6 +114,64 @@ describeDb('NoticesRepository', () => {
         }),
       )
       expect(await repo.staleDetailKeys(['game-1'], T1)).toEqual(new Set())
+    })
+
+    // 목록이 기간을 비워 보내도 썬데이 상세에서 받은 기간을 지우지 않는다. 썬데이 기록의 정렬과 알림이 그 기간에 걸린다.
+    it('refresh 는 배너 그림 주소를 고치고, 기간은 목록이 준 것만 고친다', async () => {
+      const START = new Date('2026-10-18T15:00:00Z')
+      const END = new Date('2026-10-19T14:59:00Z')
+      await repo.insert(
+        notice({
+          noticeKey: 'event-1',
+          kind: 'event',
+          startsAt: START,
+          endsAt: END,
+          fetchedAt: T0,
+        }),
+      )
+      await repo.insert(notice({ noticeKey: 'event-2', kind: 'event', fetchedAt: T0 }))
+
+      await repo.refresh(
+        [
+          {
+            noticeKey: 'event-1',
+            title: '썬데이 메이플',
+            link: 'https://n/1',
+            publishedAt: T1,
+            thumbnailUrl: 'https://img/1.png',
+            startsAt: null,
+            endsAt: null,
+          },
+          {
+            noticeKey: 'event-2',
+            title: '가을 이벤트',
+            link: 'https://n/2',
+            publishedAt: T1,
+            thumbnailUrl: 'https://img/2.png',
+            startsAt: START,
+            endsAt: END,
+          },
+        ],
+        T1,
+      )
+
+      const rows = await repo.list(['event'], 10)
+      expect(rows).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            noticeKey: 'event-1',
+            thumbnailUrl: 'https://img/1.png',
+            startsAt: START,
+            endsAt: END,
+          }),
+          expect.objectContaining({
+            noticeKey: 'event-2',
+            thumbnailUrl: 'https://img/2.png',
+            startsAt: START,
+            endsAt: END,
+          }),
+        ]),
+      )
     })
 
     it('purgeStale 은 받은 시각이 기준보다 앞선 넥슨 공지만 지우고 운영자 공지는 남긴다', async () => {
@@ -226,23 +292,27 @@ describeDb('NoticesRepository', () => {
     expect((await repo.listApp(10))[0]?.markdown).toBe('고친 **본문**')
     expect((await repo.findByKey('notice-1'))?.blocks).toEqual(edit.blocks)
 
-    expect(await repo.cancelSchedule(appId)).toBe(true)
-    expect((await repo.findAppById(appId))?.scheduledAt).toBeNull()
-    expect(await repo.cancelSchedule(appId)).toBe(false)
-
     expect(await repo.deleteApp(gameId)).toBe(false)
     expect(await repo.deleteApp(appId)).toBe(true)
     expect(await repo.findByKey('game-1')).not.toBeNull()
     expect(await repo.findByKey('notice-1')).toBeNull()
   })
 
-  it('이미 나간 예약은 취소할 수 없다', async () => {
+  // 예약한 공지가 그 시각 전에 앱에 보이면 예약한 뜻이 없다. 관리 화면은 예약한 공지도 본다.
+  it('게시 시각이 지나지 않은 공지는 앱의 목록 · 상세에서 빠지고, 지금 올리면 나온다. 관리 목록에는 늘 있다', async () => {
+    const future = new Date(Date.now() + 60 * 60 * 1000)
     const { id } = await repo.insert(
-      notice({ noticeKey: 'notice-2', kind: 'app', scheduledAt: new Date('2026-10-02T00:00:00Z') }),
+      notice({ noticeKey: 'notice-later', kind: 'app', publishedAt: future, scheduledAt: future }),
     )
-    await repo.markSent(id, new Date())
+    await repo.insert(notice({ noticeKey: 'notice-now', kind: 'app' }))
 
-    expect(await repo.cancelSchedule(id)).toBe(false)
+    expect((await repo.list(['app'], 10)).map((r) => r.noticeKey)).toEqual(['notice-now'])
+    expect(await repo.findByKey('notice-later')).toBeNull()
+    expect((await repo.listApp(10)).map((r) => r.noticeKey)).toContain('notice-later')
+
+    await repo.setPublishedAt(id, new Date(), null)
+    expect((await repo.list(['app'], 10)).map((r) => r.noticeKey)).toContain('notice-later')
+    expect((await repo.findAppById(id))?.scheduledAt).toBeNull()
   })
 
   // 알림을 보낸 날 방문자가 뛰므로 대시보드가 날짜 아래에 놓는다. 보낸 시각이 없는 공지는 알림을 안 쏜 것이다.

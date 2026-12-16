@@ -48,6 +48,10 @@ export class FriendsService {
       if (!res.writableFinished) abort.abort()
     })
     reply.hijack()
+    // 가로챈 응답은 Fastify 가 헤더를 내지 않는다. CORS 처럼 앞에서 `reply` 에 단 헤더를 옮겨 실어야 웹이 응답을 읽는다.
+    for (const [name, value] of Object.entries(reply.getHeaders())) {
+      if (value !== undefined) res.setHeader(name, value)
+    }
     res.writeHead(200, {
       'content-type': 'application/x-ndjson',
       'content-encoding': 'gzip',

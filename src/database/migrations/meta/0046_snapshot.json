@@ -1,5 +1,5 @@
 {
-  "id": "b775b1a8-ef97-4278-9271-83ceb43c2884",
+  "id": "10172cde-d82e-4e4d-9317-938469bdead7",
   "prevId": "6e4cd8fe-02bc-4fe6-a98e-d9c6e1e10a72",
   "version": "7",
   "dialect": "postgresql",
@@ -69,8 +69,21 @@
           "notNull": true,
           "default": "gen_random_uuid()"
         },
-        "path": {
-          "name": "path",
+        "category": {
+          "name": "category",
+          "type": "asset_category",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "file_name": {
+          "name": "file_name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "extension": {
+          "name": "extension",
           "type": "text",
           "primaryKey": false,
           "notNull": true
@@ -81,8 +94,8 @@
           "primaryKey": false,
           "notNull": true
         },
-        "size": {
-          "name": "size",
+        "size_bytes": {
+          "name": "size_bytes",
           "type": "integer",
           "primaryKey": false,
           "notNull": true
@@ -117,11 +130,13 @@
       "foreignKeys": {},
       "compositePrimaryKeys": {},
       "uniqueConstraints": {
-        "assets_path_unique": {
-          "name": "assets_path_unique",
+        "assets_category_file_name_extension_unique": {
+          "name": "assets_category_file_name_extension_unique",
           "nullsNotDistinct": false,
           "columns": [
-            "path"
+            "category",
+            "file_name",
+            "extension"
           ]
         }
       },
@@ -489,6 +504,13 @@
           "primaryKey": false,
           "notNull": true
         },
+        "cycle": {
+          "name": "cycle",
+          "type": "boss_cycle",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": true
+        },
         "required_level": {
           "name": "required_level",
           "type": "integer",
@@ -501,14 +523,14 @@
           "primaryKey": false,
           "notNull": false
         },
-        "from": {
-          "name": "from",
+        "valid_from": {
+          "name": "valid_from",
           "type": "text",
           "primaryKey": false,
           "notNull": false
         },
-        "until": {
-          "name": "until",
+        "valid_until": {
+          "name": "valid_until",
           "type": "text",
           "primaryKey": false,
           "notNull": false
@@ -669,16 +691,15 @@
           "primaryKey": false,
           "notNull": true
         },
-        "alias": {
-          "name": "alias",
+        "short_name": {
+          "name": "short_name",
           "type": "text",
           "primaryKey": false,
           "notNull": true
         },
-        "cycle": {
-          "name": "cycle",
-          "type": "boss_cycle",
-          "typeSchema": "public",
+        "is_season_boss": {
+          "name": "is_season_boss",
+          "type": "boolean",
           "primaryKey": false,
           "notNull": true
         },
@@ -694,14 +715,14 @@
           "primaryKey": false,
           "notNull": true
         },
-        "from": {
-          "name": "from",
+        "valid_from": {
+          "name": "valid_from",
           "type": "text",
           "primaryKey": false,
           "notNull": false
         },
-        "until": {
-          "name": "until",
+        "valid_until": {
+          "name": "valid_until",
           "type": "text",
           "primaryKey": false,
           "notNull": false
@@ -6309,12 +6330,31 @@
     }
   },
   "enums": {
+    "public.asset_category": {
+      "name": "asset_category",
+      "schema": "public",
+      "values": [
+        "skill",
+        "item",
+        "item_ring",
+        "boss",
+        "map",
+        "map_icon",
+        "world",
+        "mvp",
+        "force",
+        "character",
+        "drop_effect_screen",
+        "drop_effect_pre",
+        "drop_effect_loop",
+        "drop_effect_end"
+      ]
+    },
     "public.boss_cycle": {
       "name": "boss_cycle",
       "schema": "public",
       "values": [
         "weekly",
-        "event_weekly",
         "monthly"
       ]
     },
@@ -6500,8 +6540,7 @@
       "schema": "public",
       "values": [
         "ios",
-        "android",
-        "web"
+        "android"
       ]
     },
     "public.potential_grade": {

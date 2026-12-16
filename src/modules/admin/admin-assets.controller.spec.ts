@@ -19,6 +19,8 @@ const PNG = Buffer.concat([
   Buffer.alloc(8),
 ])
 
+const ASSET = '6f1e2b3c-4d5e-4f60-8a7b-9c0d1e2f3a4b'
+
 describe('AdminAssetsController', () => {
   let app: NestFastifyApplication
   const assets = {
@@ -58,20 +60,15 @@ describe('AdminAssetsController', () => {
       mock.mockReset()
   })
 
-  it('GET /admin/assets 는 화면, /admin/assets/rows 는 그림 · 크롭 두 칸이다', async () => {
-    const page = await app.inject({ method: 'GET', url: '/admin/assets' })
-    expect(page.statusCode).toBe(200)
-    expect(page.headers['content-type']).toContain('text/html')
-
-    assets.section.mockResolvedValue({ updatedAt: null, files: [] })
-    crops.section.mockResolvedValue({ updatedAt: null, crops: [] })
-    expect((await app.inject({ method: 'GET', url: '/admin/assets/rows' })).json()).toEqual({
-      assets: { updatedAt: null, files: [] },
-      crops: { updatedAt: null, crops: [] },
-    })
+  it('GET /images · /images/crops 는 화면이다', async () => {
+    for (const url of ['/images', '/images/crops']) {
+      const page = await app.inject({ method: 'GET', url })
+      expect(page.statusCode).toBe(200)
+      expect(page.headers['content-type']).toContain('text/html')
+    }
   })
 
-  it('PUT /admin/assets/file 은 해시 이름으로 파일을 먼저 쓰고 그다음 표에 적는다', async () => {
+  it('PUT /images/file 은 해시 이름으로 파일을 먼저 쓰고 그다음 표에 적는다', async () => {
     const order: string[] = []
     store.write.mockImplementation(() => order.push('write'))
     assets.put.mockImplementation(() => {
@@ -82,85 +79,83 @@ describe('AdminAssetsController', () => {
 
     const res = await app.inject({
       method: 'PUT',
-      url: `/admin/assets/file?path=${encodeURIComponent('bosses/bellona.webp')}`,
+      url: '/images/file?category=boss&fileName=bellona&extension=webp',
       headers: { 'content-type': 'image/webp' },
       payload: WEBP,
     })
 
+    const key = { category: 'boss', fileName: 'bellona', extension: 'webp' }
     expect(res.statusCode).toBe(200)
-    expect(res.json()).toEqual({ path: 'bosses/bellona.webp', sha256: sha, result: 'created' })
+    expect(res.json()).toEqual({ ...key, sha256: sha, result: 'created' })
     expect(store.write).toHaveBeenCalledWith(`${sha}.webp`, WEBP)
-    expect(assets.put).toHaveBeenCalledWith('bosses/bellona.webp', sha, {
-      size: WEBP.length,
+    expect(assets.put).toHaveBeenCalledWith(key, sha, {
+      sizeBytes: WEBP.length,
       width: 1000,
       height: 405,
     })
     expect(order).toEqual(['write', 'put'])
   })
 
-  it('규칙에 없는 경로 · 확장자와 다른 내용 · 그림이 아닌 본문은 400 이고 아무것도 쓰지 않는다', async () => {
-    const put = (path: string, type: string, payload: Buffer) =>
+  it('규칙에 없는 분류 · 확장자, 빠진 칸, 확장자와 다른 내용, 그림이 아닌 본문은 400 이고 아무것도 쓰지 않는다', async () => {
+    const put = (query: string, type: string, payload: Buffer) =>
       app.inject({
         method: 'PUT',
-        url: `/admin/assets/file?path=${encodeURIComponent(path)}`,
+        url: `/images/file?${query}`,
         headers: { 'content-type': type },
         payload,
       })
-    expect((await put('guide/a.webp', 'image/webp', WEBP)).statusCode).toBe(400)
-    expect((await put('bosses/bellona.webp', 'image/png', PNG)).statusCode).toBe(400)
-    expect((await put('bosses/bellona.webp', 'image/webp', Buffer.from('nope'))).statusCode).toBe(
-      400,
-    )
+    const bellona = 'category=boss&fileName=bellona&extension=webp'
+    expect(
+      (await put('category=guide&fileName=a&extension=webp', 'image/webp', WEBP)).statusCode,
+    ).toBe(400)
+    expect((await put('category=boss&fileName=bellona', 'image/webp', WEBP)).statusCode).toBe(400)
+    expect((await put(bellona, 'image/png', PNG)).statusCode).toBe(400)
+    expect((await put(bellona, 'image/webp', Buffer.from('nope'))).statusCode).toBe(400)
     expect(store.write).not.toHaveBeenCalled()
     expect(assets.put).not.toHaveBeenCalled()
   })
 
-  it('PUT /admin/image-crops 는 CSS 문법만 받고, DELETE 는 없으면 404 다', async () => {
-    const put = (body: object) =>
-      app.inject({ method: 'PUT', url: '/admin/image-crops/boss_portrait/zakum', payload: body })
-    expect((await put({ size: '100% auto', position: '50% 45%' })).statusCode).toBe(204)
-    expect(crops.put).toHaveBeenCalledWith('boss_portrait', 'zakum', {
-      size: '100% auto',
-      position: '50% 45%',
-    })
-    expect((await put({ size: 'cover', position: '50% 45%' })).statusCode).toBe(400)
-    expect((await put({ size: '100% auto', position: 'center' })).statusCode).toBe(400)
-    expect(
-      (
-        await app.inject({
-          method: 'PUT',
-          url: '/admin/image-crops/nope/zakum',
-          payload: { size: '100% auto', position: '50% 45%' },
-        })
-      ).statusCode,
-    ).toBe(400)
+  it('PUT /image-crops 는 종류 · 그림 줄 id 와 숫자 셋을 받고, 그 밖은 400 이다. DELETE 는 없으면 404 다', async () => {
+    const crop = { widthPercent: 100, positionXPercent: 50, positionYPercent: -5 }
+    const put = (url: string, body: object) => app.inject({ method: 'PUT', url, payload: body })
+    expect((await put(`/image-crops/boss_portrait/${ASSET}`, crop)).statusCode).toBe(204)
+    expect(crops.put).toHaveBeenCalledWith('boss_portrait', ASSET, crop)
+    for (const [url, body] of [
+      [`/image-crops/boss_portrait/${ASSET}`, { ...crop, widthPercent: 0 }],
+      [`/image-crops/boss_portrait/${ASSET}`, { widthPercent: '100% auto' }],
+      [`/image-crops/boss_portrait_modal/${ASSET}`, crop],
+      ['/image-crops/boss_portrait/zakum', crop],
+    ] as const) {
+      expect((await put(url, body)).statusCode).toBe(400)
+    }
+    expect(crops.put).toHaveBeenCalledTimes(1)
 
     crops.remove.mockResolvedValue(false)
     expect(
-      (await app.inject({ method: 'DELETE', url: '/admin/image-crops/boss_portrait/zakum' }))
+      (await app.inject({ method: 'DELETE', url: `/image-crops/boss_portrait/${ASSET}` }))
         .statusCode,
     ).toBe(404)
   })
 
-  it('PUT /admin/image-crops 는 크롭이 가리킬 그림이 그림 표에 없으면 400 이다', async () => {
-    crops.put.mockRejectedValue(new AssetNotFound('nope'))
+  it('PUT /image-crops 는 크롭이 가리킬 그림이 그림 표에 없으면 400 이다', async () => {
+    crops.put.mockRejectedValue(new AssetNotFound(ASSET))
     const res = await app.inject({
       method: 'PUT',
-      url: '/admin/image-crops/boss_portrait/nope',
-      payload: { size: '100% auto', position: '50% 45%' },
+      url: `/image-crops/boss_portrait/${ASSET}`,
+      payload: { widthPercent: 100, positionXPercent: 50, positionYPercent: 45 },
     })
     expect(res.statusCode).toBe(400)
-    expect(res.json()).toMatchObject({ message: '그림 표에 없는 그림이다: nope' })
+    expect(res.json()).toMatchObject({ message: `그림 표에 없는 그림이다: ${ASSET}` })
   })
 
-  it('GET /admin/assets/list 는 분류 트리 · 그림 줄 · 크롭이다', async () => {
+  it('GET /images/list 는 분류 트리 · 그림 줄 · 크롭이다', async () => {
     assets.section.mockResolvedValue({ updatedAt: '2026-11-09T00:00:00.000Z', files: [] })
     assets.adminRows.mockResolvedValue([{ id: 'a', label: '벨로나' }])
-    crops.section.mockResolvedValue({ updatedAt: null, crops: [] })
+    crops.section.mockResolvedValue({ updatedAt: null, imageCrops: [] })
     groups.tree.mockResolvedValue([
       { key: 'cash', name: '캐시', groups: [{ key: 'cash', name: '캐시' }] },
     ])
-    const body = (await app.inject({ method: 'GET', url: '/admin/assets/list' })).json<{
+    const body = (await app.inject({ method: 'GET', url: '/images/list' })).json<{
       updatedAt: string
       rows: unknown[]
       crops: unknown[]
@@ -174,11 +169,11 @@ describe('AdminAssetsController', () => {
     ])
   })
 
-  it('PUT /admin/assets/:id/name 은 이름을 적거나 비우고, 모르는 그림은 404 다', async () => {
+  it('PUT /images/:id/name 은 이름을 적거나 비우고, 모르는 그림은 404 다', async () => {
     const id = '11111111-1111-4111-8111-111111111111'
     assets.rename.mockResolvedValue(true)
     const put = (name: string | null) =>
-      app.inject({ method: 'PUT', url: `/admin/assets/${id}/name`, payload: { name } })
+      app.inject({ method: 'PUT', url: `/images/${id}/name`, payload: { name } })
     expect((await put('  벨로나 초상 ')).statusCode).toBe(204)
     expect(assets.rename).toHaveBeenLastCalledWith(id, '벨로나 초상')
     expect((await put('')).statusCode).toBe(204)
@@ -187,24 +182,18 @@ describe('AdminAssetsController', () => {
     expect((await put('x')).statusCode).toBe(404)
   })
 
-  it('DELETE /admin/assets/:id 는 쓰는 곳이 있으면 409 로 그 목록을 알리고, 모르는 그림은 404 다', async () => {
+  it('DELETE /images/:id 는 쓰는 곳이 있으면 409 로 그 목록을 알리고, 모르는 그림은 404 다', async () => {
     const id = '11111111-1111-4111-8111-111111111111'
     assets.remove.mockResolvedValue(true)
-    expect((await app.inject({ method: 'DELETE', url: `/admin/assets/${id}` })).statusCode).toBe(
-      204,
-    )
+    expect((await app.inject({ method: 'DELETE', url: `/images/${id}` })).statusCode).toBe(204)
     assets.remove.mockRejectedValue(
       new AssetInUse([{ kind: '아이템', name: '그린 펜던트', itemCategory: 'pendant' }]),
     )
-    const used = await app.inject({ method: 'DELETE', url: `/admin/assets/${id}` })
+    const used = await app.inject({ method: 'DELETE', url: `/images/${id}` })
     expect(used.statusCode).toBe(409)
     expect(used.json<{ message: string }>().message).toContain('아이템 그린 펜던트')
     assets.remove.mockResolvedValue(false)
-    expect((await app.inject({ method: 'DELETE', url: `/admin/assets/${id}` })).statusCode).toBe(
-      404,
-    )
-    expect(
-      (await app.inject({ method: 'DELETE', url: '/admin/assets/not-a-uuid' })).statusCode,
-    ).toBe(400)
+    expect((await app.inject({ method: 'DELETE', url: `/images/${id}` })).statusCode).toBe(404)
+    expect((await app.inject({ method: 'DELETE', url: '/images/not-a-uuid' })).statusCode).toBe(400)
   })
 })

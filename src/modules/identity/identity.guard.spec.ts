@@ -100,7 +100,7 @@ describe('IdentityGuard', () => {
     expect(sessions.findByHash).not.toHaveBeenCalled()
   })
 
-  // 키 해시는 1.0.14 까지의 앱만 보낸다. 1.0.15 서버가 그 앱을 받지 않는다.
+  // 키 해시는 1.0.14 까지의 앱만 보낸다. 1.1.0 서버가 그 앱을 받지 않는다.
   it('둘 다 없거나, 해시 모양이 틀리거나, 키 해시만 오면 401 이다', async () => {
     const { guard, users } = build()
     const cases: Record<string, string>[] = [

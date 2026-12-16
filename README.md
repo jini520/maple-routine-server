@@ -131,7 +131,8 @@ docker run --rm -it --env-file ~/.config/maple-routine-server/db.env postgres:16
   ```
 
   디렉터리는 `sudo install -d -o 1000 -g 1000 -m 755 /srv/maple-routine-assets` 로 만든다. 홈 디렉터리 아래에 두면 nginx(www-data)가 못 읽는다. 호스트의 ubuntu(uid 1001)가 주인이면 컨테이너가
-  못 쓴다(2026-10-15 FCM 키 사고와 같은 원인). 밤 백업에 이 디렉터리를 DB 덤프와 함께 넣는다.
+  못 쓴다(2026-10-15 FCM 키 사고와 같은 원인). 밤 백업은 아직 없다(2026-12-16 확인, 앱 저장소 `ADR-020`). 두 박스 모두 cron 과 systemd 타이머에 백업 작업이 없고,
+  DB 는 마이그레이션이 든 배포 전에 손으로 `pg_dump` 를 받는다. 박스가 회수되면 이 디렉터리도 함께 사라진다.
 
 - **OTA 는 앱 저장소의 `node scripts/publish-rn-ota.mjs` 가 올린다**(앱 저장소 `ADR-011` 결정 1 · 13). 스크립트가 맥에서 rsync 로
   `/srv/maple-routine-ota/` 에 쓰고, 서버는 `GET /v1/ota/manifest` · `GET /v1/ota/latest` 로 매니페스트만 읽어 준다. 번들과 에셋은
@@ -183,7 +184,7 @@ docker run --rm -it --env-file ~/.config/maple-routine-server/db.env postgres:16
   311MB · 372MB 가 됐고, 다시 켜니 87MB · 0MB 였다. 서버(node)는 91MB 다. `/etc/docker/daemon.json` 에 `{"live-restore": true}` 를 두면
   `sudo systemctl restart docker` 를 해도 컨테이너가 멈추지 않고 포트 전달만 2초쯤 끊긴다(2026-11-20 탐침 120번 중 502 4번). 그래서 위 배포
   명령 끝에 넣었다. 끝나면 `curl -s http://127.0.0.1:4000/healthz` 로 확인한다. 응답이 없으면 `docker compose up -d --no-build --force-recreate` 다.
-  배포 사이에는 불지 않았다(2026-11-24, 다시 켠 뒤 4일 동안 RSS 87MB 에서 46MB). Docker 는 1.0.15 서버 전환 때 새 서버를 systemd 로
+  배포 사이에는 불지 않았다(2026-11-24, 다시 켠 뒤 4일 동안 RSS 87MB 에서 46MB). Docker 는 1.1.0 서버 전환 때 새 서버를 systemd 로
   돌리면서 뺀다(2026-11-24 사용자 선택, 앱 저장소 `ADR-016` 결정 3 · #1109).
 - **점검 잠금은 맥에서 `npm run maintenance` 로 켜고 끈다**(앱 저장소 `ADR-261`). 앱 전체를 점검 화면으로 막는다. 서버의 표를 옮길
   때처럼 앱이 서버에 쓰면 안 되는 작업에만 쓴다. 재시작만 하는 배포에는 켜지 않는다.
@@ -257,7 +258,7 @@ docker run --rm -it --env-file ~/.config/maple-routine-server/db.env postgres:16
 - **게임 데이터의 그림 칸은 그림 표의 id 를 함께 낸다**(앱 저장소 `ADR-187` 결정 4). `assets` 칸의 줄은 `id` 를 들고, 그림 칸마다
   옛 글자 칸(`portraitSlug` · `iconFile` · `emblem` · `backgroundMap` 등) 옆에 `id` 칸(`portraitAssetId` · `iconAssetId` 등)이
   선다. 크롭 줄은 `assetId` 를 든다. 옛 글자 칸은 스토어 1.0.13 이 읽던 칸이고, 1.0.13 은 2026-11-20 에 잠갔다. 지금 앱은 읽지
-  않지만 관리 화면의 편집 칸이 같은 값을 읽어 이 서버에서는 지우지 않는다. 1.0.15 의 서버(develop)가 표 묶음마다 걷는다.
+  않지만 관리 화면의 편집 칸이 같은 값을 읽어 이 서버에서는 지우지 않는다. 1.1.0 의 서버(develop)가 표 묶음마다 걷는다.
 - **앱 코드가 쓰는 그림도 표에 붙어 있다**(앱 저장소 `ADR-187` 결정 8). MVP 명패는 `mvp_grades.plate_asset_id`, 컨텐츠 카드의
   지역 아이콘은 `contents.region_icon_asset_id`, 붙일 표가 없는 72장(결정석 칩 · 강화 다섯 · 메소 주머니 · 포스 · 드롭 연출
   프레임 등)은 `app_images`(key 와 그림 id)이고 게임 데이터 칸 `appImages` 로 나간다. key 는 앱 코드가 그림을 찾는 이름이다.

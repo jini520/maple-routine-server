@@ -46,7 +46,7 @@ function stampDb(initial: string): { db: Db; set: (stamp: string) => void } {
 
 const NO_PACK = { packOf: () => Promise.resolve(null) }
 /** 자르지 않고 받은 목록을 그대로 낸다 */
-const NO_CUTS = { filesOf: (files: object[]) => Promise.resolve(files) }
+const NO_CUTS = { filesOf: (files: object[]) => Promise.resolve({ files, webFiles: [] }) }
 
 function service(
   bosses: { section: jest.Mock },
@@ -191,7 +191,7 @@ describe('GameDataService', () => {
         hexaStats: [],
       },
       faqs: { updatedAt: null, sheets: [], items: [] },
-      assets: { updatedAt: null, files: [], pack: null },
+      assets: { updatedAt: null, files: [], webFiles: [], pack: null },
       imageCrops: { updatedAt: null, imageCrops: [] },
       appImages: { updatedAt: null, images: [] },
       items: { updatedAt: null, items: [], itemGroups: [], ringLevelItems: [], sameItemLinks: [] },
@@ -225,26 +225,27 @@ describe('GameDataService', () => {
     const snapshot = await service(bosses, stampDb('a').db, packs, files).snapshot()
 
     expect(packs.packOf).toHaveBeenCalledWith(files)
-    expect(snapshot.assets).toEqual({ updatedAt: null, files, pack })
+    expect(snapshot.assets).toEqual({ updatedAt: null, files, webFiles: [], pack })
   })
 
   // 앱은 assets 칸의 그림을 모두 받는다. 잘라 쓰기만 하는 원본을 실으면 자른 그림과 함께 원본까지 받는다.
   it('assets 칸의 그림 목록은 크롭과 쓰는 곳으로 자른 그림을 넣은 목록이고, 묶음도 그 목록으로 만든다', async () => {
     const files = [{ id: 'p', file: `${'a'.repeat(64)}.webp`, sizeBytes: 50_000 }]
-    const crops = [
-      {
-        type: 'boss_portrait',
-        assetId: 'p',
-        widthPercent: 120,
-        positionXPercent: 50,
-        positionYPercent: 30,
-      },
-    ]
+    const card = {
+      type: 'boss_portrait',
+      assetId: 'p',
+      widthPercent: 120,
+      positionXPercent: 50,
+      positionYPercent: 30,
+    }
+    const tileCrop = { ...card, type: 'boss_portrait_tile', widthPercent: 150 }
+    const crops = [card, tileCrop]
     const needs = new Map<string, AssetNeeds>([
       ['p', { cutTypes: ['boss_portrait'], whole: false }],
     ])
     const cut = { id: 'cut:boss_portrait:p', file: `${'c'.repeat(64)}.webp`, sizeBytes: 9_000 }
-    const cuts = { filesOf: jest.fn().mockResolvedValue([cut]) }
+    const tile = { id: 'cut:boss_portrait_tile:p', file: `${'d'.repeat(64)}.webp`, sizeBytes: 12_000 }
+    const cuts = { filesOf: jest.fn().mockResolvedValue({ files: [cut], webFiles: [tile] }) }
     const packs = { packOf: jest.fn().mockResolvedValue(null) }
     const bosses = { section: jest.fn().mockResolvedValue(catalog) }
 
@@ -258,10 +259,12 @@ describe('GameDataService', () => {
       needs,
     ).snapshot()
 
+    // 자르기는 웹 타일 크롭까지 쓰고, 묶음은 앱이 받는 목록만으로 만든다.
     expect(cuts.filesOf).toHaveBeenCalledWith(files, crops, needs)
     expect(packs.packOf).toHaveBeenCalledWith([cut])
-    expect(snapshot.assets).toEqual({ updatedAt: null, files: [cut], pack: null })
-    expect(snapshot.imageCrops).toEqual({ updatedAt: null, imageCrops: crops })
+    expect(snapshot.assets).toEqual({ updatedAt: null, files: [cut], webFiles: [tile], pack: null })
+    // 1.1.0 앱은 크롭 칸에 모르는 종류가 한 줄이라도 있으면 칸을 버려서, 웹 타일 크롭은 싣지 않는다.
+    expect(snapshot.imageCrops).toEqual({ updatedAt: null, imageCrops: [card] })
   })
 })
 

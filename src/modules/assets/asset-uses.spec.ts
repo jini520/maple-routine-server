@@ -130,11 +130,11 @@ describeDb('assetUses', () => {
     const needs = await assetNeeds(db)
 
     expect(needs.get(zakum)).toEqual({
-      cutTypes: ['boss_portrait', 'boss_portrait_icon'],
+      cutTypes: ['boss_portrait', 'boss_portrait_icon', 'boss_portrait_tile'],
       whole: false,
     })
     expect(needs.get(hilla)).toEqual({
-      cutTypes: ['boss_portrait', 'boss_portrait_icon'],
+      cutTypes: ['boss_portrait', 'boss_portrait_icon', 'boss_portrait_tile'],
       whole: true,
     })
     expect(needs.get(ids['items/meso_pouch.webp'] ?? '')).toEqual({ cutTypes: [], whole: true })

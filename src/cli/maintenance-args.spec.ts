@@ -85,7 +85,7 @@ describe('parseMaintenanceArgs', () => {
 })
 
 describe('MAINTENANCE_TARGETS', () => {
-  // 파일이 하나면 api 를 잠그는 순간 1.0.14 사용자도 잠긴다. 1.0.15 로 전환할 때 둘을 따로 잠근다.
+  // 파일이 하나면 api 를 잠그는 순간 1.0.14 사용자도 잠긴다. 1.1.0 으로 전환할 때 둘을 따로 잠근다.
   it('주소마다 파일과 묻는 주소가 다르다', () => {
     expect(MAINTENANCE_TARGETS.api.file).not.toBe(MAINTENANCE_TARGETS.root.file)
     expect(MAINTENANCE_TARGETS.api.statusUrl).not.toBe(MAINTENANCE_TARGETS.root.statusUrl)

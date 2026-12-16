@@ -39,7 +39,7 @@ export const ALLOW_DELETION_PENDING = 'identity:allow-deletion-pending'
 export const AllowDeletionPending = () => SetMetadata(ALLOW_DELETION_PENDING, true)
 
 /**
- * 쓰기 경로의 신원. Authorization: Bearer <세션> 아니면 x-maple-id-hash 다. 키 해시는 1.0.14 까지의 앱만 보내고 1.0.15 서버는
+ * 쓰기 경로의 신원. Authorization: Bearer <세션> 아니면 x-maple-id-hash 다. 키 해시는 1.0.14 까지의 앱만 보내고 1.1.0 서버는
  * 받지 않는다.
  *
  * 세션이 왔으면 메이플 ID 해시는 안 읽는다. 죽은 세션도 그쪽으로 안 넘어가고 401 이다. 넘어가면 같은 사람의 기록이

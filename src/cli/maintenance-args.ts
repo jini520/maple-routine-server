@@ -2,7 +2,7 @@ import { parseArgs } from 'node:util'
 
 import { formatKst } from '../common/kst'
 
-/** 점검을 거는 주소. `root` 는 1.0.14 까지의 앱이, `api` 는 1.0.15 부터의 앱이 묻는다. */
+/** 점검을 거는 주소. `root` 는 1.0.14 까지의 앱이, `api` 는 1.1.0 부터의 앱이 묻는다. */
 export type MaintenanceTarget = 'api' | 'root'
 
 export type MaintenanceCommand =

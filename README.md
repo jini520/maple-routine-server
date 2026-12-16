@@ -95,7 +95,7 @@ docker run --rm -it --env-file ~/.config/maple-routine-server/db.env postgres:16
   있는 동안(2026-11-20 부터 앱 저장소 #947 의 새 표)에는 develop 을 main 에 머지하지 않고, main 에서 딴 hotfix 만 머지해 배포한다
   (앱 저장소 `ADR-188` 결정 9). `git archive HEAD` 와 rsync 는 서 있는 체크아웃을
   그대로 보내므로, develop 에 선 채로 돌리면 검토하지 않은 작업이 박스에 올라간다.
-  운영 박스가 아닌 **DB 박스의 서버 develop** 은 develop 에서 올린다(아래 `도커 없이 돌리기`). 1.0.15 의 앱 작업과 심사가 보는
+  운영 박스가 아닌 **DB 박스의 서버 develop** 은 develop 에서 올린다(아래 `도커 없이 돌리기`). 1.1.0 의 앱 작업과 심사가 보는
   서버라서다(앱 저장소 `ADR-099` 결정 43).
 - **도커 없이 돌리기**(2026-11-21 사용자 지정, 앱 저장소 `ADR-016` 결정 3 · 이슈 #1176). 인스턴스 사양에 비해 Docker 가 무거워 새
   운영 서버는 systemd 로 돌린다. 같은 묶음(`deploy/`)으로 먼저 **DB 박스**에 서버 develop 을 띄웠다. 앱 박스 nginx 의 `api` 가
@@ -108,7 +108,7 @@ docker run --rm -it --env-file ~/.config/maple-routine-server/db.env postgres:16
     /etc/maple-routine-server/env              값 전부(root:mapleroutine 640, 값은 큰따옴표). 서비스와 마이그레이션이 같이 읽는다
     /etc/systemd/system/maple-routine-server.service   deploy/maple-routine-server.service. 127.0.0.1:4000, 메모리 상한 400MB
     /etc/nginx/sites-available/maple-routine-server    deploy/nginx/db-box.conf. 10.0.0.192:8080 에서 그림 · OTA 파일과 서버
-    /srv/maple-routine-assets/ · /srv/maple-routine-ota/   앱 박스에서 떠 온 그림 · OTA. 그림은 서버(mapleroutine)가 쓰고, OTA 는 1.0.15 의 발행 스크립트가 올린다(아래 OTA)
+    /srv/maple-routine-assets/ · /srv/maple-routine-ota/   앱 박스에서 떠 온 그림 · OTA. 그림은 서버(mapleroutine)가 쓰고, OTA 는 1.1.0 의 발행 스크립트가 올린다(아래 OTA)
   ```
 
   - 올리기는 맥에서 `deploy/deploy.sh ubuntu@152.69.225.126` 이다. 맥에서 빌드하고 `npm ci --omit=dev` 로 받은 `node_modules` 를 함께
@@ -142,12 +142,12 @@ docker run --rm -it --env-file ~/.config/maple-routine-server/db.env postgres:16
     sudo systemctl restart maple-routine-server && sleep 3 && curl -s http://127.0.0.1:4000/healthz
     ```
 
-    켠 뒤 1.0.15 개발 빌드에서 넥슨 로그인을 해 본다. 넥슨 로그인 화면에서 앱으로 돌아오면 콜백이 이 서버에 닿은 것이다.
+    켠 뒤 1.1.0 개발 빌드에서 넥슨 로그인을 해 본다. 넥슨 로그인 화면에서 앱으로 돌아오면 콜백이 이 서버에 닿은 것이다.
 
-  - **1.0.15 로 전환해 새 운영 서버를 띄울 때는 운영의 `TOKEN_ENC_KEY_V1` 을 그대로 쓴다**(앱 저장소 `ADR-099` 결정 43). 운영 앱 박스
+  - **1.1.0 으로 전환해 새 운영 서버를 띄울 때는 운영의 `TOKEN_ENC_KEY_V1` 을 그대로 쓴다**(앱 저장소 `ADR-099` 결정 43). 운영 앱 박스
     `~/.config/maple-routine-server/.env` 의 값을 새 운영 서버의 환경 파일(`/etc/maple-routine-server/env`)에 옮긴다. 서버는 세션마다
     넥슨 토큰을 이 키로 봉해 DB 에 두고 넥슨을 부를 때마다 연다. 키가 다르면 운영 DB 에서 옮긴 세션의 토큰을 열지 못해, 1.0.14 에서
-    넥슨 로그인을 쓰던 사용자 모두가 1.0.15 로 올린 뒤 캐릭터 목록을 읽지 못하고 다시 로그인해야 한다. 2026-11-24 운영과 키가 다른
+    넥슨 로그인을 쓰던 사용자 모두가 1.1.0 으로 올린 뒤 캐릭터 목록을 읽지 못하고 다시 로그인해야 한다. 2026-11-24 운영과 키가 다른
     이 박스의 서버에서 운영 DB 사본의 세션으로 재현했다.
   - 데이터를 다시 뜨려면 서비스를 멈추고 DB 를 지워 다시 만든 뒤, 마이그레이션 다음에 `sudo -u postgres` 로 옮긴다. 옛 DB 를
     읽어야 해서 슈퍼유저로 돌린다.
@@ -201,7 +201,8 @@ docker run --rm -it --env-file ~/.config/maple-routine-server/db.env postgres:16
   ```
 
   디렉터리는 `sudo install -d -o 1000 -g 1000 -m 755 /srv/maple-routine-assets` 로 만든다. 홈 디렉터리 아래에 두면 nginx(www-data)가 못 읽는다. 호스트의 ubuntu(uid 1001)가 주인이면 컨테이너가
-  못 쓴다(2026-10-15 FCM 키 사고와 같은 원인). 밤 백업에 이 디렉터리를 DB 덤프와 함께 넣는다.
+  못 쓴다(2026-10-15 FCM 키 사고와 같은 원인). 밤 백업은 아직 없다(2026-12-16 확인, 앱 저장소 `ADR-020`). 두 박스 모두 cron 과 systemd 타이머에 백업 작업이 없고,
+  DB 는 마이그레이션이 든 배포 전에 손으로 `pg_dump` 를 받는다. 박스가 회수되면 이 디렉터리도 함께 사라진다.
 
 - **OTA 는 앱 저장소의 `node scripts/publish-rn-ota.mjs` 가 올린다**(앱 저장소 `ADR-011` 결정 1 · 13). 스크립트가 맥에서 rsync 로
   `/srv/maple-routine-ota/` 에 쓰고, 서버는 `GET /v1/ota/manifest` · `GET /v1/ota/latest` 로 매니페스트만 읽어 준다. 번들과 에셋은
@@ -220,27 +221,27 @@ docker run --rm -it --env-file ~/.config/maple-routine-server/db.env postgres:16
 
   디렉터리는 `sudo install -d -o ubuntu -g ubuntu -m 755 /srv/maple-routine-ota /srv/maple-routine-ota/files` 로 만든다. 서버는 읽기만
   하므로 주인이 ubuntu 여도 된다. `/v1/` 의 속도 제한은 매니페스트에만 걸리고 `/ota/files/` 에는 안 걸린다.
-  - **1.0.15 의 OTA 는 전환까지 DB 박스의 `/srv/maple-routine-ota/` 에 있다**(앱 저장소 `ADR-099` 결정 43). 1.0.15 앱은 api 주소로
+  - **1.1.0 의 OTA 는 전환까지 DB 박스의 `/srv/maple-routine-ota/` 에 있다**(앱 저장소 `ADR-099` 결정 43). 1.1.0 앱은 api 주소로
     묻고, api 의 `/v1/ota/` · `/ota/files/` 는 upstream `maple_api` 를 따라 DB 박스로 간다. 그래서 앱 develop 의 발행 스크립트
-    (`OTA_HOST`)가 DB 박스에 올리고, 1.0.15 바이너리를 업로드하면 그 지문도 DB 박스의 `latest-<platform>.json` 에 넣는다. 매니페스트는
+    (`OTA_HOST`)가 DB 박스에 올리고, 1.1.0 바이너리를 업로드하면 그 지문도 DB 박스의 `latest-<platform>.json` 에 넣는다. 매니페스트는
     DB 박스의 서버 develop 이, 파일은 DB 박스 nginx(`deploy/nginx/db-box.conf`)가 낸다. 1.0.14 까지의 OTA 는 지금처럼 앱 박스다.
-  - 전환할 때 upstream 을 앱 박스로 바꾸기 **전에** DB 박스의 1.0.15 OTA 를 앱 박스로 옮긴다. 바꾼 뒤 api 의 OTA 확인이 앱 박스의
-    목록을 읽는데, 거기에 1.0.15 의 지문이 없으면 1.0.15 사용자가 스토어 업데이트 모달에 막힌다. 옮긴 목록은 루트로 묻는 1.0.14
-    사용자도 받으므로, 1.0.15 가 스토어에 나온 뒤 루트를 잠글 때 옮긴다(앱 저장소 `ADR-099` 결정 64). 옮기는 것은 `files/` 와
-    `latest-<platform>.json`, 1.0.15 지문의 매니페스트다. 앱 박스의 `files/` 는 지우지 않는다(`--delete` 를 붙이지 않는다). 옮긴
+  - 전환할 때 upstream 을 앱 박스로 바꾸기 **전에** DB 박스의 1.1.0 OTA 를 앱 박스로 옮긴다. 바꾼 뒤 api 의 OTA 확인이 앱 박스의
+    목록을 읽는데, 거기에 1.1.0 의 지문이 없으면 1.1.0 사용자가 스토어 업데이트 모달에 막힌다. 옮긴 목록은 루트로 묻는 1.0.14
+    사용자도 받으므로, 1.1.0 이 스토어에 나온 뒤 루트를 잠글 때 옮긴다(앱 저장소 `ADR-099` 결정 64). 옮기는 것은 `files/` 와
+    `latest-<platform>.json`, 1.1.0 지문의 매니페스트다. 앱 박스의 `files/` 는 지우지 않는다(`--delete` 를 붙이지 않는다). 옮긴
     `latest-<platform>.json` 의 `acceptedRuntimeVersions` 에 1.0.14 까지의 지문이 남아 있으면 뺀다. 그 뒤 다음에 발행할 트리의
     `OTA_HOST` 를 앱 박스로 바꾼다.
 
     ```
     # 맥에서. 앱 박스의 목록을 먼저 백업한다
-    ssh ubuntu@158.179.175.230 'B=~/ota-backups/<날짜>-before-1.0.15-move; mkdir -p $B && cp -p /srv/maple-routine-ota/*.json $B/'
+    ssh ubuntu@158.179.175.230 'B=~/ota-backups/<날짜>-before-1.1.0-move; mkdir -p $B && cp -p /srv/maple-routine-ota/*.json $B/'
     # 파일을 먼저 옮기고 목록은 나중에 옮긴다. 기기가 아직 없는 번들을 가리키는 매니페스트를 받지 않게 한다
     rsync -a ubuntu@152.69.225.126:/srv/maple-routine-ota/files/ ~/ota-from-db-box/files/
     rsync -a ~/ota-from-db-box/files/ ubuntu@158.179.175.230:/srv/maple-routine-ota/files/
-    rsync -a --include='latest-*.json' --include='manifest-*-<1.0.15 지문>.json' --exclude='*' \
+    rsync -a --include='latest-*.json' --include='manifest-*-<1.1.0 지문>.json' --exclude='*' \
       ubuntu@152.69.225.126:/srv/maple-routine-ota/ ~/ota-from-db-box/
     rsync -a ~/ota-from-db-box/*.json ubuntu@158.179.175.230:/srv/maple-routine-ota/
-    curl -s "https://mapleroutine.store/v1/ota/latest?platform=ios&t=$(date +%s)"   # 1.0.15 지문만 있는지 본다
+    curl -s "https://mapleroutine.store/v1/ota/latest?platform=ios&t=$(date +%s)"   # 1.1.0 지문만 있는지 본다
     ```
 
 - **웹 넥슨 로그인은 api 주소의 DB 박스 서버 develop 이 받는다**(2026-12-01 사용자 선택, 앱 저장소 #1330). 넥슨 웹 애플리케이션에는
@@ -275,7 +276,7 @@ docker run --rm -it --env-file ~/.config/maple-routine-server/db.env postgres:16
   311MB · 372MB 가 됐고, 다시 켜니 87MB · 0MB 였다. 서버(node)는 91MB 다. `/etc/docker/daemon.json` 에 `{"live-restore": true}` 를 두면
   `sudo systemctl restart docker` 를 해도 컨테이너가 멈추지 않고 포트 전달만 2초쯤 끊긴다(2026-11-20 탐침 120번 중 502 4번). 그래서 위 배포
   명령 끝에 넣었다. 끝나면 `curl -s http://127.0.0.1:4000/healthz` 로 확인한다. 응답이 없으면 `docker compose up -d --no-build --force-recreate` 다.
-  배포 사이에는 불지 않았다(2026-11-24, 다시 켠 뒤 4일 동안 RSS 87MB 에서 46MB). Docker 는 1.0.15 서버 전환 때 새 서버를 systemd 로
+  배포 사이에는 불지 않았다(2026-11-24, 다시 켠 뒤 4일 동안 RSS 87MB 에서 46MB). Docker 는 1.1.0 서버 전환 때 새 서버를 systemd 로
   돌리면서 뺀다(2026-11-24 사용자 선택, 앱 저장소 `ADR-016` 결정 3 · #1109).
 - **점검 잠금은 맥에서 `npm run maintenance` 로 켜고 끈다**(앱 저장소 `ADR-261`). 앱 전체를 점검 화면으로 막는다. 서버의 표를 옮길
   때처럼 앱이 서버에 쓰면 안 되는 작업에만 쓴다. 재시작만 하는 배포에는 켜지 않는다.
@@ -293,8 +294,8 @@ docker run --rm -it --env-file ~/.config/maple-routine-server/db.env postgres:16
   | 대상   | 묻는 앱     | 파일                                                  | 스크립트가 묻는 주소                            |
   | ------ | ----------- | ----------------------------------------------------- | ----------------------------------------------- |
   | `root` | 1.0.14 까지 | `/srv/maple-routine-maintenance/maintenance.json`     | `https://mapleroutine.store/v1/maintenance`     |
-  | `api`  | 1.0.15 부터 | `/srv/maple-routine-maintenance/api/maintenance.json` | `https://api.mapleroutine.store/v1/maintenance` |
-  - 주소마다 나눈 것은 1.0.15 로 전환할 때 api 를 먼저 잠그고 루트는 1.0.15 가 스토어에 나온 뒤에 잠그기 때문이다(앱 저장소
+  | `api`  | 1.1.0 부터  | `/srv/maple-routine-maintenance/api/maintenance.json` | `https://api.mapleroutine.store/v1/maintenance` |
+  - 주소마다 나눈 것은 1.1.0 으로 전환할 때 api 를 먼저 잠그고 루트는 1.1.0 이 스토어에 나온 뒤에 잠그기 때문이다(앱 저장소
     `ADR-099` 결정 43 · 64). 파일이 하나면 api 를 잠그는 순간 1.0.14 사용자도 업데이트가 나오기 전부터 잠긴다.
   - 루트의 파일은 처음 자리 그대로다. 지금 운영 nginx 의 루트 설정과 main 의 스크립트(대상 없이 이 파일만 쓴다)가 이 자리를 쓴다.
   - `on` · `off` 는 대상을 꼭 받는다. 기본값이 있으면 대상을 빠뜨렸을 때 1.0.14 사용자를 잘못 잠글 수 있다. 끝나면 두 주소의 상태를
@@ -310,7 +311,7 @@ docker run --rm -it --env-file ~/.config/maple-routine-server/db.env postgres:16
 
   nginx 의 서버 경로는 주소마다 snippet 이 다르다. 루트는 `/etc/nginx/snippets/mapleroutine-api.conf`(서버 `127.0.0.1:4000`), api 는
   `/etc/nginx/snippets/mapleroutine-api-upstream.conf`(이 저장소의 `deploy/nginx/app-box-api.conf`, upstream `maple_api`)다(앱 저장소
-  `ADR-016` 결정 14). 1.0.15 로 전환할 때 루트도 api 의 snippet 을 쓴다. 그래서 그 snippet 은 점검 디렉터리를 변수
+  `ADR-016` 결정 14). 1.1.0 으로 전환할 때 루트도 api 의 snippet 을 쓴다. 그래서 그 snippet 은 점검 디렉터리를 변수
   `$maintenance_dir` 로 받고, include 하는 server 블록이 먼저 `set` 한다. `/v1/` 과 `/v1/friends/stream` 두 블록에는 맨 위에 `if`
   를 넣고, 나머지 줄은 그대로 둔다.
 
@@ -350,7 +351,7 @@ docker run --rm -it --env-file ~/.config/maple-routine-server/db.env postgres:16
   `/v1/` 이 503 이고 `/v1/ota/` 는 200 인 것을 확인했다(2026-11-24). 어느 server 블록에도 `set` 이 없으면 `nginx -t` 가 멈추지만,
   한 블록에만 있으면 다른 블록은 빈 값으로 통과해 그 주소에 점검이 걸리지 않는다. 그래서 스크립트가 켠 뒤 다시 물어 본다.
 
-  - **출시 준비 때 api 의 점검 파일 나누기.** 1.0.15 의 api 를 처음 잠그기 전에, 사용자 승인을 받고 앱 박스에서 한다. 바꾸는 것은
+  - **출시 준비 때 api 의 점검 파일 나누기.** 1.1.0 의 api 를 처음 잠그기 전에, 사용자 승인을 받고 앱 박스에서 한다. 바꾸는 것은
     api 의 snippet 에서 점검 자리 세 곳(`if` 둘과 `/v1/maintenance` 의 `root`)과 api server 블록의 `set` 한 줄이다. 루트 server
     블록과 루트의 snippet(`mapleroutine-api.conf`)은 건드리지 않으므로 1.0.14 사용자에게는 바뀌는 것이 없다.
 
@@ -371,7 +372,7 @@ docker run --rm -it --env-file ~/.config/maple-routine-server/db.env postgres:16
     sudo nginx -t && sudo nginx -s reload
     ```
 
-    확인은 맥에서 한다. 두 주소가 204 이고 api 의 다른 경로가 그대로 답하면 된다. 심사 중인 1.0.15 가 없을 때만 api 를 켜 보고
+    확인은 맥에서 한다. 두 주소가 204 이고 api 의 다른 경로가 그대로 답하면 된다. 심사 중인 1.1.0 이 없을 때만 api 를 켜 보고
     곧바로 끈다. 켜면 api 는 200, 루트는 204 여야 한다. 루트는 켜 보지 않는다. 1.0.14 사용자가 잠긴다.
 
     ```
@@ -392,7 +393,7 @@ docker run --rm -it --env-file ~/.config/maple-routine-server/db.env postgres:16
 
 - **마이그레이션은 `node dist/cli/migrate.js` 다.** 실행 이미지에 drizzle-kit 이 없다. 같은 SQL 을 drizzle-orm 의
   migrator 가 적용하고 이미 적용된 것은 건너뛴다.
-- **1.0.15 의 새 DB 는 마이그레이션을 처음부터 적용한 DB 에 옛 DB 의 줄을 옮겨 만든다**(앱 저장소 `ADR-099` 결정 43 · 65).
+- **1.1.0 의 새 DB 는 마이그레이션을 처음부터 적용한 DB 에 옛 DB 의 줄을 옮겨 만든다**(앱 저장소 `ADR-099` 결정 43 · 65).
   `OLD_DATABASE_URL=<옛 DB> DATABASE_URL=<새 DB> node dist/cli/move-old-db.js` 다. 옛 DB 는 읽기만 하고, 옛 표는
   `src/database/old-schema.ts` 로 읽는다. 줄 id 는 그대로 옮긴다. 새 DB 의 옮길 표는 먼저 비우고 다시 채운다. 크롭만은 새 DB 에 줄이 있으면 운영 값으로 덮지 않고 그 줄을 남긴다. 새 서버 관리 화면에서 카드 모양별로 다시 맞춘 값이다(앱 저장소 `ADR-099` 결정 65). 옛 마이그레이션 0041
   이 빈 DB 에도 아이템 묶음 줄을 넣기 때문이고, 다시 돌려도 같은 줄이 두 번 들어가지 않는다. 옛 DB 와 새 DB 를 바꿔 넣지 않게
@@ -401,7 +402,7 @@ docker run --rm -it --env-file ~/.config/maple-routine-server/db.env postgres:16
   내용물 가운데 연마석을 가리키던 줄은 상자 연마석 줄을 가리키게 바꾸고, 드롭 표의 고정 보상 개수는 글자 끝의 `개` 를 떼고
   정수로 옮긴다. 컨텐츠의 완료 조건(`check_type`)은 지금 앱이 컨텐츠 key 와 분류로 가르던 것을 적고, 최대 횟수는 횟수로 세는
   줄에만 남긴다. 지출 타일의 그림 두 칸은 한 칸으로 합치고 지출 항목의 줄인 이름은 옮기지 않는다. 시세의 반지 레벨 줄은 그 레벨의 아이템 줄로 옮긴다. 시세의 앱 응답 저장 줄은
-  옮기지 않는다. 반지 레벨이 든 옛 열쇠와 옛 몸이라 1.0.15 앱이 쓸 수 없다. 옮긴 뒤 `node dist/cli/market-responses.js` 로 마지막
+  옮기지 않는다. 반지 레벨이 든 옛 열쇠와 옛 몸이라 1.1.0 앱이 쓸 수 없다. 옮긴 뒤 `node dist/cli/market-responses.js` 로 마지막
   날의 응답을 다시 만든다. 안 하면 다음 하루 작업 전까지 앱이 시세를 받지 못한다. 표 묶음 PR 마다 그 묶음의 표를 더한다. 운영 서버의 hotfix 가 표를 바꾸면 main 을 develop 에
   머지할 때 `old-schema.ts` 도 고친다. 사본이 운영 표와 다르면 옛 칸을 읽지 못한다.
 - **기록 표의 변경 번호(`change_seq`)는 트리거가 적는다**(앱 저장소 `ADR-099` 결정 9). 순번 `record_change_seq` 은 서버 전체에서
@@ -451,7 +452,7 @@ docker run --rm -it --env-file ~/.config/maple-routine-server/db.env postgres:16
 - **관리 화면 주소에는 `/admin` 접두가 없다**(앱 저장소 `ADR-016` 결정 14). `admin.mapleroutine.store/notices` 처럼 선다.
   관리 경로는 `/assets/` · `/ota/files/` · `/v1/` 로 시작하지 않는다. 앞의 둘은 nginx 가 디스크에서 내므로 서버에 닿지 않고,
   `/v1/` 은 api 주소가 인증 없이 넘기므로 누구나 부를 수 있다. 그래서 그림 화면은 `/images`, 시세 차트 파일은
-  `/drop-market/lightweight-charts.js` 다. 경로와 화면의 링크 · 호출은 `admin/admin-paths.spec.ts` 가 본다. 1.0.15 로 전환할 때 앱
+  `/drop-market/lightweight-charts.js` 다. 경로와 화면의 링크 · 호출은 `admin/admin-paths.spec.ts` 가 본다. 1.1.0 으로 전환할 때 앱
   박스 nginx 의 admin 블록은 모든 경로를 upstream `maple_api` 로 넘기고 `auth_basic` 을 건다. 지금 운영 서버의 관리 화면은
   `/admin` 아래라 그 전에는 바꾸지 않는다.
 - **관리 화면은 하는 일마다 화면을 나누고, 한 화면에 들어오게 하며, 값은 칸에서 바로 고친다**(앱 저장소 `ADR-016` 결정 15).

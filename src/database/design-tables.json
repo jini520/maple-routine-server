@@ -6227,7 +6227,9 @@
    "values": [
     "boss_portrait",
     "boss_portrait_icon",
-    "daily_quest_region"
+    "daily_quest_region",
+    "boss_portrait_tile",
+    "daily_quest_region_tile"
    ],
    "was": "image_crop_kind",
    "source": "card",

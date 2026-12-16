@@ -462,11 +462,16 @@ export const assets = pgTable(
   ],
 )
 
-/** 앱의 크롭 표 셋과 일대일. 값이 같은 그림이라도 놓이는 곳마다 잘 보이는 자리가 달라 표가 갈린다. */
+/**
+ * 그림이 놓이는 곳의 모양. 값이 같은 그림이라도 놓이는 곳마다 잘 보이는 자리가 달라 크롭이 갈린다. `_tile` 둘은 웹 스케줄러 타일(136 × 74)
+ * 이고 웹만 쓴다.
+ */
 export const imageCropTypeEnum = pgEnum('image_crop_type', [
   'boss_portrait',
   'boss_portrait_icon',
   'daily_quest_region',
+  'boss_portrait_tile',
+  'daily_quest_region_tile',
 ])
 
 /** 그림을 자르는 폭과 위치. 운영자가 눈으로 맞춘다. 앱은 폭을 `<폭>% auto`, 위치를 `<가로>% <세로>%` 로 그린다. */

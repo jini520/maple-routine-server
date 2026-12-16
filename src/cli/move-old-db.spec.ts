@@ -1326,6 +1326,43 @@ describeDb('moveOldDb', () => {
     ])
   })
 
+  // 출시 전환 때 새 서버 관리 화면에서 카드 모양별로 다시 맞춘 크롭이 운영 값으로 덮이면 다시 맞춰야 한다.
+  it('새 DB 에 크롭이 있으면 운영 값으로 덮지 않고 남기고, 다시 채운 그림에 없는 그림의 크롭은 버린다', async () => {
+    const portrait = await insertOldAsset('bosses/kept_boss.webp')
+    await oldDb
+      .insert(oldSchema.imageCrops)
+      .values({ kind: 'boss_portrait', assetId: portrait, size: '120% auto', position: '50% 10%' })
+    await moveOldDb(oldDb, newDb)
+    // 새 서버에서 카드를 다시 맞추고 웹 타일을 더했다. 운영에 없는 그림의 크롭도 하나 있다.
+    await newDb
+      .update(schema.imageCrops)
+      .set({ widthPercent: 140, positionYPercent: 30 })
+      .where(eq(schema.imageCrops.assetId, portrait))
+    const [onlyNew] = await newDb
+      .insert(schema.assets)
+      .values({
+        category: 'boss',
+        fileName: 'only_new',
+        extension: 'webp',
+        sha256: 'b'.repeat(64),
+        sizeBytes: 1234,
+        width: 10,
+        height: 20,
+      })
+      .returning({ id: schema.assets.id })
+    await newDb.insert(schema.imageCrops).values([
+      { type: 'boss_portrait_tile', assetId: portrait, widthPercent: 160, positionXPercent: 40, positionYPercent: 20 },
+      { type: 'boss_portrait', assetId: onlyNew?.id ?? '', widthPercent: 100, positionXPercent: 50, positionYPercent: 50 },
+    ])
+
+    expect(await moveOldDb(oldDb, newDb)).toMatchObject({ imageCrops: 2 })
+    const kept = await newDb.select().from(schema.imageCrops)
+    expect(kept.sort((a, b) => a.type.localeCompare(b.type))).toMatchObject([
+      { type: 'boss_portrait', assetId: portrait, widthPercent: 140, positionXPercent: 50, positionYPercent: 30 },
+      { type: 'boss_portrait_tile', assetId: portrait, widthPercent: 160, positionXPercent: 40, positionYPercent: 20 },
+    ])
+  })
+
   it('크롭 글자가 `<폭>% auto` · `<가로>% <세로>%` 꼴이 아니면 그 줄을 알리고 아무것도 옮기지 않는다', async () => {
     const portrait = await insertOldAsset('bosses/odd.webp')
     await oldDb

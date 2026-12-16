@@ -409,7 +409,10 @@ export async function moveOldDb(oldDb: OldDb, newDb: NewDb): Promise<MoveResult>
   const appImages = await oldDb.select().from(oldSchema.appImages)
   const expected = await expectedCounts(oldDb)
 
+  // 새 서버 관리 화면에서 카드 모양별로 다시 맞춘 크롭은 운영 값으로 덮지 않는다. 그림 줄 id 는 옮겨도 그대로라 같은 그림을 가리킨다.
+  let movedCrops = ops.imageCrops.length
   await newDb.transaction(async (tx) => {
+    const kept = await tx.select().from(schema.imageCrops)
     for (const table of [...MOVED_TABLES].reverse()) await tx.delete(table)
     await insertAll(tx, schema.assets, assets)
     await insertAll(tx, schema.bosses, bosses)
@@ -456,7 +459,12 @@ export async function moveOldDb(oldDb: OldDb, newDb: NewDb): Promise<MoveResult>
     await insertAll(tx, schema.mvpGrades, enhancement.mvpGrades)
     await insertAll(tx, schema.gameRules, [rules])
     await insertAll(tx, schema.gameDataSectionUpdates, sectionUpdates)
-    await insertAll(tx, schema.imageCrops, ops.imageCrops)
+    const movedAssets = new Set(assets.map((asset) => asset.id))
+    const crops =
+      kept.length > 0 ? kept.filter((crop) => movedAssets.has(crop.assetId)) : ops.imageCrops
+    await insertAll(tx, schema.imageCrops, crops)
+    movedCrops = crops.length
+    expected.set(schema.imageCrops, crops.length)
     await insertAll(tx, schema.notices, ops.notices)
     await insertAll(tx, schema.faqSheets, ops.faqSheets)
     await insertAll(tx, schema.faqItems, ops.faqItems)
@@ -523,7 +531,7 @@ export async function moveOldDb(oldDb: OldDb, newDb: NewDb): Promise<MoveResult>
     mvpGrades: enhancement.mvpGrades.length,
     gameRules: 1,
     gameDataSectionUpdates: sectionUpdates.length,
-    imageCrops: ops.imageCrops.length,
+    imageCrops: movedCrops,
     notices: ops.notices.length,
     faqSheets: ops.faqSheets.length,
     faqItems: ops.faqItems.length,

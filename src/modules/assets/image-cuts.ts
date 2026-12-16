@@ -6,22 +6,25 @@ import sharp from 'sharp'
 import { AssetStore } from './asset-store'
 import type { AssetNeeds } from './asset-uses'
 import type { AssetFileView } from './assets.repository'
-import type { ImageCrop, ImageCropType, ImageCropView } from './image-crops.repository'
+import { WEB_CROP_TYPES, type ImageCrop, type ImageCropType, type ImageCropView } from './image-crops.repository'
 
 // DB 박스의 메모리가 1GB 다. 그림을 한 장씩 자르므로 libvips 의 일꾼 스레드와 연산 캐시를 쓰지 않는다.
 sharp.concurrency(1)
 sharp.cache(false)
 
 /**
- * 크롭 종류마다 자르는 기준 상자. `width` · `height` 는 상자의 비율이고, `size` 를 주면 자른 그림을 그 크기의 정사각으로 줄인다.
- * 주지 않으면 원본 화소 그대로 둔다.
+ * 크롭 종류마다 자르는 기준 상자. `width` · `height` 는 상자의 비율이고, `out` 을 주면 자른 그림을 그 크기로 줄인다. 주지 않으면 원본
+ * 화소 그대로 둔다.
  */
-const CUT_BOXES: Record<ImageCropType, { width: number; height: number; size: number | null }> = {
+const CUT_BOXES: Record<ImageCropType, { width: number; height: number; out: { width: number; height: number } | null }> = {
   // 앱 카드는 높이 56 이고 가장 좁은 것이 폭 288 이다. 카드가 넓을수록 보이는 띠가 좁아져, 280 에서 보이던 곳 안에 든다.
-  boss_portrait: { width: 280, height: 56, size: null },
+  boss_portrait: { width: 280, height: 56, out: null },
   // 가장 큰 아이콘 상자 48 의 3배라 화면 배율 3 에서도 흐려지지 않는다.
-  boss_portrait_icon: { width: 1, height: 1, size: 144 },
-  daily_quest_region: { width: 280, height: 56, size: null },
+  boss_portrait_icon: { width: 1, height: 1, out: { width: 144, height: 144 } },
+  daily_quest_region: { width: 280, height: 56, out: null },
+  // 웹 타일은 136 × 74 하나뿐이라 그 3배로 줄인다. 화면 배율 3 에서도 흐려지지 않는다.
+  boss_portrait_tile: { width: 136, height: 74, out: { width: 408, height: 222 } },
+  daily_quest_region_tile: { width: 136, height: 74, out: { width: 408, height: 222 } },
 }
 
 /** 원본 webp 와 같은 품질. 낮추면 넓은 카드에서 원본보다 흐려진다 */
@@ -78,7 +81,7 @@ export function cutRegion(
 async function cutBytes(
   bytes: Buffer,
   region: CutRegion,
-  size: number | null,
+  size: { width: number; height: number } | null,
 ): Promise<{ data: Buffer; width: number; height: number }> {
   const { width = 0, height = 0 } = await sharp(bytes).metadata()
   const left = Math.max(0, region.left)
@@ -103,7 +106,7 @@ async function cutBytes(
     const { data, info } = await boxed.raw().toBuffer({ resolveWithObject: true })
     out = sharp(data, {
       raw: { width: info.width, height: info.height, channels: info.channels },
-    }).resize(size, size)
+    }).resize(size.width, size.height)
   }
   const { data, info } = await out
     .webp({ quality: WEBP_QUALITY })
@@ -154,7 +157,8 @@ function cutKey(sha256: string, type: ImageCropType, crop: ImageCrop | null): st
     type,
     box.width,
     box.height,
-    box.size,
+    box.out?.width,
+    box.out?.height,
     WEBP_QUALITY,
     crop?.widthPercent,
     crop?.positionXPercent,
@@ -186,8 +190,9 @@ export class ImageCuts {
   constructor(private readonly store: AssetStore) {}
 
   /**
-   * 앱이 받는 그림 목록. 쓰는 곳이 없는 그림은 빼고, 잘라 쓰는 그림은 크롭 종류마다 자른 그림을 원본 자리에 넣는다. 원본은
-   * 그대로 쓰는 칸이 있거나 자르지 못했을 때만 남는다.
+   * 앱이 받는 그림 목록(`files`)과 웹만 읽는 목록(`webFiles`). 쓰는 곳이 없는 그림은 빼고, 잘라 쓰는 그림은 크롭 종류마다 자른 그림을
+   * 원본 자리에 넣는다. 원본은 그대로 쓰는 칸이 있거나 앱이 쓰는 종류를 자르지 못했을 때만 남는다. 웹만 쓰는 종류(`WEB_CROP_TYPES`)는
+   * `webFiles` 에 넣고, 자르지 못해도 원본을 남기지 않는다. 웹은 그때 카드 그림을 그린다.
    *
    * @param needs 그림 id 마다 앱이 받는 모양(`assetNeeds`)
    */
@@ -195,11 +200,12 @@ export class ImageCuts {
     files: AssetFileView[],
     crops: ImageCropView[],
     needs: Map<string, AssetNeeds>,
-  ): Promise<AssetFileView[]> {
+  ): Promise<{ files: AssetFileView[]; webFiles: AssetFileView[] }> {
     const cropOf = new Map(crops.map((crop) => [`${crop.type}/${crop.assetId}`, crop]))
     const recorded = await this.readRecord()
     const made = new Map<string, CutFile>()
     const out: AssetFileView[] = []
+    const web: AssetFileView[] = []
     // 한꺼번에 자르면 원본을 모두 동시에 풀어 박스의 메모리를 넘는다.
     for (const file of files) {
       const need = needs.get(file.id)
@@ -214,19 +220,22 @@ export class ImageCuts {
           this.made.get(key) ??
           (await this.verified(recorded.get(key))) ??
           (await this.cut(file, type, crop))
+        const webOnly = WEB_CROP_TYPES.includes(type)
         if (cut === null) {
-          whole = true
+          if (!webOnly) whole = true
           continue
         }
         made.set(key, cut)
-        cuts.push({ id: cutAssetId(type, file.id), ...cut })
+        const view = { id: cutAssetId(type, file.id), ...cut }
+        if (webOnly) web.push(view)
+        else cuts.push(view)
       }
       if (whole) out.push(file)
       out.push(...cuts)
     }
     this.made = made
     await this.writeRecord(made)
-    return out
+    return { files: out, webFiles: web }
   }
 
   /** 기록 파일의 줄. 없거나 읽지 못하면 빈 줄이고, 없다는 것 밖의 실패는 경고한다 */
@@ -297,7 +306,7 @@ export class ImageCuts {
       const { data, width, height } = await cutBytes(
         bytes,
         cutRegion(file, type, crop),
-        CUT_BOXES[type].size,
+        CUT_BOXES[type].out,
       )
       const sha256 = sha256Of(data)
       const name = `${sha256}.webp`

@@ -77,6 +77,10 @@ const crop = (
 
 const PORTRAIT: AssetNeeds = { cutTypes: ['boss_portrait', 'boss_portrait_icon'], whole: false }
 const MAP: AssetNeeds = { cutTypes: ['daily_quest_region'], whole: false }
+const PORTRAIT_WITH_TILE: AssetNeeds = {
+  cutTypes: ['boss_portrait', 'boss_portrait_icon', 'boss_portrait_tile'],
+  whole: false,
+}
 
 describe('cutRegion', () => {
   // 크롭 폭은 카드 폭에 대한 % 고, 위치는 CSS background-position 이다. 280 × 56 카드에 놓았을 때 카드 안에 든 원본의 화소다.
@@ -94,6 +98,23 @@ describe('cutRegion', () => {
       width: 667,
       height: 133,
     })
+  })
+
+  it('웹 타일은 폭 136 · 높이 74 의 타일에 놓았을 때 보이는 곳이고, 크롭 줄이 없으면 상자를 덮고 가운데다', () => {
+    expect(cutRegion({ width: 1000, height: 500 }, 'boss_portrait_tile', null)).toEqual({
+      left: 41,
+      top: 0,
+      width: 919,
+      height: 500,
+    })
+    // 폭 200% 로 키우고 오른쪽 위에 붙이면 원본의 오른쪽 위 반만 보인다.
+    expect(
+      cutRegion(
+        { width: 1000, height: 500 },
+        'daily_quest_region_tile',
+        { widthPercent: 200, positionXPercent: 100, positionYPercent: 0 },
+      ),
+    ).toEqual({ left: 500, top: 0, width: 500, height: 272 })
   })
 
   it('원형 아이콘은 정사각이고, 크롭 줄이 없으면 상자를 덮고 가운데다', () => {
@@ -133,11 +154,14 @@ describe('ImageCuts', () => {
     await rm(dir, { recursive: true, force: true })
   })
 
+  /** 앱이 받는 목록만 */
+  const filesOf = async (...args: Parameters<ImageCuts['filesOf']>) => (await cuts.filesOf(...args)).files
+
   it('카드는 원본 화소 그대로, 원형 아이콘은 144 로 잘라 해시 이름으로 두고, 잘라 쓰기만 하는 원본은 목록에서 뺀다', async () => {
     // 왼쪽 3분의 1 은 빨강, 나머지는 파랑. 크롭이 오른쪽을 보이므로 카드 그림은 모두 파랑이다.
     const portrait = await put(dir, 'p', await paint(1000, 500, (x) => (x < 333 ? RED : BLUE)))
 
-    const files = await cuts.filesOf(
+    const files = await filesOf(
       [portrait],
       [crop('boss_portrait', 'p', 150, 100, 0)],
       new Map([['p', PORTRAIT]]),
@@ -157,10 +181,45 @@ describe('ImageCuts', () => {
     near(await pixel(cardBytes, 664, 130), [...BLUE, 255])
   })
 
+  it('웹 타일은 타일의 3배(408 × 222)로 잘라 웹만 읽는 목록에 두고, 앱이 받는 목록에는 넣지 않는다', async () => {
+    const portrait = await put(dir, 'p', await paint(1000, 500, (x) => (x < 333 ? RED : BLUE)))
+
+    const { files, webFiles } = await cuts.filesOf(
+      [portrait],
+      [crop('boss_portrait_tile', 'p', 150, 100, 0)],
+      new Map([['p', PORTRAIT_WITH_TILE]]),
+    )
+
+    expect(files.map((f) => f.id)).toEqual(['cut:boss_portrait:p', 'cut:boss_portrait_icon:p'])
+    expect(webFiles.map((f) => f.id)).toEqual(['cut:boss_portrait_tile:p'])
+    const [tile] = webFiles
+    expect([tile?.width, tile?.height]).toEqual([408, 222])
+    const bytes = await readFile(join(dir, tile?.file ?? ''))
+    expect(tile).toMatchObject({ file: `${sha(bytes)}.webp`, sha256: sha(bytes), sizeBytes: bytes.length })
+    // 크롭이 원본의 오른쪽을 보이므로 타일은 모두 파랑이다. 경계의 빨강이 섞이지 않게 조금 안쪽을 본다.
+    near(await pixel(bytes, 10, 10), [...BLUE, 255])
+    near(await pixel(bytes, 400, 214), [...BLUE, 255])
+  })
+
+  it('타일을 자르지 못해도 원본을 앱 목록에 남기지 않는다. 웹은 그때 카드 그림을 그린다', async () => {
+    const portrait = await put(dir, 'p', await paint(1000, 500, () => BLUE))
+    jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined)
+
+    // 원본보다 훨씬 왼쪽에 놓아 타일 상자에 원본이 하나도 들지 않는다.
+    const { files, webFiles } = await cuts.filesOf(
+      [portrait],
+      [crop('boss_portrait_tile', 'p', 50, -5000, 50)],
+      new Map([['p', PORTRAIT_WITH_TILE]]),
+    )
+
+    expect(files.map((f) => f.id)).toEqual(['cut:boss_portrait:p', 'cut:boss_portrait_icon:p'])
+    expect(webFiles).toEqual([])
+  })
+
   it('원본이 카드를 다 덮지 못한 곳은 투명하다', async () => {
     const portrait = await put(dir, 'p', await paint(700, 700, () => BLUE))
 
-    const [card] = await cuts.filesOf(
+    const [card] = await filesOf(
       [portrait],
       [crop('boss_portrait', 'p', 70, 66, 29)],
       new Map([['p', { cutTypes: ['boss_portrait'], whole: false }]]),
@@ -177,7 +236,7 @@ describe('ImageCuts', () => {
     const icon = await put(dir, 'i', await paint(32, 32, () => RED))
     const unused = await put(dir, 'u', await paint(32, 32, () => RED))
 
-    const files = await cuts.filesOf(
+    const files = await filesOf(
       [map, icon, unused],
       [],
       new Map([
@@ -198,9 +257,9 @@ describe('ImageCuts', () => {
     ]
     const needs = new Map([['p', PORTRAIT]])
 
-    const first = await cuts.filesOf([portrait], crops, needs)
+    const first = await filesOf([portrait], crops, needs)
     const read = jest.spyOn(store, 'read')
-    const second = await cuts.filesOf([portrait], crops, needs)
+    const second = await filesOf([portrait], crops, needs)
     expect(read).not.toHaveBeenCalled()
     expect(second).toEqual(first)
 
@@ -212,7 +271,9 @@ describe('ImageCuts', () => {
         true
       >)
       await writeFile(join(otherDir, portrait.file), await readFile(join(dir, portrait.file)))
-      const again = await new ImageCuts(otherStore).filesOf([portrait], crops, needs)
+      const again = (
+        await new ImageCuts(otherStore).filesOf([portrait], crops, needs)
+      ).files
       expect(again).toEqual(first)
     } finally {
       await rm(otherDir, { recursive: true, force: true })
@@ -224,13 +285,15 @@ describe('ImageCuts', () => {
     const portrait = await put(dir, 'p', await paint(778, 556, (x, y) => [x % 256, y % 256, 128]))
     const crops = [crop('boss_portrait', 'p', 120, 40, 30)]
     const needs = new Map([['p', PORTRAIT]])
-    const first = await cuts.filesOf([portrait], crops, needs)
+    const first = await filesOf([portrait], crops, needs)
     const record = await readFile(join(dir, 'image-cuts.json'), 'utf8')
 
     const write = jest.spyOn(store, 'write')
     const writeRecord = jest.spyOn(store, 'writeRecord')
     const read = jest.spyOn(store, 'read')
-    const restarted = await new ImageCuts(store).filesOf([portrait], crops, needs)
+    const restarted = (
+        await new ImageCuts(store).filesOf([portrait], crops, needs)
+      ).files
 
     expect(restarted).toEqual(first)
     expect(write).not.toHaveBeenCalled()
@@ -246,12 +309,14 @@ describe('ImageCuts', () => {
     const portrait = await put(dir, 'p', await paint(778, 556, (x, y) => [x % 256, y % 256, 128]))
     const crops = [crop('boss_portrait', 'p', 120, 40, 30)]
     const needs = new Map([['p', PORTRAIT]])
-    const [card, icon] = await cuts.filesOf([portrait], crops, needs)
+    const [card, icon] = await filesOf([portrait], crops, needs)
     await rm(join(dir, card?.file ?? ''))
     await writeFile(join(dir, icon?.file ?? ''), Buffer.from('바뀐 파일'))
 
     const write = jest.spyOn(store, 'write')
-    const restarted = await new ImageCuts(store).filesOf([portrait], crops, needs)
+    const restarted = (
+        await new ImageCuts(store).filesOf([portrait], crops, needs)
+      ).files
 
     expect(restarted).toEqual([card, icon])
     expect(write).toHaveBeenCalledTimes(2)
@@ -262,7 +327,7 @@ describe('ImageCuts', () => {
   it('목록에서 빠진 짝은 기록에서도 빠진다', async () => {
     const portrait = await put(dir, 'p', await paint(400, 200, () => BLUE))
     const map = await put(dir, 'm', await paint(400, 200, () => RED))
-    await cuts.filesOf(
+    await filesOf(
       [portrait, map],
       [],
       new Map([
@@ -271,7 +336,7 @@ describe('ImageCuts', () => {
       ]),
     )
 
-    await cuts.filesOf([map], [], new Map([['m', MAP]]))
+    await filesOf([map], [], new Map([['m', MAP]]))
 
     const record = await readFile(join(dir, 'image-cuts.json'), 'utf8')
     expect(record).toContain(map.sha256)
@@ -288,20 +353,20 @@ describe('ImageCuts', () => {
       .spyOn(store, 'writeRecord')
       .mockRejectedValueOnce(Object.assign(new Error('ENOSPC'), { code: 'ENOSPC' }))
 
-    const files = await cuts.filesOf([map], [], needs)
+    const files = await filesOf([map], [], needs)
 
     expect(files.map((f) => f.id)).toEqual(['cut:daily_quest_region:m'])
     // 깨진 기록 하나 · 쓰지 못한 기록 하나
     expect(warn).toHaveBeenCalledTimes(2)
-    await expect(new ImageCuts(store).filesOf([map], [], needs)).resolves.toEqual(files)
+    await expect(new ImageCuts(store).filesOf([map], [], needs)).resolves.toEqual({ files, webFiles: [] })
   })
 
   it('크롭을 고치면 다시 자른다', async () => {
     const map = await put(dir, 'm', await paint(1000, 500, (x) => (x < 500 ? RED : BLUE)))
     const needs = new Map([['m', MAP]])
 
-    const [left] = await cuts.filesOf([map], [crop('daily_quest_region', 'm', 200, 0, 50)], needs)
-    const [right] = await cuts.filesOf(
+    const [left] = await filesOf([map], [crop('daily_quest_region', 'm', 200, 0, 50)], needs)
+    const [right] = await filesOf(
       [map],
       [crop('daily_quest_region', 'm', 200, 100, 50)],
       needs,
@@ -333,7 +398,7 @@ describe('ImageCuts', () => {
       sizeBytes: broken.length,
     }
 
-    const files = await cuts.filesOf(
+    const files = await filesOf(
       [missing, { ...changed, sizeBytes: changed.sizeBytes + 1 }, corruptRow],
       [],
       new Map([

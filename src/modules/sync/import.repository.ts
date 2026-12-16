@@ -1,11 +1,14 @@
 import { Inject, Injectable } from '@nestjs/common'
-import { and, eq, inArray, type SQL, sql } from 'drizzle-orm'
+import { and, eq, inArray, isNull, type SQL, sql } from 'drizzle-orm'
 import type { z } from 'zod'
 
 import type { ErrorCode } from '../../common/error-codes'
 import { isCheckViolation, isForeignKeyViolation, isUniqueViolation } from '../../common/pg-errors'
 import { DB, type Db } from '../../database/database.module'
 import {
+  bossDifficulties,
+  bossDrops,
+  bossProfitEntries,
   enhancementSettledDays,
   enhancementTotals,
   hexaCores,
@@ -18,9 +21,11 @@ import { MapleIdNotOwned } from '../users/maple-id-ownership'
 import { characterIdFor, mapleIdRowFor } from '../users/characters'
 import type { Tx } from '../users/nexon-account-store'
 import { lockOwners } from '../users/owner-locks'
-import { type PushResult, rejectionOf } from './push.repository'
+import { type PushResult, rejectionOf } from './push-result'
 import { omit } from './row-owners'
 import {
+  type BossProfitEntryRow,
+  bossProfitEntryRow,
   type EnhancementSettledDayRow,
   enhancementSettledDayRow,
   type EnhancementTotalRow,
@@ -32,6 +37,7 @@ import {
 import { mapleIdOwner, reasonOf } from './sync-table'
 import type { WriteContext } from './sync-write'
 import { TABLE_WRITERS } from './tables'
+import { type EntryGroup, settleClearedDrops } from './tables/cleared-drops'
 import { accountMapleIdHashes } from './tables/account'
 
 /** 결과에 붙일 기록 id. 몸이 틀려도 기기가 어느 줄인지 알게 보낸 그대로 꺼낸다. */
@@ -454,6 +460,208 @@ async function importSettledDays(
   return results.list()
 }
 
+/** 보스 수익 건의 유일 기준 열쇠. 난이도로 가리는 기준과, 처치한 줄끼리 보스로 가리는 기준이다. */
+function entryKeys(row: BossProfitEntryRow, characterId: string, bossId: string): string[] {
+  const keys = [keyText('difficulty', characterId, row.bossDifficultyId, row.periodCode)]
+  if (row.clearRecordedBy !== null)
+    keys.push(keyText('cleared', characterId, bossId, row.periodCode))
+  return keys
+}
+
+/** 서버에 살아 있는 수익 건 가운데 올리기의 같은 기준 줄로 잡히는 것이 있는지. 올리기(`bossProfitEntriesTable`)와 같은 조건 */
+function hasSameKey(
+  live: readonly { id: string; bossDifficultyId: string; bossId: string; cleared: boolean }[],
+  row: BossProfitEntryRow,
+  bossId: string,
+): boolean {
+  return live.some(
+    (other) =>
+      other.id !== row.id &&
+      (other.bossDifficultyId === row.bossDifficultyId ||
+        (row.clearRecordedBy !== null && other.bossId === bossId && other.cleared)),
+  )
+}
+
+/**
+ * 보스 수익 건의 처음 올리기. 처음 보는 줄은 여러 줄 넣기 한 번으로 넣고, 처치 드롭 정리는 정리할 것이 있는 묶음에만 돌린다.
+ *
+ * 같은 id 의 줄이 있거나, 같은 기준의 줄이 살아 있거나, 한 요청에 같은 기준이 두 번 오면 올리기의 쓰기로 한 건씩 적는다. 그래서
+ * 결과는 올리기와 같다. 같은 기준인데 내용이 다르면 duplicate_record 다. 처음 보는 줄은 묶음에 다른 줄이 없으면 정리할 것이 없다.
+ * 묶음에 처치한 줄이 있고 다른 줄이나 드롭이 함께 있을 때만 정리한다. 올리기도 보스 수익 건 넣기가 이어지면 이 쓰기를 쓴다.
+ */
+export async function importBossProfitEntries(
+  ctx: WriteContext,
+  raws: readonly unknown[],
+): Promise<PushResult[]> {
+  const { tx } = ctx
+  const results = new ImportResults(raws)
+  const parsed = parseRows(raws, bossProfitEntryRow, results)
+  await lockOwners(tx, distinct(parsed.map(({ row }) => row.mapleId)).map(mapleIdOwner), 'write')
+
+  const characterIds = await characterIdsOf(ctx, parsed, results)
+  const difficultyIds = distinct(parsed.map(({ row }) => row.bossDifficultyId))
+  const difficulties = new Map(
+    (difficultyIds.length === 0
+      ? []
+      : await tx
+          .select({
+            id: bossDifficulties.id,
+            bossId: bossDifficulties.bossId,
+            cycle: bossDifficulties.cycle,
+          })
+          .from(bossDifficulties)
+          .where(inArray(bossDifficulties.id, difficultyIds))
+    ).map((row) => [row.id, row]),
+  )
+  const checked = parsed.flatMap((one) => {
+    const characterId = characterIds.get(one.index)
+    if (characterId === undefined) return []
+    const difficulty = difficulties.get(one.row.bossDifficultyId)
+    if (difficulty === undefined) {
+      results.reject(one.index, {
+        code: null,
+        reason: `난이도 표에 없는 줄이다: ${one.row.bossDifficultyId}`,
+      })
+      return []
+    }
+    if (one.row.periodCode[0] !== (difficulty.cycle === 'weekly' ? 'W' : 'M')) {
+      results.reject(one.index, {
+        code: null,
+        reason: `기간 값이 난이도의 주기와 다르다: ${one.row.periodCode}`,
+      })
+      return []
+    }
+    return [{ ...one, characterId, bossId: difficulty.bossId }]
+  })
+
+  const t = bossProfitEntries
+  const ids = checked.map(({ row }) => row.id)
+  const existing = new Set(
+    ids.length === 0
+      ? []
+      : (await tx.select({ id: t.id }).from(t).where(inArray(t.id, ids))).map((row) => row.id),
+  )
+  const pairs = distinct(
+    checked.map(({ characterId, row }) => keyText(characterId, row.periodCode)),
+  )
+  const liveOf = new Map<
+    string,
+    { id: string; bossDifficultyId: string; bossId: string; cleared: boolean }[]
+  >()
+  if (pairs.length > 0) {
+    const live = await tx
+      .select({
+        id: t.id,
+        characterId: t.characterId,
+        periodCode: t.periodCode,
+        bossDifficultyId: t.bossDifficultyId,
+        bossId: t.bossId,
+        clearRecordedBy: t.clearRecordedBy,
+      })
+      .from(t)
+      .where(
+        and(
+          isNull(t.deletedAt),
+          tupleIn(
+            sql`${t.characterId}, ${t.periodCode}`,
+            pairs.map((pair) => {
+              const [characterId, periodCode] = JSON.parse(pair) as [string, string]
+              return sql`(${characterId}::uuid, ${periodCode})`
+            }),
+          ),
+        ),
+      )
+    for (const row of live) {
+      const pair = keyText(row.characterId, row.periodCode)
+      liveOf.set(pair, [
+        ...(liveOf.get(pair) ?? []),
+        { ...row, cleared: row.clearRecordedBy !== null },
+      ])
+    }
+  }
+
+  const inserts: typeof checked = []
+  const oneByOne: Parsed<BossProfitEntryRow>[] = []
+  const seenIds = new Set<string>()
+  const seenKeys = new Set<string>()
+  for (const one of checked) {
+    const keys = entryKeys(one.row, one.characterId, one.bossId)
+    const live = liveOf.get(keyText(one.characterId, one.row.periodCode)) ?? []
+    if (
+      existing.has(one.row.id) ||
+      seenIds.has(one.row.id) ||
+      keys.some((key) => seenKeys.has(key)) ||
+      hasSameKey(live, one.row, one.bossId)
+    ) {
+      oneByOne.push(one)
+    } else {
+      inserts.push(one)
+    }
+    seenIds.add(one.row.id)
+    for (const key of keys) seenKeys.add(key)
+  }
+
+  if (inserts.length > 0) {
+    try {
+      await tx.transaction(async (savepoint) => {
+        await savepoint.insert(t).values(
+          inserts.map(({ row, characterId, bossId }) => ({
+            ...omit(row, ['mapleId', 'ocid']),
+            characterId,
+            bossId,
+          })),
+        )
+        for (const group of await groupsToSettle(savepoint, inserts)) {
+          await settleClearedDrops({ tx: savepoint, identity: ctx.identity }, group)
+        }
+      })
+      for (const one of inserts) results.ok(one.index, one.row.id)
+    } catch (error) {
+      if (!isRowViolation(error)) throw error
+      oneByOne.push(...inserts)
+    }
+  }
+  for (const one of oneByOne.sort((a, b) => a.index - b.index)) {
+    await writeOne(ctx, 'bossProfitEntries', one, results)
+  }
+  return results.list()
+}
+
+/**
+ * 넣은 줄의 묶음 가운데 처치 드롭 정리가 할 일이 있는 것. 처치한 줄이 있고, 다른 줄이나 드롭이 함께 있는 묶음이다. 처치한 줄이 없으면
+ * 정리는 아무것도 안 하고, 처치한 줄 하나뿐이고 드롭도 없으면 옮기거나 지울 줄이 없다.
+ */
+async function groupsToSettle(
+  tx: Tx,
+  rows: readonly { characterId: string; bossId: string; row: BossProfitEntryRow }[],
+): Promise<EntryGroup[]> {
+  const t = bossProfitEntries
+  const groups = [
+    ...new Map(
+      rows.map(({ characterId, bossId, row }) => [
+        keyText(characterId, bossId, row.periodCode),
+        sql`(${characterId}::uuid, ${bossId}::uuid, ${row.periodCode})`,
+      ]),
+    ).values(),
+  ]
+  if (groups.length === 0) return []
+  const found = await tx
+    .select({ characterId: t.characterId, bossId: t.bossId, periodCode: t.periodCode })
+    .from(t)
+    .where(
+      and(
+        isNull(t.deletedAt),
+        tupleIn(sql`${t.characterId}, ${t.bossId}, ${t.periodCode}`, groups),
+      ),
+    )
+    .groupBy(t.characterId, t.bossId, t.periodCode)
+    .having(
+      sql`bool_or(${t.clearRecordedBy} IS NOT NULL) AND (count(*) > 1 OR bool_or(EXISTS (
+        SELECT 1 FROM ${bossDrops} WHERE ${bossDrops.profitEntryId} = ${t.id} AND ${bossDrops.deletedAt} IS NULL)))`,
+    )
+  return found
+}
+
 /** 표마다 처음 올리기 */
 const IMPORTERS: Record<
   SyncImportTable,
@@ -461,6 +669,7 @@ const IMPORTERS: Record<
 > = {
   enhancementSettledDays: importSettledDays,
   enhancementTotals: (ctx, raws) => importDeviceRows(ctx, raws, enhancementTotalsImport),
+  bossProfitEntries: importBossProfitEntries,
   rememberedLevels: (ctx, raws) => importDeviceRows(ctx, raws, rememberedLevelsImport),
 }
 

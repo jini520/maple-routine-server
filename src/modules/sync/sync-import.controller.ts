@@ -7,7 +7,7 @@ import { importBody } from './sync.dto'
 import { type ImportRequest, SyncImportGuard } from './sync-import.guard'
 
 /**
- * 동기화의 처음 올리기. 처음 동기화가 기기의 무거운 세 표를 여러 줄씩 보낸다. 신원은 올리기와 같다. 동시에 도는 요청 수를
+ * 동기화의 처음 올리기. 처음 동기화가 기기의 무거운 표 넷(`SYNC_IMPORT_TABLES`)을 여러 줄씩 보낸다. 신원은 올리기와 같다. 동시에 도는 요청 수를
  * 가드가 막는다.
  */
 @Controller('v1/sync')

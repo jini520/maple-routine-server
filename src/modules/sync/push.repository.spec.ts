@@ -459,7 +459,8 @@ describeDb('SyncPushRepository', () => {
   it('강화 합계의 보정 금액을 받아 적고, 같은 줄을 다시 올리면 덮으며 비우면 지운다', async () => {
     const row = total({ correctedCostMeso: 5_100_000_000 })
     await push(me, upsert('enhancementTotals', row))
-    const read = async () => (await db.select().from(enhancementTotals)).map((r) => r.correctedCostMeso)
+    const read = async () =>
+      (await db.select().from(enhancementTotals)).map((r) => r.correctedCostMeso)
     expect(await read()).toEqual([5_100_000_000])
 
     await push(me, upsert('enhancementTotals', { ...row, correctedCostMeso: 0 }))

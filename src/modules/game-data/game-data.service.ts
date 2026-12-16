@@ -5,7 +5,11 @@ import { Inject, Injectable, Logger, type OnApplicationBootstrap } from '@nestjs
 import { DB, type Db } from '../../database/database.module'
 import { AppImagesRepository, type AppImagesSection } from '../app-images/app-images.repository'
 import { AssetPacks, type AssetPackView } from '../assets/asset-pack'
-import { AssetsRepository, type AssetFileView, type AssetsSection } from '../assets/assets.repository'
+import {
+  AssetsRepository,
+  type AssetFileView,
+  type AssetsSection,
+} from '../assets/assets.repository'
 import {
   ImageCropsRepository,
   WEB_CROP_TYPES,

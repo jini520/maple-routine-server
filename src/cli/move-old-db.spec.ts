@@ -1351,15 +1351,39 @@ describeDb('moveOldDb', () => {
       })
       .returning({ id: schema.assets.id })
     await newDb.insert(schema.imageCrops).values([
-      { type: 'boss_portrait_tile', assetId: portrait, widthPercent: 160, positionXPercent: 40, positionYPercent: 20 },
-      { type: 'boss_portrait', assetId: onlyNew?.id ?? '', widthPercent: 100, positionXPercent: 50, positionYPercent: 50 },
+      {
+        type: 'boss_portrait_tile',
+        assetId: portrait,
+        widthPercent: 160,
+        positionXPercent: 40,
+        positionYPercent: 20,
+      },
+      {
+        type: 'boss_portrait',
+        assetId: onlyNew?.id ?? '',
+        widthPercent: 100,
+        positionXPercent: 50,
+        positionYPercent: 50,
+      },
     ])
 
     expect(await moveOldDb(oldDb, newDb)).toMatchObject({ imageCrops: 2 })
     const kept = await newDb.select().from(schema.imageCrops)
     expect(kept.sort((a, b) => a.type.localeCompare(b.type))).toMatchObject([
-      { type: 'boss_portrait', assetId: portrait, widthPercent: 140, positionXPercent: 50, positionYPercent: 30 },
-      { type: 'boss_portrait_tile', assetId: portrait, widthPercent: 160, positionXPercent: 40, positionYPercent: 20 },
+      {
+        type: 'boss_portrait',
+        assetId: portrait,
+        widthPercent: 140,
+        positionXPercent: 50,
+        positionYPercent: 30,
+      },
+      {
+        type: 'boss_portrait_tile',
+        assetId: portrait,
+        widthPercent: 160,
+        positionXPercent: 40,
+        positionYPercent: 20,
+      },
     ])
   })
 

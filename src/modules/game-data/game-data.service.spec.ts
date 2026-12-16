@@ -244,7 +244,11 @@ describe('GameDataService', () => {
       ['p', { cutTypes: ['boss_portrait'], whole: false }],
     ])
     const cut = { id: 'cut:boss_portrait:p', file: `${'c'.repeat(64)}.webp`, sizeBytes: 9_000 }
-    const tile = { id: 'cut:boss_portrait_tile:p', file: `${'d'.repeat(64)}.webp`, sizeBytes: 12_000 }
+    const tile = {
+      id: 'cut:boss_portrait_tile:p',
+      file: `${'d'.repeat(64)}.webp`,
+      sizeBytes: 12_000,
+    }
     const cuts = { filesOf: jest.fn().mockResolvedValue({ files: [cut], webFiles: [tile] }) }
     const packs = { packOf: jest.fn().mockResolvedValue(null) }
     const bosses = { section: jest.fn().mockResolvedValue(catalog) }

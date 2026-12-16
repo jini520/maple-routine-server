@@ -34,7 +34,7 @@ describeDb('메이플 ID 의 주인', () => {
     return rows.map((row) => row.hash).sort()
   }
 
-  // 부계정의 기록은 1.0.15 부터 로그인의 세션으로 온다. 이 기기에 키가 없는 부계정의 기록도 세션으로 받는다.
+  // 부계정의 기록은 1.1.0 부터 로그인의 세션으로 온다. 이 기기에 키가 없는 부계정의 기록도 세션으로 받는다.
   it('로그인은 자기 메이플 ID 와 등록한 부계정의 메이플 ID 를 쓴다', async () => {
     await expect(assertOwnsMapleId(db, login, 'm-login')).resolves.toBeUndefined()
     await expect(assertOwnsMapleId(db, login, 'm-sub')).resolves.toBeUndefined()

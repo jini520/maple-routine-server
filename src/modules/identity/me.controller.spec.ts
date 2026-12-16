@@ -110,7 +110,7 @@ describe('MeController', () => {
     expect(res.json()).toEqual({ deletion: null })
   })
 
-  // 1.0.15 의 키 사용자는 메이플 ID 해시로 밝혀지고, 로그인한 기기가 메이플 ID 를 알리면 같은 넥슨 ID 의 줄이 합쳐진다.
+  // 1.1.0 의 키 사용자는 메이플 ID 해시로 밝혀지고, 로그인한 기기가 메이플 ID 를 알리면 같은 넥슨 ID 의 줄이 합쳐진다.
   it('키를 로그인에 다는 경로는 없다', async () => {
     const res = await app.inject({
       method: 'POST',

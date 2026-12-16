@@ -433,7 +433,7 @@ describeDb('NexonAccountsRepository', () => {
           type: 'visit',
           name: '',
           platform: 'ios',
-          appVersion: '1.0.15',
+          appVersion: '1.1.0',
           occurredAt: new Date('2026-11-01T00:00:00Z'),
         })
 

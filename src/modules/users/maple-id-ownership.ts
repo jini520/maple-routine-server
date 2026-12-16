@@ -12,7 +12,7 @@ export class MapleIdNotOwned extends Error {}
 
 /**
  * 그 넥슨 계정이 쓸 수 있는 메이플 ID 해시들. 자기 메이플 ID 와, 로그인이면 그 로그인에 등록된 부계정의 메이플 ID 다. 부계정의
- * 기록은 1.0.15 부터 로그인의 세션으로 온다. 로그인 없는 계정에는 등록된 부계정이 없어 자기 것만 나온다.
+ * 기록은 1.1.0 부터 로그인의 세션으로 온다. 로그인 없는 계정에는 등록된 부계정이 없어 자기 것만 나온다.
  */
 export function ownedMapleIds(nexonAccountId: string): SQL {
   return sql`(SELECT ${mapleIds.hash} FROM ${mapleIds}

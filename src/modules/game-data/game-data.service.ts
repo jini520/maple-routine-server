@@ -105,7 +105,8 @@ interface Built {
 /**
  * 게임 데이터 응답을 만들어 담아 두는 곳.
  *
- * 켜지면 곧바로 한 번 만든다. 다시 켠 뒤 처음 온 요청이 만들기를 다 기다리면 앱의 받기 시간 제한(15초)에 닿을 수 있다.
+ * 켜지면 곧바로 한 번 만든다. 다시 켠 뒤 처음 온 요청이 만들기를 다 기다리면 api 주소의 nginx 가 기다리는 10초를 넘어 504 가 될 수
+ * 있다.
  */
 @Injectable()
 export class GameDataService implements OnApplicationBootstrap {

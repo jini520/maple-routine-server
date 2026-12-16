@@ -351,7 +351,7 @@ describe('GameDataService.response', () => {
   })
 })
 
-// 다시 켠 뒤 첫 요청이 만들기를 기다리면, 그림을 다시 자르던 때 DB 박스에서 14초가 걸려 앱의 받기 시간 제한 15초에 닿았다.
+// 다시 켠 뒤 첫 요청이 만들기를 기다리면, 그림을 다시 자르던 때 DB 박스에서 14초가 걸려 api 주소의 nginx 가 기다리는 10초를 넘었다.
 describe('GameDataService.onApplicationBootstrap', () => {
   afterEach(() => jest.restoreAllMocks())
 

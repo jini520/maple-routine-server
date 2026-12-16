@@ -335,7 +335,7 @@ describe('ImageCuts', () => {
     }
   })
 
-  // 다시 켤 때마다 모두 다시 자르면 DB 박스에서 첫 응답이 14초 걸려 앱의 받기 시간 제한 15초에 닿았다.
+  // 다시 켤 때마다 모두 다시 자르면 DB 박스에서 첫 응답이 14초 걸려 api 주소의 nginx 가 기다리는 10초를 넘었다.
   it('다시 켜도 기록 파일의 자른 그림을 해시로 확인해 쓰고 다시 자르지 않는다', async () => {
     const portrait = await put(dir, 'p', await paint(778, 556, (x, y) => [x % 256, y % 256, 128]))
     const crops = [crop('boss_portrait', 'p', 120, 40, 30)]

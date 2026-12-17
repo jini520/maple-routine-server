@@ -10,7 +10,7 @@ import { migrate } from 'drizzle-orm/node-postgres/migrator'
 import { join } from 'node:path'
 import { Pool } from 'pg'
 
-/** 이미지에 그대로 실리는 SQL 폴더. Dockerfile 이 `src/database/migrations` 를 dist 옆에 복사한다. */
+/** 판에 그대로 실리는 SQL 폴더. `deploy/deploy.sh` 가 `src/database/migrations` 를 dist 옆에 함께 올린다. */
 const MIGRATIONS_FOLDER = join(__dirname, '..', '..', 'src', 'database', 'migrations')
 
 export async function migrateDatabase(databaseUrl: string): Promise<void> {

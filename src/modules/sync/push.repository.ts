@@ -3,7 +3,7 @@ import { Inject, Injectable } from '@nestjs/common'
 import { DB, type Db } from '../../database/database.module'
 import type { IdentityContext } from '../identity/identity.guard'
 import { lockOwners } from '../users/owner-locks'
-import { importBossProfitEntries } from './import.repository'
+import { importBossProfitEntries, importCashbookEntries } from './import.repository'
 import { type PushResult, rejectionOf } from './push-result'
 import { pushRecord } from './sync.dto'
 import { TABLE_WRITERS } from './tables'
@@ -19,30 +19,41 @@ function recordIdOf(raw: unknown): string | null {
   return typeof id === 'string' ? id : null
 }
 
-/** 보스 수익 건 넣기인지. 처음 동기화가 보내는 줄의 대부분이다. */
-function isBossEntryUpsert(raw: unknown): boolean {
+/** 이어진 넣기를 여러 줄 넣기로 적는 표. 처음 동기화가 보내는 줄의 대부분이다. */
+const BULK_WRITERS = {
+  bossProfitEntries: importBossProfitEntries,
+  cashbookEntries: importCashbookEntries,
+} as const
+
+type BulkTable = keyof typeof BULK_WRITERS
+
+/** 여러 줄 넣기로 적는 표의 넣기면 그 표 이름 */
+function bulkTableOf(raw: unknown): BulkTable | null {
   const envelope = pushRecord.safeParse(raw)
-  return (
-    envelope.success &&
-    envelope.data.table === 'bossProfitEntries' &&
-    envelope.data.action === 'upsert'
-  )
+  if (!envelope.success || envelope.data.action !== 'upsert') return null
+  const { table } = envelope.data
+  return table in BULK_WRITERS ? (table as BulkTable) : null
 }
 
-/** index 부터 이어진 보스 수익 건 넣기의 줄. 없으면 빈 배열 */
-function bossEntryRunAt(records: readonly unknown[], index: number): unknown[] {
+/** index 부터 이어진 같은 표의 넣기. 여러 줄 넣기로 적는 표가 아니면 null */
+function bulkRunAt(
+  records: readonly unknown[],
+  index: number,
+): { table: BulkTable; rows: unknown[] } | null {
+  const table = bulkTableOf(records[index])
+  if (table === null) return null
   const rows: unknown[] = []
-  for (let at = index; at < records.length && isBossEntryUpsert(records[at]); at += 1) {
+  for (let at = index; at < records.length && bulkTableOf(records[at]) === table; at += 1) {
     rows.push((records[at] as { row: unknown }).row)
   }
-  return rows
+  return { table, rows }
 }
 
 /**
  * 동기화의 올리기. 종류를 섞은 기록을 한 건씩 자기 트랜잭션에서 적는다. 한 건의 거절이 다른 건을 막지 않는다. 통째로 거절하면
  * 앱이 같은 묶음을 계속 다시 보내 그 사용자의 올리기가 멈춘다. 적기 전에 그 기록의 주인을 잠근다.
  *
- * 보스 수익 건 넣기가 두 건 이상 이어지면 처음 올리기 경로와 같은 쓰기로 한 트랜잭션에 적는다. 한 건씩 적으면 건마다 질의가
+ * 보스 수익 건이나 가계부 기록의 넣기가 두 건 이상 이어지면 처음 올리기 경로와 같은 쓰기로 한 트랜잭션에 적는다. 한 건씩 적으면 건마다 질의가
  * 열 번 넘게 차례로 나가 처음 동기화가 수 분씩 걸린다. 결과는 한 건씩 적을 때와 같다.
  */
 @Injectable()
@@ -53,12 +64,14 @@ export class SyncPushRepository {
     const results: PushResult[] = []
     let index = 0
     while (index < records.length) {
-      const run = bossEntryRunAt(records, index)
-      if (run.length > 1) {
+      const run = bulkRunAt(records, index)
+      if (run !== null && run.rows.length > 1) {
         results.push(
-          ...(await this.db.transaction((tx) => importBossProfitEntries({ tx, identity }, run))),
+          ...(await this.db.transaction((tx) =>
+            BULK_WRITERS[run.table]({ tx, identity }, run.rows),
+          )),
         )
-        index += run.length
+        index += run.rows.length
         continue
       }
       results.push(await this.pushOne(identity, records[index]))

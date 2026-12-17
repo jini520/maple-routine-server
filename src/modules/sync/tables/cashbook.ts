@@ -56,7 +56,7 @@ const INVENTORY_CONTENT = ['cashbookItemTypeId', 'addedQuantity'] as const
 const EQUIPMENT_TYPE_KEY = 'equipment'
 
 /** 품목의 대상 종류가 가리키는 표 */
-const ITEM_TARGET_TABLES = {
+export const ITEM_TARGET_TABLES = {
   hunting_ground: huntingGrounds,
   item: itemRows,
   spend_item: spendItems,

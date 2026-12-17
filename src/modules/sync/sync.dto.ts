@@ -446,6 +446,7 @@ export const SYNC_IMPORT_TABLES = [
   'enhancementTotals',
   'rememberedLevels',
   'bossProfitEntries',
+  'cashbookEntries',
 ] as const satisfies readonly SyncTableName[]
 export type SyncImportTable = (typeof SYNC_IMPORT_TABLES)[number]
 

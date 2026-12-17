@@ -38,8 +38,9 @@ ${script}
 /**
  * 아이템. 위에서 묶음 · 역할을 고르거나 찾으면 맞는 아이템이 20줄씩 선다. 그림 · 이름 · 묶음 · 착용 레벨 · 고가 · 역할을 칸에서 고친다.
  *
- * 드롭 아이템 · 강화 장비 · 사냥 전리품이 한 줄을 나눠 쓴다. 역할은 붙이기만 하고 빼지 않는다. 드롭 표 · 드롭 가격 기록이 key 로
- * 가리켜 빼면 앱에서 모르는 아이템이 되기 때문이다. 사냥 전리품의 종류 · NPC 가격 · 기간은 사냥 전리품 화면이 고친다.
+ * 드롭 아이템 · 강화 장비 · 사냥 전리품이 한 줄을 나눠 쓴다. 역할은 붙이기만 하고 빼지 않는다. 드롭 표 · 드롭 가격 기록 · 사냥
+ * 전리품 판매 기록이 key 로 가리켜 빼면 앱에서 모르는 아이템이 되기 때문이다. 사냥 전리품은 종류 · NPC 가격 · 기간을 정해 붙이고,
+ * 붙인 뒤의 NPC 가격 · 기간 · 차례는 사냥 전리품 화면이 고친다. 묶음 `사냥 전리품` 만 골라서는 전리품이 되지 않는다.
  * 반지 레벨 줄과 같은 물건의 따로 둔 줄은 원래 아이템을 고치면 따라 바뀌어 여기서 못 고친다.
  */
 export const ITEMS_HTML = page(
@@ -54,6 +55,7 @@ export const ITEMS_HTML = page(
 </style>`,
   `
   var ROLES = [['all', '전체'], ['drop', '드롭'], ['equipment', '강화'], ['loot', '사냥 전리품'], ['noicon', '그림 없음']];
+  var LOOT_TYPES = [['event', '이벤트'], ['consumable', '소비'], ['fragment', '조각']];
   var PAGE = 20, group = 'all', role = 'all', pageAt = 0, known = {};
   function lookup(id) { return known[id]; }
   function roleOk(it) {
@@ -87,7 +89,14 @@ export const ITEMS_HTML = page(
     if (it.isDrop) drop.input.querySelector('input').disabled = true;
     if (it.isEquipment) eq.input.querySelector('input').disabled = true;
     var nameBox = el('div', undefined, 'pair'); nameBox.appendChild(name.input); nameBox.appendChild(el('small', it.key + (it.followsKey ? ' · ' + it.followsKey + ' 를 따른다' : '')));
-    var roles = inline(drop.input, eq.input); if (it.huntLootType !== null) roles.appendChild(span('사냥 전리품', 'tag'));
+    var roles = inline(drop.input, eq.input);
+    if (it.huntLootType !== null) roles.appendChild(span('사냥 전리품', 'tag'));
+    else {
+      var attach = button('사냥 전리품 붙이기', 'btn ghost sm row-act'); attach.addEventListener('click', function () { attachLoot(it); });
+      // 가계부 폼이 전리품마다 그림을 세워 그림이 없으면 붙이지 못한다.
+      if (!it.icon) { attach.disabled = true; attach.title = '그림이 있어야 붙인다'; }
+      roles.appendChild(attach);
+    }
     cell(tr, icon.input); cell(tr, nameBox); cell(tr, grp.input); cell(tr, level.input, 'num'); cell(tr, valuable.input); cell(tr, roles);
     if (it.followsKey) tr.querySelectorAll('input, select, button').forEach(function (x) { x.disabled = true; });
     return tr;
@@ -108,19 +117,47 @@ export const ITEMS_HTML = page(
     pg.appendChild(pager(pages, pageAt, function (v) { if (!discardOk(batch)) return; pageAt = v; render(); }));
   }
 
+  /** 사냥 전리품의 종류 · NPC 가격 · 기간 칸. 아이템 더하기 창과 붙이기 창이 함께 쓴다. */
+  function lootFields() {
+    var grid = el('div', undefined, 'grid2'); var type = select(LOOT_TYPES, 'event');
+    var price = input('number'); price.min = '1'; price.disabled = true;
+    var from = input('text', 'mono'); from.placeholder = '2026-12-17'; var until = input('text', 'mono'); until.placeholder = '2027-01-21';
+    type.addEventListener('change', function () { price.disabled = type.value !== 'consumable'; });
+    grid.appendChild(field('전리품 종류', '못 바꾼다', type)); grid.appendChild(field('NPC 가격', '소비만', price));
+    grid.appendChild(field('시작', '비우면 처음부터', from)); grid.appendChild(field('끝', '그날부터 아님 · 비우면 끝없이', until));
+    return { grid: grid, value: function () { return { type: type.value, npcPriceMeso: type.value === 'consumable' && price.value.trim() !== '' ? Number(price.value) : null, validFrom: orNull(from.value), validUntil: orNull(until.value) }; } };
+  }
+
+  /** 이미 있는 아이템에 사냥 전리품을 붙인다. 이름 · 그림은 그 아이템의 것이다. */
+  function attachLoot(it) {
+    if (!discardOk(batch)) return;
+    var form = el('div', undefined, 'form-body'); var loot = lootFields(); form.appendChild(loot.grid);
+    var go = button('사냥 전리품 붙이기', 'btn'); form.appendChild(go);
+    var d = openForm(it.name + ' 사냥 전리품 붙이기', form); d.classList.add('mid');
+    go.addEventListener('click', async function () {
+      var body = Object.assign({ key: it.key, name: it.name, iconAssetId: it.icon.id }, loot.value());
+      var r = await call('POST', '/hunt-loot', body);
+      show(r.ok ? '사냥 전리품으로 붙였다: ' + it.name : fail('붙이지 못했다', r), !r.ok); if (r.ok) { d.close(); load(); }
+    });
+  }
+
   function addItem() {
     var form = el('div', undefined, 'form-body'); var grid = el('div', undefined, 'grid2');
     var key = input('text', 'mono'); key.placeholder = 'dreamy_belt'; var name = input('text'); var grp = select(groupChoices(), group === 'all' || group === 'none' ? '' : group);
-    var level = input('number'); level.min = '1'; var valuable = input('checkbox'), drop = input('checkbox'), eq = input('checkbox');
+    var level = input('number'); level.min = '1'; var valuable = input('checkbox'), drop = input('checkbox'), eq = input('checkbox'), isLoot = input('checkbox');
     var icon = { id: null }; var iconText = span('고르지 않았다', 'mono dim'); var pick = button('고르기', 'btn ghost sm');
     pick.addEventListener('click', function () { openAssetPicker({ categories: ['item', 'item_ring'], uploadCategory: 'item', current: icon.id, onPick: function (f) { icon.id = f ? f.id : null; iconText.textContent = f ? f.fileName + '.' + f.extension : '고르지 않았다'; } }); });
-    var checks = el('div', undefined, 'inline'); [[valuable, '고가'], [drop, '드롭 아이템'], [eq, '강화 장비']].forEach(function (x) { var l = el('label', undefined, 'check'); l.appendChild(x[0]); l.appendChild(document.createTextNode(x[1])); checks.appendChild(l); });
+    var checks = el('div', undefined, 'inline'); [[valuable, '고가'], [drop, '드롭 아이템'], [eq, '강화 장비'], [isLoot, '사냥 전리품']].forEach(function (x) { var l = el('label', undefined, 'check'); l.appendChild(x[0]); l.appendChild(document.createTextNode(x[1])); checks.appendChild(l); });
     grid.appendChild(field('key', '못 바꾼다', key)); grid.appendChild(field('이름', undefined, name)); grid.appendChild(field('묶음', undefined, grp)); grid.appendChild(field('착용 레벨', '강화 장비', level));
-    grid.appendChild(field('그림', '아이템 분류의 그림', inline(iconText, pick))); grid.appendChild(field('역할', '붙이면 뺄 수 없다', checks));
-    form.appendChild(grid); var go = button('아이템 더하기', 'btn'); form.appendChild(go);
+    // 역할 넷이 반쪽 폭에 들어가지 않아 한 줄을 다 쓴다.
+    var roleField = field('역할', '붙이면 뺄 수 없다', checks); roleField.style.gridColumn = '1 / -1';
+    grid.appendChild(field('그림', '아이템 분류의 그림', inline(iconText, pick))); grid.appendChild(roleField);
+    // 사냥 전리품을 고를 때만 종류 · NPC 가격 · 기간 칸이 선다.
+    var loot = lootFields(); loot.grid.hidden = true; isLoot.addEventListener('change', function () { loot.grid.hidden = !isLoot.checked; });
+    form.appendChild(grid); form.appendChild(loot.grid); var go = button('아이템 더하기', 'btn'); form.appendChild(go);
     var d = openForm('아이템 더하기', form); d.classList.add('mid');
     go.addEventListener('click', async function () {
-      var body = { key: key.value.trim(), name: name.value.trim(), groupKey: orNull(grp.value), iconAssetId: icon.id, isValuable: valuable.checked, requiredLevel: level.value.trim() === '' ? null : Number(level.value), isDrop: drop.checked, isEquipment: eq.checked };
+      var body = { key: key.value.trim(), name: name.value.trim(), groupKey: orNull(grp.value), iconAssetId: icon.id, isValuable: valuable.checked, requiredLevel: level.value.trim() === '' ? null : Number(level.value), isDrop: drop.checked, isEquipment: eq.checked, huntLoot: isLoot.checked ? loot.value() : null };
       var r = await call('POST', '/items', body);
       show(r.ok ? body.key + ' 를 더했다' : fail('더하지 못했다', r), !r.ok); if (r.ok) { d.close(); document.getElementById('q').value = body.key; load(); }
     });

@@ -14,7 +14,7 @@ import {
 import { storedFileName } from '../assets/asset-paths'
 import { AssetNotFound } from '../assets/asset-refs'
 import { type DbOrTx, sectionUpdatedAt, touchSection } from '../game-data/sections'
-import type { HuntLootType } from '../hunt-loot/hunt-loot.repository'
+import { type HuntLootRole, type HuntLootType, insertHuntLoot } from '../hunt-loot/hunt-loot.repository'
 import { type ItemKind, sameNameItem } from './items'
 
 /** 관리 화면 아이템 줄. 그림은 미리보기 주소(`/assets/<file>`)를 만들 파일 이름까지 든다. */
@@ -27,7 +27,7 @@ export interface ItemAdminRow {
   requiredLevel: number | null
   isDrop: boolean
   isEquipment: boolean
-  /** 사냥 전리품이면 그 분류. 분류 · NPC 가격 · 기간은 사냥 전리품 화면이 고친다. */
+  /** 사냥 전리품이면 그 분류. 분류는 못 바꾸고 NPC 가격 · 기간은 사냥 전리품 화면이 고친다. */
   huntLootType: HuntLootType | null
   icon: { id: string; fileName: string; extension: string; file: string } | null
   /** 원래 아이템을 따라 바뀌는 줄(반지 레벨 줄 · 같은 물건의 따로 둔 줄)이면 그 원래 아이템의 key. 직접 고치지 않는다. */
@@ -201,14 +201,21 @@ export class ItemsRepository {
 
   /**
    * 같은 key 는 ItemExists, 이름이 같은 다른 key 는 ItemNameTaken, 모르는 묶음은 InvalidItemGroup, 없는 그림은 AssetNotFound
-   * 다.
+   * 다. 전리품 줄을 못 넣으면 아이템 줄도 남지 않는다.
+   *
+   * @param huntLoot 사냥 전리품으로 더할 때의 전리품 칸
    */
-  async create(key: string, input: ItemInput): Promise<void> {
+  async create(key: string, input: ItemInput, huntLoot: HuntLootRole | null = null): Promise<void> {
     await this.db.transaction(async (tx) => {
       const [same] = await tx.select({ id: items.id }).from(items).where(eq(items.key, key))
       if (same !== undefined) throw new ItemExists(key)
-      await tx.insert(items).values({ key, ...(await columnsOf(tx, key, input)) })
+      const [row] = await tx
+        .insert(items)
+        .values({ key, ...(await columnsOf(tx, key, input)) })
+        .returning({ id: items.id })
+      if (row === undefined) throw new Error('insert 가 행을 안 돌려줬다')
       await touchSection(tx, 'items')
+      if (huntLoot !== null) await insertHuntLoot(tx, row.id, key, huntLoot)
     })
   }
 

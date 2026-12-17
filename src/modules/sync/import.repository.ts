@@ -1,5 +1,5 @@
 import { Inject, Injectable } from '@nestjs/common'
-import { and, eq, inArray, isNull, type SQL, sql } from 'drizzle-orm'
+import { and, eq, inArray, isNull, or, type SQL, sql } from 'drizzle-orm'
 import type { PgInsertValue, PgTable } from 'drizzle-orm/pg-core'
 import type { z } from 'zod'
 
@@ -10,6 +10,8 @@ import {
   bossDifficulties,
   bossDrops,
   bossProfitEntries,
+  characters,
+  dropSalePrices,
   cashbookEntries,
   cashbookEntryExchangeInputs,
   cashbookEntryFragmentUses,
@@ -25,12 +27,14 @@ import {
 } from '../../database/schema'
 import type { IdentityContext } from '../identity/identity.guard'
 import { MapleIdNotOwned } from '../users/maple-id-ownership'
-import { characterIdFor, mapleIdRowFor } from '../users/characters'
+import { characterIdFor, mapleIdRowFor, ownedCharacterIds } from '../users/characters'
 import type { Tx } from '../users/nexon-account-store'
 import { lockOwners } from '../users/owner-locks'
 import { type PushResult, rejectionOf } from './push-result'
 import { omit } from './row-owners'
 import {
+  type BossDropRow,
+  bossDropRow,
   type BossProfitEntryRow,
   bossProfitEntryRow,
   type CashbookEntryRow,
@@ -42,12 +46,18 @@ import {
   type RememberedLevelRow,
   rememberedLevelRow,
   type SyncImportTable,
+  type SyncTableName,
 } from './sync.dto'
 import { mapleIdOwner, reasonOf } from './sync-table'
 import type { WriteContext } from './sync-write'
 import { TABLE_WRITERS } from './tables'
-import { type EntryGroup, settleClearedDrops } from './tables/cleared-drops'
+import {
+  type EntryGroup,
+  settleClearedDrops,
+  settleLonelyClearedEntries,
+} from './tables/cleared-drops'
 import { accountMapleIdHashes } from './tables/account'
+import { obtainablePairs } from './tables/boss'
 import { ITEM_TARGET_TABLES } from './tables/cashbook'
 
 /** 결과에 붙일 기록 id. 몸이 틀려도 기기가 어느 줄인지 알게 보낸 그대로 꺼낸다. */
@@ -233,7 +243,7 @@ async function importDeviceRows<Row extends { id: string; mapleId: string; ocid:
 /** 줄 하나를 올리기의 쓰기로 적는다. 그 줄의 거절이 다른 줄을 되돌리지 않게 저장점 안에서 적는다. */
 async function writeOne(
   ctx: WriteContext,
-  name: SyncImportTable,
+  name: SyncTableName,
   one: Parsed<unknown>,
   results: ImportResults,
 ): Promise<void> {
@@ -893,6 +903,225 @@ export async function importCashbookEntries(
   }
   for (const one of oneByOne.sort((a, b) => a.index - b.index)) {
     await writeOne(ctx, 'cashbookEntries', one, results)
+  }
+  return results.list()
+}
+
+/**
+ * 이어진 보스 드롭 넣기. 올리기가 드롭 넣기가 이어지면 부른다. 처음 보는 드롭은 여러 줄 넣기로 넣고, 판매가 줄도 한 번에 맞춘다.
+ *
+ * 드롭은 처치 드롭 정리가 다른 수익 건의 드롭을 옮기므로, 결과가 한 건씩 적을 때와 같도록 여러 줄 넣기는 묶음(캐릭터 · 보스 · 기간)에
+ * 살아 있는 수익 건이 드롭의 수익 건 하나뿐일 때만 쓴다. 그때 정리는 옮길 드롭 없이 그 수익 건의 드롭만 다시 가린다. 수익 건이
+ * 지워졌거나, 같은 id · 같은 수익 건과 아이템의 드롭이 있거나, 한 요청에 같은 것이 두 번 오거나, 묶음에 다른 수익 건이 있으면
+ * 올리기의 쓰기로 한 건씩 적는다. 검사는 올리기와 같은 차례(수익 건 · 주인 · 얻을 수 있는 아이템)로 하고 거절 이유도 같다.
+ */
+export async function importBossDrops(
+  ctx: WriteContext,
+  raws: readonly unknown[],
+): Promise<PushResult[]> {
+  const { tx, identity } = ctx
+  const results = new ImportResults(raws)
+  const parsed = parseRows(raws, bossDropRow, results)
+  const entryIds = distinct(parsed.map(({ row }) => row.profitEntryId))
+  const e = bossProfitEntries
+  const readEntries = async () =>
+    new Map(
+      (entryIds.length === 0
+        ? []
+        : await tx
+            .select({
+              id: e.id,
+              characterId: e.characterId,
+              bossId: e.bossId,
+              bossDifficultyId: e.bossDifficultyId,
+              periodCode: e.periodCode,
+              worldId: e.worldId,
+              clearRecordedBy: e.clearRecordedBy,
+              deletedAt: e.deletedAt,
+              mapleIdHash: mapleIds.hash,
+              owned: sql<boolean>`${e.characterId} IN ${ownedCharacterIds(identity.nexonAccountId)}`,
+            })
+            .from(e)
+            .innerJoin(characters, eq(characters.id, e.characterId))
+            .innerJoin(mapleIds, eq(mapleIds.id, characters.mapleId))
+            .where(inArray(e.id, entryIds))
+      ).map((entry) => [entry.id, entry]),
+    )
+  const hashes = distinct([...(await readEntries()).values()].map((entry) => entry.mapleIdHash))
+  await lockOwners(tx, hashes.map(mapleIdOwner), 'write')
+  // 잠금을 기다리는 동안 같은 주인의 다른 쓰기가 수익 건을 고쳤을 수 있어 잠근 뒤 다시 읽는다.
+  const entries = await readEntries()
+
+  const oneByOne: Parsed<BossDropRow>[] = []
+  const withEntry = parsed.flatMap((one) => {
+    const entry = entries.get(one.row.profitEntryId)
+    if (entry === undefined) {
+      results.reject(one.index, { code: null, reason: `수익 건이 없다: ${one.row.profitEntryId}` })
+      return []
+    }
+    if (!entry.owned) {
+      results.reject(one.index, rejectionOf(new MapleIdNotOwned(entry.mapleIdHash))!)
+      return []
+    }
+    if (entry.deletedAt !== null) {
+      oneByOne.push(one)
+      return []
+    }
+    return [{ ...one, entry }]
+  })
+  const obtainable = await obtainablePairs(tx, [
+    ...new Map(
+      withEntry.map(({ row, entry }) => [
+        `${entry.bossId} ${row.itemId}`,
+        { bossId: entry.bossId, itemId: row.itemId },
+      ]),
+    ).values(),
+  ])
+  const checked = withEntry.filter((one) => {
+    if (obtainable.has(`${one.entry.bossId} ${one.row.itemId}`)) return true
+    results.reject(one.index, {
+      code: null,
+      reason: `그 보스에서 얻을 수 없는 아이템이다: ${one.row.itemId}`,
+    })
+    return false
+  })
+
+  const d = bossDrops
+  const ids = checked.map(({ row }) => row.id)
+  const existing = new Set(
+    ids.length === 0
+      ? []
+      : (await tx.select({ id: d.id }).from(d).where(inArray(d.id, ids))).map((row) => row.id),
+  )
+  const keyOf = (entryId: string, itemId: string) => keyText(entryId, itemId)
+  const keys = distinct(checked.map(({ row }) => keyOf(row.profitEntryId, row.itemId)))
+  const liveKeys = new Set(
+    (keys.length === 0
+      ? []
+      : await tx
+          .select({ profitEntryId: d.profitEntryId, itemId: d.itemId })
+          .from(d)
+          .where(
+            and(
+              isNull(d.deletedAt),
+              tupleIn(
+                sql`${d.profitEntryId}, ${d.itemId}`,
+                keys.map((key) => {
+                  const [entryId, itemId] = JSON.parse(key) as [string, string]
+                  return sql`(${entryId}::uuid, ${itemId}::uuid)`
+                }),
+              ),
+            ),
+          )
+    ).map((row) => keyOf(row.profitEntryId, row.itemId)),
+  )
+  const groupKey = (entry: { characterId: string; bossId: string; periodCode: string }) =>
+    keyText(entry.characterId, entry.bossId, entry.periodCode)
+  const groups = [...new Map(checked.map(({ entry }) => [groupKey(entry), entry])).values()]
+  const lonely = new Set(
+    (groups.length === 0
+      ? []
+      : await tx
+          .select({ characterId: e.characterId, bossId: e.bossId, periodCode: e.periodCode })
+          .from(e)
+          .where(
+            and(
+              isNull(e.deletedAt),
+              tupleIn(
+                sql`${e.characterId}, ${e.bossId}, ${e.periodCode}`,
+                groups.map(
+                  (entry) =>
+                    sql`(${entry.characterId}::uuid, ${entry.bossId}::uuid, ${entry.periodCode})`,
+                ),
+              ),
+            ),
+          )
+          .groupBy(e.characterId, e.bossId, e.periodCode)
+          .having(sql`count(*) = 1`)
+    ).map(groupKey),
+  )
+
+  const inserts: typeof checked = []
+  const seenIds = new Set<string>()
+  const seenKeys = new Set<string>()
+  for (const one of checked) {
+    const key = keyOf(one.row.profitEntryId, one.row.itemId)
+    if (
+      existing.has(one.row.id) ||
+      seenIds.has(one.row.id) ||
+      seenKeys.has(key) ||
+      liveKeys.has(key) ||
+      !lonely.has(groupKey(one.entry))
+    ) {
+      oneByOne.push(one)
+    } else {
+      inserts.push(one)
+    }
+    seenIds.add(one.row.id)
+    seenKeys.add(key)
+  }
+
+  if (inserts.length > 0) {
+    try {
+      await tx.transaction(async (savepoint) => {
+        await insertChunks(
+          savepoint,
+          d,
+          inserts.map(({ row }) => row),
+        )
+        const priced = inserts.filter(
+          ({ row }) =>
+            row.priceStatus === 'entered' && row.salePriceMeso !== null && row.pricedAt !== null,
+        )
+        const mine = or(isNull(dropSalePrices.userId), eq(dropSalePrices.userId, identity.userId))
+        for (let at = 0; at < priced.length; at += INSERT_CHUNK) {
+          await savepoint
+            .insert(dropSalePrices)
+            .values(
+              priced.slice(at, at + INSERT_CHUNK).map(({ row, entry }) => ({
+                id: row.id,
+                userId: identity.userId,
+                itemId: row.itemId,
+                worldId: entry.worldId,
+                salePriceMeso: row.salePriceMeso!,
+                pricedAt: sql`LEAST(${row.pricedAt!.toISOString()}::timestamptz, now())`,
+              })),
+            )
+            .onConflictDoUpdate({
+              target: dropSalePrices.id,
+              set: {
+                userId: sql`excluded.user_id`,
+                itemId: sql`excluded.item_id`,
+                worldId: sql`excluded.world_id`,
+                salePriceMeso: sql`excluded.sale_price_meso`,
+                pricedAt: sql`excluded.priced_at`,
+                updatedAt: sql`now()`,
+              },
+              setWhere: mine,
+            })
+        }
+        const unpriced = inserts.filter((one) => !priced.includes(one)).map(({ row }) => row.id)
+        if (unpriced.length > 0) {
+          await savepoint
+            .delete(dropSalePrices)
+            .where(and(inArray(dropSalePrices.id, unpriced), mine))
+        }
+        await settleLonelyClearedEntries({ tx: savepoint, identity }, [
+          ...new Map(
+            inserts
+              .filter(({ entry }) => entry.clearRecordedBy !== null)
+              .map(({ entry }) => [entry.id, entry]),
+          ).values(),
+        ])
+      })
+      for (const one of inserts) results.ok(one.index, one.row.id)
+    } catch (error) {
+      if (!isRowViolation(error)) throw error
+      oneByOne.push(...inserts)
+    }
+  }
+  for (const one of oneByOne.sort((a, b) => a.index - b.index)) {
+    await writeOne(ctx, 'bossDrops', one, results)
   }
   return results.list()
 }

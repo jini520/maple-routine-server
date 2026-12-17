@@ -440,11 +440,12 @@ export type PushBody = z.infer<typeof pushBody>
 /** 처음 올리기의 한 요청에 싣는 줄 수. 본문 상한(256KB)도 함께 걸어, 앱은 둘 다 넘지 않게 나눈다. */
 export const IMPORT_ROW_LIMIT = 1_000
 
-/** 처음 올리기 경로로 받는 표. 처음 올리기 줄의 대부분이라 이 셋을 여러 줄 넣기로 받으면 몰림 대부분을 다스린다. */
+/** 처음 올리기 경로로 받는 표. 처음 올리기 줄의 대부분이라 이 표들을 여러 줄 넣기로 받으면 몰림 대부분을 다스린다. */
 export const SYNC_IMPORT_TABLES = [
   'enhancementSettledDays',
   'enhancementTotals',
   'rememberedLevels',
+  'bossProfitEntries',
 ] as const satisfies readonly SyncTableName[]
 export type SyncImportTable = (typeof SYNC_IMPORT_TABLES)[number]
 

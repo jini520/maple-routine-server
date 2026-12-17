@@ -344,6 +344,95 @@ describeDb('SyncPushRepository', () => {
     expect(queries).toBeLessThan(60)
   })
 
+  // 처음 동기화는 가계부 기록도 100건씩 올린다. 기록마다 품목 · 입력 줄을 갈아 끼우느라 한 건씩 적으면 건마다 질의가 더 많다.
+  it('이어진 가계부 기록 넣기는 한 건씩 보낼 때와 같은 결과 · 기록 · 딸린 줄을 남기고, 처음 보는 기록의 질의 수는 건수에 비례하지 않는다', async () => {
+    const plain = (mapleId: string, ocid: string | null, over: Record<string, unknown> = {}) => ({
+      id: randomUUID(),
+      mapleId,
+      ocid,
+      categoryId: ref.categoryId,
+      date: '2026-11-20',
+      recordedAt: '2026-11-20T03:00:00Z',
+      items: [{ itemName: '재획', amountMeso: 300 }],
+      ...over,
+    })
+    const caseOf = (mapleId: string, ocid: string) => {
+      const first = plain(mapleId, ocid)
+      return [
+        first,
+        { ...transfer({}), mapleId, ocid },
+        plain(mapleId, null),
+        plain(mapleId, ocid, {
+          huntInput: { characterLevel: 260 },
+          exchangeInput: { soldMeso: 100 },
+          fragmentUses: [{ fragmentSource: 'hunt', ocid, fragmentQuantity: 3 }],
+        }),
+        plain(mapleId, ocid, {
+          items: [
+            { targetType: 'item', targetId: randomUUID(), itemName: '없는 아이템', amountMeso: 1 },
+          ],
+        }),
+        // 한 요청에 같은 기록이 두 번 오면 뒤의 값으로 덮는다.
+        { ...first, items: [{ itemName: '재획', amountMeso: 400 }] },
+        ...Array.from({ length: 30 }, (_, i) =>
+          plain(mapleId, ocid, { date: `2026-10-${String(i + 1).padStart(2, '0')}` }),
+        ),
+      ]
+    }
+    const one = caseOf(M_ME, O_ME)
+    const oneResults = []
+    for (const row of one) oneResults.push(...(await push(me, upsert('cashbookEntries', row))))
+
+    const pool = new Pool({ connectionString: TEST_DATABASE_URL })
+    let queries = 0
+    const counted = new SyncPushRepository(
+      drizzle(pool, { schema, logger: { logQuery: () => (queries += 1) } }),
+    )
+    const run = caseOf(M_OTHER, O_ALT)
+    const runResults = await counted.push(
+      other,
+      run.map((row) => upsert('cashbookEntries', row)),
+    )
+    await pool.end()
+
+    const indexOf = (rows: { id: string }[], id: string | null | undefined) =>
+      rows.findIndex((row) => row.id === id)
+    const shape = (
+      results: { ok: boolean; code?: string | null; id?: string | null }[],
+      rows: { id: string }[],
+    ) => results.map((r) => (r.ok ? `ok:${indexOf(rows, r.id)}` : r.code))
+    expect(shape(runResults, run)).toEqual(shape(oneResults, one))
+    const saved = async (rows: { id: string }[]) => {
+      const entries = (await db.select().from(cashbookEntries)).filter(
+        (r) => indexOf(rows, r.id) >= 0,
+      )
+      const items = await db.select().from(schema.cashbookEntryItems)
+      const transfers = await db.select().from(cashbookEntryTransferInputs)
+      const hunts = await db.select().from(schema.cashbookEntryHuntInputs)
+      const exchanges = await db.select().from(schema.cashbookEntryExchangeInputs)
+      const fragments = await db.select().from(cashbookEntryFragmentUses)
+      return entries
+        .map((r) => [
+          indexOf(rows, r.id),
+          r.characterId === null,
+          r.date,
+          items
+            .filter((item) => item.entryId === r.id)
+            .map((item) => `${item.itemName}:${item.amountMeso}`)
+            .sort(),
+          [transfers, hunts, exchanges, fragments].map(
+            (children) => children.filter((child) => child.entryId === r.id).length,
+          ),
+          fragments.filter((use) => use.entryId === r.id).every((use) => use.characterId !== null),
+        ])
+        .sort((a, b) => Number(a[0]) - Number(b[0]))
+    }
+    expect(await saved(run)).toEqual(await saved(one))
+    expect((await saved(run)).length).toBe(34)
+    // 같은 id 둘째 줄은 한 건씩 적고 없는 품목 대상 하나는 검사에서 거절한다. 처음 보는 34건은 질의 몇 번에 든다.
+    expect(queries).toBeLessThan(60)
+  })
+
   // 판매가는 시세를 재는 표라 서버가 드롭을 받을 때 적는다. 지운 처치의 판매가가 시세에 남으면 안 된다.
   it('가격을 적은 드롭은 판매가 줄을 적고, 수익 건을 지우면 그 드롭에 표식을 적고 판매가 줄을 지운다', async () => {
     const first = entry()

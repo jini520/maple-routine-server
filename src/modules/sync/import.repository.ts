@@ -1,5 +1,6 @@
 import { Inject, Injectable } from '@nestjs/common'
 import { and, eq, inArray, isNull, type SQL, sql } from 'drizzle-orm'
+import type { PgInsertValue, PgTable } from 'drizzle-orm/pg-core'
 import type { z } from 'zod'
 
 import type { ErrorCode } from '../../common/error-codes'
@@ -9,6 +10,12 @@ import {
   bossDifficulties,
   bossDrops,
   bossProfitEntries,
+  cashbookEntries,
+  cashbookEntryExchangeInputs,
+  cashbookEntryFragmentUses,
+  cashbookEntryHuntInputs,
+  cashbookEntryItems,
+  cashbookEntryTransferInputs,
   enhancementSettledDays,
   enhancementTotals,
   hexaCores,
@@ -26,6 +33,8 @@ import { omit } from './row-owners'
 import {
   type BossProfitEntryRow,
   bossProfitEntryRow,
+  type CashbookEntryRow,
+  cashbookEntryRow,
   type EnhancementSettledDayRow,
   enhancementSettledDayRow,
   type EnhancementTotalRow,
@@ -39,6 +48,7 @@ import type { WriteContext } from './sync-write'
 import { TABLE_WRITERS } from './tables'
 import { type EntryGroup, settleClearedDrops } from './tables/cleared-drops'
 import { accountMapleIdHashes } from './tables/account'
+import { ITEM_TARGET_TABLES } from './tables/cashbook'
 
 /** 결과에 붙일 기록 id. 몸이 틀려도 기기가 어느 줄인지 알게 보낸 그대로 꺼낸다. */
 function recordIdOf(raw: unknown): string | null {
@@ -662,6 +672,231 @@ async function groupsToSettle(
   return found
 }
 
+/** 여러 줄 넣기를 나눠 넣는 줄 수. 한 문장의 인자 수 상한(65,535)을 품목처럼 칸이 많은 표에서도 넘지 않게 한다. */
+const INSERT_CHUNK = 1_000
+
+async function insertChunks<T extends PgTable>(
+  tx: Tx,
+  table: T,
+  values: readonly PgInsertValue<T>[],
+): Promise<void> {
+  for (let at = 0; at < values.length; at += INSERT_CHUNK) {
+    await tx.insert(table).values(values.slice(at, at + INSERT_CHUNK))
+  }
+}
+
+/** 메이플 ID 해시 · ocid 해시 쌍마다 캐릭터 줄 id. 신원의 것이 아니면 그 거절을 담는다. */
+async function characterIdsByPair(
+  ctx: WriteContext,
+  pairs: readonly string[],
+): Promise<Map<string, string | MapleIdNotOwned>> {
+  const found = new Map<string, string | MapleIdNotOwned>()
+  for (const pair of distinct(pairs)) {
+    const [mapleId, ocid] = JSON.parse(pair) as [string, string]
+    try {
+      found.set(pair, await characterIdFor(ctx.tx, ctx.identity.nexonAccountId, mapleId, ocid))
+    } catch (error) {
+      if (!(error instanceof MapleIdNotOwned)) throw error
+      found.set(pair, error)
+    }
+  }
+  return found
+}
+
+/**
+ * 가계부 기록의 처음 올리기. 처음 보는 기록은 기록과 딸린 줄(품목 · 사냥 · 이전 · 환전 · 조각 사용)을 표마다 여러 줄 넣기로 넣는다.
+ *
+ * 가계부 기록은 내용으로 가리지 않아 같은 기준의 줄이 없다. 같은 id 의 줄이 있거나 한 요청에 같은 id 가 두 번 오면 올리기의 쓰기로
+ * 한 건씩 적는다. 검사는 올리기와 같은 차례(품목 대상 · 메이플 ID · 캐릭터 · 받는 캐릭터 · 조각을 가져온 캐릭터)로 하고 거절 이유도
+ * 같다. 새로 넣은 기록은 넣을 때 변경 번호를 받고 딸린 줄은 같은 트랜잭션에 들어가, 올리기처럼 번호를 다시 올리지 않는다.
+ */
+export async function importCashbookEntries(
+  ctx: WriteContext,
+  raws: readonly unknown[],
+): Promise<PushResult[]> {
+  const { tx, identity } = ctx
+  const results = new ImportResults(raws)
+  const parsed = parseRows(raws, cashbookEntryRow, results)
+  await lockOwners(tx, distinct(parsed.map(({ row }) => row.mapleId)).map(mapleIdOwner), 'write')
+
+  const targetKey = (type: string, id: string) => keyText(type, id)
+  const foundTargets = new Set<string>()
+  for (const [type, table] of Object.entries(ITEM_TARGET_TABLES)) {
+    const ids = distinct(
+      parsed.flatMap(({ row }) =>
+        row.items.flatMap((item) =>
+          item.targetType === type && item.targetId !== null ? [item.targetId] : [],
+        ),
+      ),
+    )
+    if (ids.length === 0) continue
+    for (const found of await tx
+      .select({ id: table.id })
+      .from(table)
+      .where(inArray(table.id, ids))) {
+      foundTargets.add(targetKey(type, found.id))
+    }
+  }
+
+  const mapleIdOf = new Map<string, string | MapleIdNotOwned>()
+  for (const hash of distinct(parsed.map(({ row }) => row.mapleId))) {
+    try {
+      mapleIdOf.set(hash, await mapleIdRowFor(tx, identity.nexonAccountId, hash))
+    } catch (error) {
+      if (!(error instanceof MapleIdNotOwned)) throw error
+      mapleIdOf.set(hash, error)
+    }
+  }
+  const characterOf = await characterIdsByPair(
+    ctx,
+    parsed.flatMap(({ row }) => [
+      ...(row.ocid === null ? [] : [keyText(row.mapleId, row.ocid)]),
+      ...(row.transferInput?.receiverMapleId != null && row.transferInput.receiverOcid != null
+        ? [keyText(row.transferInput.receiverMapleId, row.transferInput.receiverOcid)]
+        : []),
+      ...row.fragmentUses.flatMap((use) =>
+        use.ocid === null ? [] : [keyText(row.mapleId, use.ocid)],
+      ),
+    ]),
+  )
+  const characterIdOrNull = (pair: string | null): string | null | MapleIdNotOwned =>
+    pair === null ? null : characterOf.get(pair)!
+
+  const checked = parsed.flatMap((one) => {
+    const { row } = one
+    const missing = row.items.find(
+      (item) =>
+        item.targetType !== null &&
+        item.targetId !== null &&
+        !foundTargets.has(targetKey(item.targetType, item.targetId)),
+    )
+    if (missing !== undefined) {
+      results.reject(one.index, {
+        code: null,
+        reason: `종류가 말하는 표에 없는 대상이다: ${missing.targetId}`,
+      })
+      return []
+    }
+    const transfer = row.transferInput
+    const steps = [
+      mapleIdOf.get(row.mapleId)!,
+      characterIdOrNull(row.ocid === null ? null : keyText(row.mapleId, row.ocid)),
+      characterIdOrNull(
+        transfer?.receiverMapleId != null && transfer.receiverOcid != null
+          ? keyText(transfer.receiverMapleId, transfer.receiverOcid)
+          : null,
+      ),
+      ...row.fragmentUses.map((use) =>
+        characterIdOrNull(use.ocid === null ? null : keyText(row.mapleId, use.ocid)),
+      ),
+    ]
+    const refused = steps.find((step) => step instanceof MapleIdNotOwned)
+    if (refused !== undefined) {
+      results.reject(one.index, rejectionOf(refused)!)
+      return []
+    }
+    const [mapleId, characterId, receiverCharacterId, ...fragmentCharacterIds] = steps as (
+      string | null
+    )[]
+    return [
+      {
+        ...one,
+        mapleId: mapleId!,
+        characterId,
+        receiverCharacterId,
+        fragmentCharacterIds,
+      },
+    ]
+  })
+
+  const t = cashbookEntries
+  const ids = checked.map(({ row }) => row.id)
+  const existing = new Set(
+    ids.length === 0
+      ? []
+      : (await tx.select({ id: t.id }).from(t).where(inArray(t.id, ids))).map((row) => row.id),
+  )
+  const inserts: typeof checked = []
+  const oneByOne: Parsed<CashbookEntryRow>[] = []
+  const seenIds = new Set<string>()
+  for (const one of checked) {
+    if (existing.has(one.row.id) || seenIds.has(one.row.id)) oneByOne.push(one)
+    else inserts.push(one)
+    seenIds.add(one.row.id)
+  }
+
+  if (inserts.length > 0) {
+    try {
+      await tx.transaction(async (savepoint) => {
+        await insertChunks(
+          savepoint,
+          t,
+          inserts.map(({ row, mapleId, characterId }) => ({
+            ...omit(row, [
+              'mapleId',
+              'ocid',
+              'items',
+              'huntInput',
+              'transferInput',
+              'exchangeInput',
+              'fragmentUses',
+            ]),
+            mapleId,
+            characterId,
+          })),
+        )
+        await insertChunks(
+          savepoint,
+          cashbookEntryItems,
+          inserts.flatMap(({ row }) => row.items.map((item) => ({ ...item, entryId: row.id }))),
+        )
+        await insertChunks(
+          savepoint,
+          cashbookEntryHuntInputs,
+          inserts.flatMap(({ row }) =>
+            row.huntInput === null ? [] : [{ ...row.huntInput, entryId: row.id }],
+          ),
+        )
+        await insertChunks(
+          savepoint,
+          cashbookEntryExchangeInputs,
+          inserts.flatMap(({ row }) =>
+            row.exchangeInput === null ? [] : [{ ...row.exchangeInput, entryId: row.id }],
+          ),
+        )
+        await insertChunks(
+          savepoint,
+          cashbookEntryTransferInputs,
+          inserts.flatMap(({ row, receiverCharacterId }) => {
+            if (row.transferInput === null) return []
+            const transfer = omit(row.transferInput, ['receiverMapleId', 'receiverOcid'])
+            return [{ ...transfer, receiverCharacterId, entryId: row.id }]
+          }),
+        )
+        await insertChunks(
+          savepoint,
+          cashbookEntryFragmentUses,
+          inserts.flatMap(({ row, fragmentCharacterIds }) =>
+            row.fragmentUses.map((use, at) => ({
+              ...omit(use, ['ocid']),
+              characterId: fragmentCharacterIds[at] ?? null,
+              entryId: row.id,
+            })),
+          ),
+        )
+      })
+      for (const one of inserts) results.ok(one.index, one.row.id)
+    } catch (error) {
+      if (!isRowViolation(error)) throw error
+      oneByOne.push(...inserts)
+    }
+  }
+  for (const one of oneByOne.sort((a, b) => a.index - b.index)) {
+    await writeOne(ctx, 'cashbookEntries', one, results)
+  }
+  return results.list()
+}
+
 /** 표마다 처음 올리기 */
 const IMPORTERS: Record<
   SyncImportTable,
@@ -670,6 +905,7 @@ const IMPORTERS: Record<
   enhancementSettledDays: importSettledDays,
   enhancementTotals: (ctx, raws) => importDeviceRows(ctx, raws, enhancementTotalsImport),
   bossProfitEntries: importBossProfitEntries,
+  cashbookEntries: importCashbookEntries,
   rememberedLevels: (ctx, raws) => importDeviceRows(ctx, raws, rememberedLevelsImport),
 }
 

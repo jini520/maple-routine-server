@@ -1,5 +1,5 @@
-# 도커 없이 박스에서 서버를 돌리는 systemd 유닛. 설치와 배포는 README 의 `도커 없이 돌리기` 다.
-# 같은 박스의 Postgres 를 지키려고 메모리 상한을 둔다. 넘치면 서버만 죽고 3초 뒤 다시 뜬다.
+# 앱 박스에서 서버를 돌리는 systemd 유닛. 설치와 배포는 README 의 `배포와 운영` 이다.
+# 박스의 메모리(952MB)를 nginx 와 나눠 쓰려고 상한을 둔다. 넘치면 서버만 죽고 3초 뒤 다시 뜬다.
 [Unit]
 Description=maple-routine server
 After=network-online.target

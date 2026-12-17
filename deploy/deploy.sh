@@ -3,11 +3,11 @@
 # 맥에서 받은 node_modules 를 그대로 올린다. 그림을 자르는 sharp 만 네이티브 파일이 플랫폼마다 달라서, 박스의 플랫폼
 # (linux · x64 · glibc)을 주어 받는다. 맥의 것을 올리면 서버가 sharp 를 불러오다 멈춘다.
 #
-# 쓰는 법(저장소 맨 위에서): deploy/deploy.sh ubuntu@152.69.225.126
+# 쓰는 법(저장소 맨 위에서): deploy/deploy.sh ubuntu@158.179.175.230
 # 박스에는 README 의 `도커 없이 돌리기` 로 사용자 · 폴더 · 환경 파일 · systemd 유닛이 먼저 있어야 한다.
 set -euo pipefail
 
-TARGET="${1:?박스 주소를 준다. 예: ubuntu@152.69.225.126}"
+TARGET="${1:?박스 주소를 준다. 예: ubuntu@158.179.175.230}"
 SHA="$(git rev-parse --short HEAD)"
 if ! git diff --quiet || ! git diff --cached --quiet; then
   echo "커밋하지 않은 변경이 있다. 올린 것이 어느 커밋인지 알 수 있게 커밋하고 올린다." >&2

@@ -11,6 +11,7 @@ import {
   describeDb,
   insertAsset,
   insertNexonAccount,
+  insertRecordReferences,
   openTestDb,
   TEST_DATABASE_URL,
   type TestDb,
@@ -143,6 +144,55 @@ describeDb('SyncImportRepository', () => {
     ].map((r) => r.changeSeq)
     expect(seqs).toHaveLength(5)
     expect(new Set(seqs).size).toBe(5)
+  })
+
+  // 1.1.0 출시 날 올리기로 받은 줄의 83% 가 보스 수익 건이었다. 한 건씩 적으면 처음 동기화가 수 분씩 걸려 이 경로로도 받는다.
+  it('보스 수익 건을 받아 보스 줄을 난이도에서 채우고, 같은 기준의 줄은 올리기처럼 내용이 같으면 그 줄의 id 로 받고 다르면 duplicate_record 다', async () => {
+    const ref = await insertRecordReferences(db)
+    const entry = (over: Record<string, unknown> = {}) => ({
+      id: randomUUID(),
+      mapleId: M_ME,
+      ocid: O_ME,
+      bossDifficultyId: ref.hard,
+      periodCode: 'W202647',
+      worldId: ref.worldId,
+      crystalPriceMeso: 300,
+      crystalReceivedMeso: 150,
+      splitType: 'even',
+      partySize: 2,
+      splitShareMillipercent: null,
+      splitFeePercent: null,
+      splitFeeFollowsMvpGrade: false,
+      clearedDate: '2026-11-20',
+      clearRecordedBy: 'auto',
+      ...over,
+    })
+    const first = entry()
+    const next = entry({ periodCode: 'W202648' })
+
+    const results = await importRows(
+      me,
+      'bossProfitEntries',
+      first,
+      next,
+      { ...first, id: randomUUID() },
+      { ...first, id: randomUUID(), crystalReceivedMeso: 1 },
+    )
+
+    expect(results.map((r) => (r.ok ? r.id : r.code))).toEqual([
+      first.id,
+      next.id,
+      first.id,
+      'duplicate_record',
+    ])
+    const rows = await db.select().from(schema.bossProfitEntries)
+    expect(rows.map((r) => [r.id, r.bossId]).sort()).toEqual(
+      [
+        [first.id, ref.bossId],
+        [next.id, ref.bossId],
+      ].sort(),
+    )
+    expect(new Set(rows.map((r) => r.changeSeq)).size).toBe(2)
   })
 
   // 한 줄 때문에 요청 전체를 거절하면 앱이 같은 요청을 다시 보내기만 해 처음 동기화가 끝나지 않는다.

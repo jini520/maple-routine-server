@@ -285,6 +285,65 @@ describeDb('SyncPushRepository', () => {
     expect(results.map((r) => (r.ok ? r.id : null))).toEqual([null, null, good.id, null])
   })
 
+  // 처음 동기화는 보스 수익 건을 100건씩 올린다. 한 건씩 적으면 건마다 질의가 차례로 나가 100건 한 요청이 몇 초씩 걸렸다(1.1.0
+  // 출시 날 1.7~6.9초). 앱은 처음 동기화가 끝날 때까지 잠금 화면이라 사용자가 그동안 기다린다.
+  it('이어진 보스 수익 건 넣기는 한 건씩 보낼 때와 같은 결과 · 줄을 남기고, 처음 보는 줄의 질의 수는 건수에 비례하지 않는다', async () => {
+    const pre = {
+      crystalPriceMeso: null,
+      crystalReceivedMeso: null,
+      clearedDate: null,
+      clearRecordedBy: null,
+      splitType: null,
+      partySize: null,
+      splitFeeFollowsMvpGrade: true,
+    }
+    const caseOf = (mapleId: string, ocid: string) => {
+      const cleared = entry({ mapleId, ocid })
+      return [
+        cleared,
+        // 같은 보스 · 기간의 처치 전 줄. 처치한 줄이 있어 정리가 지운다.
+        entry({ mapleId, ocid, bossDifficultyId: ref.normal, ...pre }),
+        { ...cleared, id: randomUUID() },
+        { ...cleared, id: randomUUID(), crystalReceivedMeso: 1 },
+        entry({ mapleId, ocid, bossDifficultyId: randomUUID() }),
+        entry({ mapleId, ocid, periodCode: 'M202611' }),
+        ...Array.from({ length: 40 }, (_, i) =>
+          entry({ mapleId, ocid, periodCode: `W2026${String(i + 1).padStart(2, '0')}` }),
+        ),
+      ]
+    }
+    const one = caseOf(M_ME, O_ME)
+    const oneResults = []
+    for (const row of one) oneResults.push(...(await push(me, upsert('bossProfitEntries', row))))
+
+    const pool = new Pool({ connectionString: TEST_DATABASE_URL })
+    let queries = 0
+    const counted = new SyncPushRepository(
+      drizzle(pool, { schema, logger: { logQuery: () => (queries += 1) } }),
+    )
+    const run = caseOf(M_OTHER, O_ALT)
+    const runResults = await counted.push(
+      other,
+      run.map((row) => upsert('bossProfitEntries', row)),
+    )
+    await pool.end()
+
+    const shape = (
+      results: { ok: boolean; code?: string | null; id?: string | null }[],
+      rows: { id: string }[],
+    ) => results.map((r) => (r.ok ? `ok:${rows.findIndex((row) => row.id === r.id)}` : r.code))
+    expect(shape(runResults, run)).toEqual(shape(oneResults, one))
+    const saved = async (rows: { id: string }[]) =>
+      (await db.select().from(bossProfitEntries))
+        .filter((r) => rows.some((row) => row.id === r.id))
+        .map((r) => [rows.findIndex((row) => row.id === r.id), r.deletedAt === null, r.periodCode])
+        .sort((a, b) => Number(a[0]) - Number(b[0]))
+    expect(await saved(run)).toEqual(await saved(one))
+    expect((await saved(run)).length).toBe(42)
+    // 같은 기준 둘은 한 건씩 적고 틀린 난이도 · 기간 둘은 검사에서 거절한다. 처음 보는 42줄은 질의 몇 번에 든다(한 건씩이면 600번 넘게).
+    expect(queries).toBeLessThan(60)
+  })
+
   // 판매가는 시세를 재는 표라 서버가 드롭을 받을 때 적는다. 지운 처치의 판매가가 시세에 남으면 안 된다.
   it('가격을 적은 드롭은 판매가 줄을 적고, 수익 건을 지우면 그 드롭에 표식을 적고 판매가 줄을 지운다', async () => {
     const first = entry()

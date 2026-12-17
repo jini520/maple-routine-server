@@ -2,7 +2,7 @@
   "name": "maple-routine-server",
   "version": "0.2.0",
   "private": true,
-  "description": "메이플 루틴 서버. NestJS MVC. 옛 서버는 legacy/ 에 있다",
+  "description": "메이플 루틴 서버. NestJS MVC",
   "engines": {
     "node": ">=22"
   },

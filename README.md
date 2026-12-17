@@ -12,7 +12,6 @@ src/
   database/    Drizzle 스키마(Model) · 마이그레이션 · 모듈
   clients/     넥슨 Open API · 넥슨 Open ID · 넥슨 버킷 · FCM
   modules/     기능. 모듈마다 controller · service · repository · job · dto
-legacy/        옛 서버(1.0.14 까지의 운영). 1.1.0 전환(2026-12-17)에서 운영에서 내렸다. 손대지 않는다
 ```
 
 ```
@@ -50,18 +49,21 @@ TEST_DATABASE_URL=postgres://test:test@127.0.0.1:15432/test npm run test:db
   /etc/maple-routine-server/fcm-key.json       FCM 서비스 계정 키(root:mapleroutine 640). 유닛이 ProtectHome 이라 홈에 두면 못 읽는다
   /etc/systemd/system/maple-routine-server.service   deploy/maple-routine-server.service. 사용자 mapleroutine, 127.0.0.1:4000, 메모리 상한 400MB
   /usr/local/lib/nodejs/node-v22.*/            Node 22. /usr/bin/node 가 가리킨다(apt nodejs 18 의 파일은 dpkg-divert 로 /usr/bin/node.nodejs18)
-  /etc/nginx/sites-available/mapleroutine      주소 넷(mapleroutine.store · api · admin · info)의 server 블록. 루트 · api 는 아래 서버 경로 snippet 을 include 하고, admin 은 모든 경로를 upstream maple_api 로 넘기며 auth_basic 을 건다
+  /etc/nginx/sites-available/mapleroutine      주소 넷(mapleroutine.store · api · admin · info)의 server 블록. 루트 · api 는 아래 서버 경로 snippet 을, 루트는 웹 snippet 도 include 하고, admin 은 모든 경로를 upstream maple_api 로 넘기며 auth_basic 을 건다
   /etc/nginx/sites-available/maple-routine-local   deploy/nginx/app-box-local.conf. 127.0.0.1:8080 에서 그림 · OTA 파일은 디스크에서 내고 나머지는 서버로
   /etc/nginx/snippets/mapleroutine-api-upstream.conf  deploy/nginx/app-box-api.conf. 루트 · api 의 서버 경로 · 점검 잠금 · 속도 제한
   /etc/nginx/conf.d/maple-api-upstream.conf    deploy/nginx/app-box-upstream.conf. upstream maple_api = 127.0.0.1:8080
-  /etc/nginx/snippets/mapleroutine-site.conf   루트와 info 가 함께 include 하는 안내 사이트
+  /etc/nginx/conf.d/maple-web-origins.conf     deploy/nginx/app-box-web-origins.conf. nginx 가 답하는 응답에 CORS 를 허락하는 웹 주소. env 의 WEB_ORIGINS 와 같게 둔다
+  /etc/nginx/snippets/mapleroutine-web.conf    앱 저장소 apps/web/deploy/mapleroutine-web.conf. 루트의 웹(/var/www/mapleroutine-web). 웹에 없는 주소는 안내 사이트 폴더에서 낸다
+  /etc/nginx/snippets/mapleroutine-site.conf   info 가 include 하는 안내 사이트(/var/www/mapleroutine)
   /etc/nginx/nginx.conf                        gzip 설정. JSON 을 줄인다(아래 nginx 압축)
   /srv/maple-routine-assets/                   그림 파일(<sha256>.<확장자>). 서버(mapleroutine)가 쓴다
   /srv/maple-routine-ota/                      OTA 매니페스트 · latest · releases.json 과 files/(번들 · 에셋). 앱 저장소의 발행 스크립트가 올리고 서버는 읽기만 한다. 주인은 ubuntu
   /srv/maple-routine-maintenance/              점검 파일. 루트 주소는 maintenance.json, api 주소는 api/maintenance.json(아래 점검 잠금). 있으면 그 주소가 점검 중이다. 서버는 읽지 않고 nginx 만 읽는다. 주인은 ubuntu
 DB 박스
   PostgreSQL 16 의 maple_routine(운영, 역할 maple_routine). pg_hba 는 앱 박스(10.0.0.55/32)만 scram 으로 받는다. max_connections 20
-  1.1.0 전환 전의 운영 DB(maple_routine_1014)와 심사 때 쓴 사본(maple_routine_next) · 멈춰 둔 심사용 서버가 남아 있다
+  1.1.0 전환 전의 운영 DB(maple_routine_1014)를 2027-01-17 무렵까지 남겨 둔다. 심사 때 쓴 사본 · 심사용 서버 · nginx 는 2026-12-17 에 지웠고,
+  그 서버를 돌리던 사용자 mapleroutine 과 Node 22 는 남아 있다
 ```
 
 ```
@@ -98,8 +100,9 @@ sudo -u postgres psql maple_routine
     `NEXON_OPENID_SCOPES`)은 넥슨 애플리케이션 둘(iOS · 안드로이드)의 값이다. api 콜백(`https://api.mapleroutine.store/v1/auth/nexon/callback`)은
     2026-11-24 넥슨이 승인했다. `PUBLIC_BASE_URL` 이 api 주소여야 그 콜백이 인가 주소에 실린다. 값을 다시 넣을 때는 원본을 백업하고
     `sudoedit` 로 큰따옴표를 붙여 넣은 뒤 다시 켜고, `POST /v1/auth/nexon/login` 이 api 콜백이 든 인가 주소를 돌려주는지 본다.
-  - `WEB_ORIGINS` · `WEB_RETURN_URL` 은 아직 웹 개발 서버(`http://localhost:3000`)다. 웹을 내면 `https://mapleroutine.store` 로 바꾼다(아래
-    웹 넥슨 로그인).
+  - `WEB_ORIGINS` 는 웹 주소와 웹 개발 서버 둘(`https://mapleroutine.store,http://localhost:3000`)이고, `WEB_RETURN_URL` 은
+    `https://mapleroutine.store/auth/nexon` 이다(2026-12-17 웹을 낸 날 바꿨다, 아래 웹 넥슨 로그인). `WEB_ORIGINS` 를 고치면 nginx 의
+    `conf.d/maple-web-origins.conf` 도 같게 고친다. 점검 상태는 nginx 가 답해서 그 목록으로 허락 헤더를 단다.
 - **1.1.0 전환에서 옛 DB 를 옮긴 순서**(2026-12-17, 앱 저장소 `ADR-099` 결정 43 · 64 · 65). 두 주소를 점검으로 잠그고 옛 컨테이너를
   세운 뒤 `pg_dump` 로 백업했다. 옛 DB 를 `maple_routine_1014` 로 이름을 바꾸고 같은 이름의 빈 `maple_routine` 에 마이그레이션을 돌렸다.
   새 관리 화면에서 맞춘 크롭이 남도록 사본(`maple_routine_next`)의 `assets` · `image_crops` 를 먼저 넣고, `sudo -u postgres` 로 옮겼다.
@@ -114,6 +117,7 @@ sudo -u postgres psql maple_routine
   ```
 
   같은 운영 사본으로 연습하면 옮기기는 3분쯤 걸렸다(운영 2,011명 · 사용 로그 27만 줄).
+
 - **처음 한 번 박스를 꾸미는 순서**: Node 22 를 nodejs.org 의 linux-x64 묶음(SHASUMS256 확인)으로 `/usr/local/lib/nodejs` 에 두고
   `/usr/bin/node` 를 잇는다(apt 의 nodejs 가 있으면 `dpkg-divert --local --rename` 으로 비킨다). `apt install nginx rsync`(rsync 는
   `deploy.sh` 가 쓴다). 시스템 사용자 `mapleroutine`, 위 폴더들, 환경 파일 · FCM 키, 유닛 · nginx 사이트 셋, 첫 `deploy.sh` 다.
@@ -177,8 +181,9 @@ sudo -u postgres psql maple_routine
   (`https://api.mapleroutine.store/v1/auth/nexon/callback`)만 등록되어 있다. 1.1.0 전환 전에는 api 주소가 DB 박스의 서버 develop 으로
   갔고, 전환 뒤에는 이 서버가 받는다.
   - env(`/etc/maple-routine-server/env`): `NEXON_WEB_CLIENT_ID` · `NEXON_WEB_CLIENT_SECRET`(콘솔의 웹 애플리케이션 값),
-    `WEB_RETURN_URL`(로그인이 끝나고 receipt 를 실어 돌아갈 웹 주소). 지금은 웹 개발 서버의 `http://localhost:3000/auth/nexon` 이고, 웹을
-    내면 `https://mapleroutine.store/auth/nexon` 으로 바꾼다. `WEB_RETURN_URL` 이 없으면 웹 로그인 시작이 500 이다. `WEB_REDIRECT_URI` 는
+    `WEB_RETURN_URL`(로그인이 끝나고 receipt 를 실어 돌아갈 웹 주소). 운영 웹의 `https://mapleroutine.store/auth/nexon` 이다. 값이 하나라서
+    웹 개발 서버(`localhost:3000`)에서 시작한 넥슨 로그인도 운영 웹으로 돌아가고, 짝이 시작한 탭에만 있어 마무리하지 못한다. 개발
+    서버에서는 API 키 로그인이나 이미 받은 세션으로 본다. `WEB_RETURN_URL` 이 없으면 웹 로그인 시작이 500 이다. `WEB_REDIRECT_URI` 는
     비워 둔다. 비면 `PUBLIC_BASE_URL` 에 콜백 경로를 붙인 위 api 콜백이다.
   - 넥슨 동의 화면의 `취소` 는 state 없이 오므로 서버가 웹인지 모르고 앱 스킴으로 돌려보낸다. 그래서 웹에서 동의를 취소하면 브라우저가
     앱 스킴을 열지 못해 에러 화면이 뜬다.
@@ -240,17 +245,19 @@ sudo -u postgres psql maple_routine
       include snippets/mapleroutine-api-upstream.conf;
   }
 
-  # 점검 상태. 이 주소의 파일이 있으면 점검 중이다.
+  # 점검 상태. 이 주소의 파일이 있으면 점검 중이다. 웹이 다른 주소에서 읽으므로 웹 주소에 CORS 를 허락한다.
   location = /v1/maintenance {
       root $maintenance_dir;
       add_header Cache-Control "no-store" always;
+      add_header Access-Control-Allow-Origin $maple_web_origin always;
+      add_header Vary Origin always;
       try_files /maintenance.json =204;
   }
 
   # OTA 확인은 점검 중에도 서버로 넘긴다. 나머지 줄은 /v1/ 블록과 같다.
   location /v1/ota/ {
       limit_req zone=notice_api burst=20 nodelay;
-      proxy_pass http://127.0.0.1:4000;
+      proxy_pass http://maple_api;
       ...
   }
 

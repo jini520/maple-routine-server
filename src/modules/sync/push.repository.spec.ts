@@ -455,21 +455,19 @@ describeDb('SyncPushRepository', () => {
         { ...first, id: randomUUID() },
         drop(randomUUID()),
         drop(entries[1].id, { itemId: ref.otherItemId }),
-        ...entries
-          .slice(1)
-          .map((one, i) =>
-            drop(
-              one.id,
-              i % 2 === 0
-                ? {}
-                : {
-                    priceStatus: 'pending',
-                    salePriceMeso: null,
-                    saleReceivedMeso: null,
-                    pricedAt: null,
-                  },
-            ),
+        ...entries.slice(1).map((one, i) =>
+          drop(
+            one.id,
+            i % 2 === 0
+              ? {}
+              : {
+                  priceStatus: 'pending',
+                  salePriceMeso: null,
+                  saleReceivedMeso: null,
+                  pricedAt: null,
+                },
           ),
+        ),
       ]
     }
     const one = await caseOf(me, M_ME, O_ME)

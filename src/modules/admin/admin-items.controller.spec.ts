@@ -2,6 +2,7 @@ import { FastifyAdapter, type NestFastifyApplication } from '@nestjs/platform-fa
 import { Test } from '@nestjs/testing'
 
 import { AssetNotFound } from '../assets/asset-refs'
+import { HuntLootPriceShape } from '../hunt-loot/hunt-loot.repository'
 import {
   ItemGroupExists,
   ItemGroupInUse,
@@ -86,7 +87,7 @@ describe('AdminItemsController', () => {
       payload: { key: 'giant_terror', ...body },
     })
     expect(created.statusCode).toBe(201)
-    expect(items.create).toHaveBeenCalledWith('giant_terror', body)
+    expect(items.create).toHaveBeenCalledWith('giant_terror', body, null)
 
     items.update.mockResolvedValue(true)
     expect(
@@ -107,6 +108,48 @@ describe('AdminItemsController', () => {
     ])
       expect((await app.inject({ method: 'POST', url: '/items', payload })).statusCode).toBe(400)
     expect(items.create).not.toHaveBeenCalled()
+  })
+
+  describe('사냥 전리품으로 더하기', () => {
+    const ticket = {
+      key: 'safe_ticket',
+      ...body,
+      name: '금고 티켓 교환권',
+      groupKey: 'hunt_loot',
+      iconAssetId: '16ed9a51-d8ec-433f-8d15-4ee72b31d4f9',
+      requiredLevel: null,
+      isValuable: false,
+      isDrop: false,
+      isEquipment: false,
+    }
+    const event = { type: 'event', npcPriceMeso: null, validFrom: '2026-12-17', validUntil: '2027-01-21' }
+
+    it('전리품 칸을 아이템과 함께 저장소에 넘긴다', async () => {
+      const res = await app.inject({ method: 'POST', url: '/items', payload: { ...ticket, huntLoot: event } })
+      expect(res.statusCode).toBe(201)
+      const { key, ...input } = ticket
+      expect(items.create).toHaveBeenCalledWith(key, input, event)
+    })
+
+    it('그림이 없거나, NPC 가격이 종류와 안 맞거나, 기간이 거꾸로이면 400 이고 저장소를 안 부른다', async () => {
+      for (const payload of [
+        { ...ticket, iconAssetId: null, huntLoot: event },
+        { ...ticket, huntLoot: { ...event, type: 'consumable' } },
+        { ...ticket, huntLoot: { ...event, npcPriceMeso: 5100 } },
+        { ...ticket, huntLoot: { ...event, validFrom: '2027-01-21', validUntil: '2026-12-17' } },
+      ])
+        expect((await app.inject({ method: 'POST', url: '/items', payload })).statusCode).toBe(400)
+      expect(items.create).not.toHaveBeenCalled()
+    })
+
+    it('표가 NPC 가격 모양을 거절하면 400 이다', async () => {
+      items.create.mockRejectedValueOnce(new HuntLootPriceShape('safe_ticket'))
+      const res = await app.inject({ method: 'POST', url: '/items', payload: { ...ticket, huntLoot: event } })
+      expect([res.statusCode, res.json<{ message: string }>().message]).toEqual([
+        400,
+        'NPC 가격은 소비에만 있고 소비에는 반드시 있다',
+      ])
+    })
   })
 
   it('저장소의 거절을 상태 코드로 옮긴다', async () => {

@@ -16,6 +16,7 @@ import { z } from 'zod'
 
 import { ZodValidationPipe } from '../../common/zod-validation.pipe'
 import { AssetNotFound } from '../assets/asset-refs'
+import { HuntLootPriceShape } from '../hunt-loot/hunt-loot.repository'
 import {
   ItemGroupExists,
   ItemGroupInUse,
@@ -32,7 +33,7 @@ import {
   ItemRoleRemoved,
   ItemsRepository,
 } from '../items/items.repository'
-import { moveBody, snakeKey } from './admin.dto'
+import { huntLootRoleBody, moveBody, snakeKey } from './admin.dto'
 import { ITEM_GROUPS_HTML, ITEMS_HTML } from './views/items'
 
 const itemBody = z.object({
@@ -44,14 +45,20 @@ const itemBody = z.object({
   isDrop: z.boolean(),
   isEquipment: z.boolean(),
 })
-const itemCreateBody = itemBody.extend({ key: snakeKey.max(80) })
+/** 사냥 전리품으로 더하면 그림이 있어야 한다. 가계부 폼이 전리품마다 그림을 세운다. */
+const itemCreateBody = itemBody
+  .extend({ key: snakeKey.max(80), huntLoot: huntLootRoleBody.nullish() })
+  .refine((b) => b.huntLoot == null || b.iconAssetId !== null, {
+    message: '사냥 전리품은 그림이 있어야 한다',
+    path: ['iconAssetId'],
+  })
 
 const groupBody = z.object({ type: z.enum(ITEM_KIND_KEYS), name: z.string().trim().min(1).max(50) })
 const groupCreateBody = groupBody.extend({ key: snakeKey.max(80) })
 
 const ROLE_NAMES: Record<string, string> = { isDrop: '드롭 아이템', isEquipment: '강화 장비' }
 
-/** 아이템 화면. 분류 트리 · 그림 격자 · 편집 서랍으로 아이템 표 하나를 고치고, 트리에서 묶음을 고친다(앱 저장소 ADR-187 결정 2 · 6). */
+/** 아이템 화면과 묶음 화면. 표의 칸에서 아이템 표 하나를 고치고, 묶음 화면에서 묶음을 고친다(앱 저장소 ADR-187 결정 2 · 6). */
 @Controller()
 export class AdminItemsController {
   constructor(
@@ -85,9 +92,20 @@ export class AdminItemsController {
   async create(
     @Body(new ZodValidationPipe(itemCreateBody)) body: z.infer<typeof itemCreateBody>,
   ): Promise<void> {
-    const { key, ...input } = body
+    const { key, huntLoot, ...input } = body
     try {
-      await this.items.create(key, input satisfies ItemInput)
+      await this.items.create(
+        key,
+        input satisfies ItemInput,
+        huntLoot == null
+          ? null
+          : {
+              type: huntLoot.type,
+              npcPriceMeso: huntLoot.npcPriceMeso ?? null,
+              validFrom: huntLoot.validFrom ?? null,
+              validUntil: huntLoot.validUntil ?? null,
+            },
+      )
     } catch (error) {
       throw httpError(error)
     }
@@ -182,5 +200,7 @@ function httpError(error: unknown): unknown {
     return new ConflictException(`아이템이 든 묶음은 못 지운다: ${error.message}`)
   if (error instanceof AssetNotFound)
     return new BadRequestException(`그림 표에 없는 그림이다: ${error.message}`)
+  if (error instanceof HuntLootPriceShape)
+    return new BadRequestException('NPC 가격은 소비에만 있고 소비에는 반드시 있다')
   return error
 }

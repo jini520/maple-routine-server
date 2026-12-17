@@ -303,3 +303,71 @@ async function moveIntoCleared(
       )
   }
 }
+
+/**
+ * 묶음에 살아 있는 수익 건이 처치한 수익 건 하나뿐인 묶음들의 처치 드롭 정리. `settleClearedDrops` 를 묶음마다 부른 것과 같다.
+ * 옮겨 올 드롭과 지울 다른 수익 건이 없어 그 수익 건의 드롭만 다시 가린다. 드롭은 한 번에 읽고, 자리 찾기는 난이도 · 기간마다
+ * 한 번만 만든다. 이어진 드롭 넣기가 묶음마다 정리를 부르면 질의가 묶음 수에 비례해 나가기 때문이다.
+ */
+export async function settleLonelyClearedEntries(
+  ctx: WriteContext,
+  targets: readonly (ClearedEntry & { periodCode: string })[],
+): Promise<void> {
+  const { tx, identity } = ctx
+  if (targets.length === 0) return
+  const drops: GroupDrop[] = await tx
+    .select({
+      id: bossDrops.id,
+      itemId: bossDrops.itemId,
+      category: bossDrops.category,
+      profitEntryId: bossDrops.profitEntryId,
+      difficulty: bossDifficulties.difficulty,
+    })
+    .from(bossDrops)
+    .innerJoin(bossProfitEntries, eq(bossProfitEntries.id, bossDrops.profitEntryId))
+    .innerJoin(bossDifficulties, eq(bossDifficulties.id, bossProfitEntries.bossDifficultyId))
+    .where(
+      and(
+        inArray(
+          bossDrops.profitEntryId,
+          targets.map((target) => target.id),
+        ),
+        isNull(bossDrops.deletedAt),
+      ),
+    )
+  const places = new Map<string, (itemId: string) => string | null>()
+  let sameItemsOf: ((itemId: string) => string[]) | null = null
+  const remove: string[] = []
+  for (const target of targets) {
+    const start = periodStartDateOf(target.periodCode)
+    const own = drops.filter((drop) => drop.profitEntryId === target.id)
+    if (start === null || own.length === 0) continue
+    const placeKey = `${target.bossDifficultyId} ${start}`
+    let placeOf = places.get(placeKey)
+    if (placeOf === undefined) {
+      placeOf = await placeFinder(tx, target.bossDifficultyId, start)
+      places.set(placeKey, placeOf)
+    }
+    sameItemsOf ??= await sameItemFinder(tx)
+    const plan = planClearedDrops(target.id, own, placeOf, sameItemsOf)
+    remove.push(...plan.remove)
+    const before = new Map(own.map((drop) => [drop.id, drop]))
+    for (const { id, itemId } of plan.keep) {
+      if (before.get(id)?.itemId === itemId) continue
+      await tx
+        .update(bossDrops)
+        .set({ itemId, updatedAt: sql`now()` })
+        .where(eq(bossDrops.id, id))
+      await tx
+        .update(dropSalePrices)
+        .set({ itemId, updatedAt: sql`now()` })
+        .where(
+          and(
+            eq(dropSalePrices.id, id),
+            or(isNull(dropSalePrices.userId), eq(dropSalePrices.userId, identity.userId)),
+          ),
+        )
+    }
+  }
+  if (remove.length > 0) await markDropsDeleted(tx, identity.userId, inArray(bossDrops.id, remove))
+}

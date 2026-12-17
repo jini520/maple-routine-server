@@ -3,7 +3,11 @@ import { Inject, Injectable } from '@nestjs/common'
 import { DB, type Db } from '../../database/database.module'
 import type { IdentityContext } from '../identity/identity.guard'
 import { lockOwners } from '../users/owner-locks'
-import { importBossProfitEntries, importCashbookEntries } from './import.repository'
+import {
+  importBossDrops,
+  importBossProfitEntries,
+  importCashbookEntries,
+} from './import.repository'
 import { type PushResult, rejectionOf } from './push-result'
 import { pushRecord } from './sync.dto'
 import { TABLE_WRITERS } from './tables'
@@ -22,6 +26,7 @@ function recordIdOf(raw: unknown): string | null {
 /** 이어진 넣기를 여러 줄 넣기로 적는 표. 처음 동기화가 보내는 줄의 대부분이다. */
 const BULK_WRITERS = {
   bossProfitEntries: importBossProfitEntries,
+  bossDrops: importBossDrops,
   cashbookEntries: importCashbookEntries,
 } as const
 
@@ -53,7 +58,7 @@ function bulkRunAt(
  * 동기화의 올리기. 종류를 섞은 기록을 한 건씩 자기 트랜잭션에서 적는다. 한 건의 거절이 다른 건을 막지 않는다. 통째로 거절하면
  * 앱이 같은 묶음을 계속 다시 보내 그 사용자의 올리기가 멈춘다. 적기 전에 그 기록의 주인을 잠근다.
  *
- * 보스 수익 건이나 가계부 기록의 넣기가 두 건 이상 이어지면 처음 올리기 경로와 같은 쓰기로 한 트랜잭션에 적는다. 한 건씩 적으면 건마다 질의가
+ * 보스 수익 건 · 보스 드롭 · 가계부 기록의 넣기가 두 건 이상 이어지면 처음 올리기 경로와 같은 쓰기로 한 트랜잭션에 적는다. 한 건씩 적으면 건마다 질의가
  * 열 번 넘게 차례로 나가 처음 동기화가 수 분씩 걸린다. 결과는 한 건씩 적을 때와 같다.
  */
 @Injectable()

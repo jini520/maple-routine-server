@@ -12,7 +12,6 @@ src/
   database/    Drizzle 스키마(Model) · 마이그레이션 · 모듈
   clients/     넥슨 Open API · 넥슨 Open ID · 넥슨 버킷 · FCM
   modules/     기능. 모듈마다 controller · service · repository · job · dto
-legacy/        옛 서버(1.0.14 까지의 운영). 1.1.0 전환(2026-12-17)에서 운영에서 내렸다. 손대지 않는다
 ```
 
 ```
@@ -114,6 +113,7 @@ sudo -u postgres psql maple_routine
   ```
 
   같은 운영 사본으로 연습하면 옮기기는 3분쯤 걸렸다(운영 2,011명 · 사용 로그 27만 줄).
+
 - **처음 한 번 박스를 꾸미는 순서**: Node 22 를 nodejs.org 의 linux-x64 묶음(SHASUMS256 확인)으로 `/usr/local/lib/nodejs` 에 두고
   `/usr/bin/node` 를 잇는다(apt 의 nodejs 가 있으면 `dpkg-divert --local --rename` 으로 비킨다). `apt install nginx rsync`(rsync 는
   `deploy.sh` 가 쓴다). 시스템 사용자 `mapleroutine`, 위 폴더들, 환경 파일 · FCM 키, 유닛 · nginx 사이트 셋, 첫 `deploy.sh` 다.

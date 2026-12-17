@@ -4,7 +4,6 @@
   "exclude": [
     "node_modules",
     "dist",
-    "legacy",
     "src/**/*.spec.ts",
     "drizzle.config.ts",
     "src/database/test-db.ts"

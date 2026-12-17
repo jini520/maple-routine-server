@@ -52,12 +52,12 @@ describe('SyncImportController', () => {
   afterEach(() => jest.restoreAllMocks())
 
   // 처음 올리기의 대부분인 세 표만 이 경로로 온다. 나머지 표는 줄마다 딸린 줄을 다루는 올리기가 맡는다.
-  it('세 표만 받고 줄 배열을 그대로 넘기며, 다른 표 · 빈 배열 · 1,000줄을 넘는 요청은 400 이다', async () => {
+  it('처음 올리기 표만 받고 줄 배열을 그대로 넘기며, 다른 표 · 빈 배열 · 1,000줄을 넘는 요청은 400 이다', async () => {
     const rows = [{ mapleId: 'x', apiType: 'cube', historyDate: '2026-10-20' }]
     imports.import.mockResolvedValue([{ recordId: null, ok: true, id: 'd1' }])
 
     const ok = await send({ table: 'enhancementSettledDays', rows })
-    const otherTable = await send({ table: 'cashbookEntries', rows })
+    const otherTable = await send({ table: 'mvpGradeHistory', rows })
     const empty = await send({ table: 'enhancementTotals', rows: [] })
     const tooMany = await send({
       table: 'enhancementTotals',
@@ -95,7 +95,7 @@ describe('SyncImportController', () => {
     finish()
     const firstDone = await first
     const unauthorized = await send({ table: 'enhancementTotals', rows: [{}] }, {})
-    const invalid = await send({ table: 'cashbookEntries', rows: [{}] })
+    const invalid = await send({ table: 'mvpGradeHistory', rows: [{}] })
     const after = await send({ table: 'enhancementTotals', rows: [{}] })
 
     expect([low.statusCode, high.statusCode]).toEqual([503, 503])

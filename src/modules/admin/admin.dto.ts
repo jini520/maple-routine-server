@@ -339,6 +339,14 @@ export const huntLootCreateBody = huntLootBase
     path: ['npcPriceMeso'],
   })
 export type HuntLootCreateBody = z.infer<typeof huntLootCreateBody>
+/** 아이템 화면에서 아이템에 붙이는 전리품 칸. 이름 · 그림은 아이템의 것을 쓴다. */
+export const huntLootRoleBody = huntLootBase
+  .pick({ type: true, npcPriceMeso: true, validFrom: true, validUntil: true })
+  .refine(periodOrder, PERIOD_MESSAGE)
+  .refine(npcPriceShape, {
+    message: 'NPC 가격은 소비에만 있고 소비에는 반드시 있다',
+    path: ['npcPriceMeso'],
+  })
 /** 종류는 기록의 폼을 정해 못 바꾼다. 가격과 종류가 맞는지는 표의 CHECK 가 본다. */
 export const huntLootUpdateBody = huntLootBase
   .omit({ key: true, type: true })

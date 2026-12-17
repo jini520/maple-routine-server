@@ -40,6 +40,8 @@ export interface HuntLootAdminRow {
 
 export type HuntLootInput = HuntLootAdminRow
 export type HuntLootUpdate = Omit<HuntLootAdminRow, 'key' | 'type'>
+/** 아이템에 붙이는 전리품 칸. 이름 · 그림은 아이템 줄의 것을 쓴다. */
+export type HuntLootRole = Pick<HuntLootAdminRow, 'type' | 'npcPriceMeso' | 'validFrom' | 'validUntil'>
 
 export class HuntLootExists extends Error {}
 /** NPC 가격이 종류와 안 맞는다. 소비에만 있고 소비에는 반드시 있다. */
@@ -120,29 +122,7 @@ export class HuntLootRepository {
         .from(huntLootItems)
         .where(eq(huntLootItems.itemId, itemId))
       if (taken !== undefined) throw new HuntLootExists(input.key)
-      const [last] = await tx
-        .select({ max: sql<number | null>`max(${huntLootItems.sortOrder})` })
-        .from(huntLootItems)
-      let row: { id: string } | undefined
-      try {
-        ;[row] = await tx
-          .insert(huntLootItems)
-          .values({
-            itemId,
-            type: input.type,
-            npcPriceMeso: input.npcPriceMeso,
-            validFrom: input.validFrom,
-            validUntil: input.validUntil,
-            sortOrder: (last?.max ?? -1) + 1,
-          })
-          .returning({ id: huntLootItems.id })
-      } catch (error) {
-        if (isCheckViolation(error)) throw new HuntLootPriceShape(input.key)
-        throw error
-      }
-      if (row === undefined) throw new Error('insert 가 행을 안 돌려줬다')
-      await touchSection(tx, 'huntLoot')
-      return row
+      return insertHuntLoot(tx, itemId, input.key, input)
     })
   }
 
@@ -234,4 +214,41 @@ export class HuntLootRepository {
     if (row === undefined) throw new Error('insert 가 행을 안 돌려줬다')
     return row.id
   }
+}
+
+/**
+ * 아이템 줄에 전리품 줄을 차례의 맨 뒤로 넣는다. 가격이 종류와 안 맞으면 HuntLootPriceShape 다. 아이템 줄과 같은
+ * 트랜잭션에서 불러야 전리품 줄을 못 넣을 때 아이템 줄도 남지 않는다.
+ *
+ * @param key 거절에 실을 아이템 key
+ */
+export async function insertHuntLoot(
+  tx: DbOrTx,
+  itemId: string,
+  key: string,
+  role: HuntLootRole,
+): Promise<{ id: string }> {
+  const [last] = await tx
+    .select({ max: sql<number | null>`max(${huntLootItems.sortOrder})` })
+    .from(huntLootItems)
+  let row: { id: string } | undefined
+  try {
+    ;[row] = await tx
+      .insert(huntLootItems)
+      .values({
+        itemId,
+        type: role.type,
+        npcPriceMeso: role.npcPriceMeso,
+        validFrom: role.validFrom,
+        validUntil: role.validUntil,
+        sortOrder: (last?.max ?? -1) + 1,
+      })
+      .returning({ id: huntLootItems.id })
+  } catch (error) {
+    if (isCheckViolation(error)) throw new HuntLootPriceShape(key)
+    throw error
+  }
+  if (row === undefined) throw new Error('insert 가 행을 안 돌려줬다')
+  await touchSection(tx, 'huntLoot')
+  return row
 }

@@ -3,7 +3,7 @@ import prettier from 'eslint-config-prettier'
 import tseslint from 'typescript-eslint'
 
 export default tseslint.config(
-  { ignores: ['legacy/**', 'dist/**', 'node_modules/**', 'src/database/migrations/**'] },
+  { ignores: ['dist/**', 'node_modules/**', 'src/database/migrations/**'] },
   eslint.configs.recommended,
   ...tseslint.configs.recommendedTypeChecked,
   {

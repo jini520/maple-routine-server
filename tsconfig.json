@@ -21,5 +21,5 @@
     "types": ["node", "jest"]
   },
   "include": ["src/**/*.ts", "drizzle.config.ts", "jest.setup.ts"],
-  "exclude": ["node_modules", "dist", "legacy"]
+  "exclude": ["node_modules", "dist"]
 }

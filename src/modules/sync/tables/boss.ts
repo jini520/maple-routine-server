@@ -136,6 +136,36 @@ async function assertObtainable(tx: Tx, bossId: string, itemId: string): Promise
     throw new RecordRejected(`그 보스에서 얻을 수 없는 아이템이다: ${itemId}`)
 }
 
+/**
+ * (보스, 아이템) 쌍 가운데 그 보스에서 얻을 수 있는 것. `assertObtainable` 과 같은 조건을 쌍 여럿에 한 번에 묻는다.
+ *
+ * @returns 얻을 수 있는 쌍의 `보스 id 아이템 id` 글자
+ */
+export async function obtainablePairs(
+  tx: Tx,
+  pairs: readonly { bossId: string; itemId: string }[],
+): Promise<Set<string>> {
+  if (pairs.length === 0) return new Set()
+  const found = await tx.execute<{ boss_id: string; item_id: string }>(sql`
+    SELECT v.boss_id::text AS boss_id, v.item_id::text AS item_id
+      FROM (VALUES ${sql.join(
+        pairs.map(({ bossId, itemId }) => sql`(${bossId}::uuid, ${itemId}::uuid)`),
+        sql`, `,
+      )}) AS v(boss_id, item_id)
+     WHERE EXISTS (
+       SELECT 1 FROM ${bossDifficultyRewards}
+         JOIN ${bossDifficulties} ON ${bossDifficulties.id} = ${bossDifficultyRewards.bossDifficultyId}
+         LEFT JOIN ${dropBoxes} ON ${dropBoxes.itemId} = ${bossDifficultyRewards.itemId}
+         LEFT JOIN ${dropBoxContents} ON ${dropBoxContents.boxId} = ${dropBoxes.id}
+         LEFT JOIN ${ringLevelItems} ON ${ringLevelItems.itemId} = v.item_id
+        WHERE ${bossDifficulties.bossId} = v.boss_id
+          AND (${bossDifficultyRewards.itemId} = v.item_id
+               OR ${dropBoxContents.itemId} = v.item_id
+               OR (${dropBoxContents.itemId} = ${ringLevelItems.ringItemId}
+                   AND ${ringLevelItems.ringLevel} BETWEEN ${dropBoxes.ringLevelMin} AND ${dropBoxes.ringLevelMax})))`)
+  return new Set(found.rows.map((row) => `${row.boss_id} ${row.item_id}`))
+}
+
 /** 드롭 줄의 주인 메이플 ID 해시. 줄이 없으면 잠글 것이 없다. */
 async function dropOwners(ctx: WriteContext, dropId: string): Promise<RecordOwner[]> {
   const [row] = await ctx.tx

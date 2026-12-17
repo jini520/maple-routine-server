@@ -433,6 +433,83 @@ describeDb('SyncPushRepository', () => {
     expect(queries).toBeLessThan(60)
   })
 
+  // 처음 동기화는 드롭도 100건씩 올린다. 한 건씩 적으면 건마다 수익 건 · 드롭 표 · 판매가 · 처치 드롭 정리 질의가 차례로 나간다.
+  it('이어진 보스 드롭 넣기는 한 건씩 보낼 때와 같은 결과 · 드롭 · 판매가 줄을 남기고, 질의가 한 건씩보다 훨씬 적다', async () => {
+    const pool = new Pool({ connectionString: TEST_DATABASE_URL })
+    let queries = 0
+    const counted = new SyncPushRepository(
+      drizzle(pool, { schema, logger: { logQuery: () => (queries += 1) } }),
+    )
+    const caseOf = async (identity: IdentityContext, mapleId: string, ocid: string) => {
+      const entries = Array.from({ length: 20 }, (_, i) =>
+        entry({ mapleId, ocid, periodCode: `W2026${String(i + 1).padStart(2, '0')}` }),
+      )
+      await counted.push(
+        identity,
+        entries.map((row) => upsert('bossProfitEntries', row)),
+      )
+      const first = drop(entries[0].id)
+      return [
+        first,
+        // 같은 수익 건 · 아이템의 드롭. 내용이 같으면 먼저 있던 드롭의 id 로 받는다.
+        { ...first, id: randomUUID() },
+        drop(randomUUID()),
+        drop(entries[1].id, { itemId: ref.otherItemId }),
+        ...entries
+          .slice(1)
+          .map((one, i) =>
+            drop(
+              one.id,
+              i % 2 === 0
+                ? {}
+                : {
+                    priceStatus: 'pending',
+                    salePriceMeso: null,
+                    saleReceivedMeso: null,
+                    pricedAt: null,
+                  },
+            ),
+          ),
+      ]
+    }
+    const one = await caseOf(me, M_ME, O_ME)
+    const before = queries
+    const oneResults = []
+    for (const row of one) oneResults.push(...(await counted.push(me, [upsert('bossDrops', row)])))
+    const oneQueries = queries - before
+
+    const run = await caseOf(other, M_OTHER, O_ALT)
+    const start = queries
+    const runResults = await counted.push(
+      other,
+      run.map((row) => upsert('bossDrops', row)),
+    )
+    const runQueries = queries - start
+    await pool.end()
+
+    const indexOf = (rows: { id: string }[], id: string | null | undefined) =>
+      rows.findIndex((row) => row.id === id)
+    const shape = (
+      results: { ok: boolean; code?: string | null; id?: string | null }[],
+      rows: { id: string }[],
+    ) => results.map((r) => (r.ok ? `ok:${indexOf(rows, r.id)}` : r.code))
+    expect(shape(runResults, run)).toEqual(shape(oneResults, one))
+    const saved = async (rows: { id: string }[]) => {
+      const sales = await db.select().from(dropSalePrices)
+      return (await db.select().from(bossDrops))
+        .filter((r) => indexOf(rows, r.id) >= 0)
+        .map((r) => [
+          indexOf(rows, r.id),
+          r.deletedAt === null,
+          sales.filter((sale) => sale.id === r.id).map((sale) => sale.salePriceMeso),
+        ])
+        .sort((a, b) => Number(a[0]) - Number(b[0]))
+    }
+    expect(await saved(run)).toEqual(await saved(one))
+    expect((await saved(run)).length).toBe(20)
+    expect(runQueries * 3).toBeLessThan(oneQueries)
+  })
+
   // 판매가는 시세를 재는 표라 서버가 드롭을 받을 때 적는다. 지운 처치의 판매가가 시세에 남으면 안 된다.
   it('가격을 적은 드롭은 판매가 줄을 적고, 수익 건을 지우면 그 드롭에 표식을 적고 판매가 줄을 지운다', async () => {
     const first = entry()

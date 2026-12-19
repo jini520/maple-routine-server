@@ -60,7 +60,8 @@ export const envSchema = z.object({
     ),
   /**
    * 넥슨 웹 애플리케이션에 등록한 redirect_uri. 없으면 앱과 같은 `PUBLIC_BASE_URL` 의 콜백이다. 웹 애플리케이션에는 api 주소의
-   * 콜백만 등록되어 있어, `PUBLIC_BASE_URL` 이 api 주소가 아닌 서버(루트를 쓰는 운영 서버)만 이 값으로 api 콜백을 싣는다.
+   * 콜백만 등록되어 있어, `PUBLIC_BASE_URL` 이 api 주소가 아닌 서버만 이 값으로 api 콜백을 싣는다. 운영 서버는 `PUBLIC_BASE_URL` 이
+   * api 라 비워 둔다.
    */
   WEB_REDIRECT_URI: z.string().url().optional(),
   /** 로그인 때 넥슨에 청하는 scope. 쉼표로 잇는다. 넥슨이 승인한 프렌즈 경로의 것이다. */

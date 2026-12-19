@@ -6,7 +6,8 @@ import { layout } from './layout'
  * 심볼 머리에서 그림 · 이름 · 착용 레벨을, 칸에서 비용을 바로 고친다.
  *
  * 비용은 결정석 가격처럼 지금 줄을 닫고 새 줄을 연다. 고친 칸만 새 줄이 되고 시작은 위의 `새 비용 시작` 이다. 옛 줄은 과거 기록이
- * 읽어 안 건드린다. 새 심볼은 레벨 전부를 한 번에 넣는다. 빈 레벨이 있으면 앱의 구간 합이 틀려서다.
+ * 읽어 안 건드린다. 새 심볼은 1 부터 아는 레벨까지만 넣어도 된다.
+ * 비용이 없는 레벨이 낀 범위는 앱이 저장을 막는다.
  */
 export const SYMBOL_COSTS_HTML = layout(
   '/symbol-costs',
@@ -16,7 +17,7 @@ export const SYMBOL_COSTS_HTML = layout(
 <section class="panel">
   <div class="panel-head" id="group-fields"></div>
   <table class="sheet symbol-grid"><thead id="head"></thead><tbody id="rows"></tbody></table>
-  <div class="panel-head" style="margin-top:10px"><p>칸을 고치면 그 칸만 새 비용 줄이 되고, 지금 줄은 새 비용 시작 날로 닫힌다. 비어 있는 칸은 비용이 없는 레벨이다. 심볼의 지난 줄은 머리의 <b>줄</b> 에서 본다.</p></div>
+  <div class="panel-head" style="margin-top:10px"><p>칸을 고치면 그 칸만 새 비용 줄이 되고, 지금 줄은 새 비용 시작 날로 닫힌다. 비어 있는 칸은 비용을 아직 모르는 레벨이고 나중에 채운다. 1 부터 사이를 비우지 않고 적는다. 심볼의 지난 줄은 머리의 <b>줄</b> 에서 본다.</p></div>
 </section>
 <style>
   .symbol-grid th { text-transform: none; letter-spacing: 0; vertical-align: bottom }
@@ -109,7 +110,7 @@ ${ASSET_PICKER}
     pick.addEventListener('click', function () { openAssetPicker({ categories: ['item', 'item_ring'], uploadCategory: 'item', current: icon.id, onPick: function (f) { icon.id = f ? f.id : null; iconText.textContent = f ? f.fileName + '.' + f.extension : '고르지 않았다'; } }); });
     form.appendChild(field('key', '사냥터 표의 지역 key 와 같다', key)); form.appendChild(field('이름', '넥슨 응답의 심볼 이름이 이것으로 끝난다', name));
     form.appendChild(field('착용 레벨', undefined, level)); form.appendChild(field('그림', '아이템 분류의 그림', inline(iconText, pick)));
-    form.appendChild(el('p', '더한 뒤 표의 그 심볼 칸에 레벨 전부의 비용을 적고 저장한다.', 'hint'));
+    form.appendChild(el('p', '더한 뒤 표의 그 심볼 칸에 1 부터 아는 레벨까지 비용을 적고 저장한다.', 'hint'));
     var go = button(g.name + ' 에 더하기', 'btn'); form.appendChild(go); var d = openForm('심볼 추가', form);
     go.addEventListener('click', async function () {
       var body = { key: key.value.trim(), group: g.key, name: name.value.trim(), requiredLevel: Number(level.value), iconAssetId: icon.id };

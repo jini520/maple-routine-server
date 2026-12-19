@@ -153,7 +153,13 @@ describeDb('아이템 표의 역할', () => {
           validUntil,
         })),
       ).toEqual([
-        { key: 'sol_erda_fragment', type: 'fragment', name: '솔 에르다 조각', validFrom: null, validUntil: null },
+        {
+          key: 'sol_erda_fragment',
+          type: 'fragment',
+          name: '솔 에르다 조각',
+          validFrom: null,
+          validUntil: null,
+        },
         {
           key: 'safe_ticket',
           type: 'event',
@@ -162,7 +168,9 @@ describeDb('아이템 표의 역할', () => {
           validUntil: '2027-01-21',
         },
       ])
-      expect((await repo.adminRows()).find((r) => r.key === 'safe_ticket')?.huntLootType).toBe('event')
+      expect((await repo.adminRows()).find((r) => r.key === 'safe_ticket')?.huntLootType).toBe(
+        'event',
+      )
     })
 
     it('전리품 줄을 못 넣으면 아이템 줄도 남지 않는다', async () => {

@@ -14,7 +14,11 @@ import {
 import { storedFileName } from '../assets/asset-paths'
 import { AssetNotFound } from '../assets/asset-refs'
 import { type DbOrTx, sectionUpdatedAt, touchSection } from '../game-data/sections'
-import { type HuntLootRole, type HuntLootType, insertHuntLoot } from '../hunt-loot/hunt-loot.repository'
+import {
+  type HuntLootRole,
+  type HuntLootType,
+  insertHuntLoot,
+} from '../hunt-loot/hunt-loot.repository'
 import { type ItemKind, sameNameItem } from './items'
 
 /** 관리 화면 아이템 줄. 그림은 미리보기 주소(`/assets/<file>`)를 만들 파일 이름까지 든다. */

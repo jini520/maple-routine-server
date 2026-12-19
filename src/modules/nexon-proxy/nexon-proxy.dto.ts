@@ -16,6 +16,8 @@ export const PROXY_PATHS = [
 const QUERY: Record<string, RegExp> = {
   ocid: /^[0-9A-Za-z]{1,128}$/,
   date: /^\d{4}-\d{2}-\d{2}$/,
+  /** 스킬 조회의 필수 차수. 넥슨이 받는 값 전부 */
+  character_skill_grade: /^(0|1|1\.5|2|2\.5|3|4|5|6|hyperpassive|hyperactive)$/,
 }
 
 const NEXON_ORIGIN = 'https://open.api.nexon.com'

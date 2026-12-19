@@ -41,7 +41,10 @@ export interface HuntLootAdminRow {
 export type HuntLootInput = HuntLootAdminRow
 export type HuntLootUpdate = Omit<HuntLootAdminRow, 'key' | 'type'>
 /** 아이템에 붙이는 전리품 칸. 이름 · 그림은 아이템 줄의 것을 쓴다. */
-export type HuntLootRole = Pick<HuntLootAdminRow, 'type' | 'npcPriceMeso' | 'validFrom' | 'validUntil'>
+export type HuntLootRole = Pick<
+  HuntLootAdminRow,
+  'type' | 'npcPriceMeso' | 'validFrom' | 'validUntil'
+>
 
 export class HuntLootExists extends Error {}
 /** NPC 가격이 종류와 안 맞는다. 소비에만 있고 소비에는 반드시 있다. */

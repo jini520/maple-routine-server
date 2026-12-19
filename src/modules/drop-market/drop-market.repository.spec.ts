@@ -69,6 +69,12 @@ describeDb('DropMarketRepository', () => {
           groupId: await itemGroupId(db, 'boss_loot'),
           isDrop: true,
         },
+        {
+          key: 'mitra_rage_selection_box',
+          name: '선택 상자',
+          groupId: await itemGroupId(db, 'box'),
+          isDrop: true,
+        },
       ])
       .returning({ id: items.id, key: items.key })
     for (const r of itemRows) item[r.key] = r.id
@@ -168,6 +174,19 @@ describeDb('DropMarketRepository', () => {
         .map((r) => r.priceMeso)
         .sort((a, b) => a - b)
     expect([dailyOf('general'), dailyOf('helios_eos')]).toEqual([[9, 20, 30], [5]])
+  })
+
+  it('고르면 장비가 나오는 상자는 장비로 읽되 KST 2026-12-17 0시 앞의 줄은 안 센다', async () => {
+    const box = { itemKey: 'mitra_rage_selection_box', ringLevel: null }
+    await trade(18, box)
+    await trade(30, { ...box, at: '2026-12-16T14:59:59Z' })
+    await trade(100, { at: '2026-12-16T14:59:59Z' })
+
+    const equipment = await repo.rows({ kind: 'equipment', key: 'general' }, since)
+    const consumable = await repo.rows({ kind: 'consumable', key: 'general' }, since)
+
+    expect(equipment.map((r) => r.priceMeso)).toEqual([100, 18])
+    expect(consumable).toEqual([])
   })
 
   it('거래권이 없는 월드의 줄은 안 센다', async () => {

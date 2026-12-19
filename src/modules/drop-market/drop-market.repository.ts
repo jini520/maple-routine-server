@@ -1,5 +1,5 @@
 import { Inject, Injectable } from '@nestjs/common'
-import { and, asc, eq, gte, isNull, ne, or, sql } from 'drizzle-orm'
+import { and, asc, eq, gte, isNull, ne, not, or, sql } from 'drizzle-orm'
 import { alias } from 'drizzle-orm/pg-core'
 
 import { DB, type Db } from '../../database/database.module'
@@ -15,6 +15,7 @@ import {
 import { CONSUMABLE_TYPE } from '../items/items'
 import { SUB_OWNERS, subOwnerOf } from '../users/sub-owners'
 import { CONSUMABLE_FROM } from './daily-reference'
+import { EQUIPMENT_BOX_KEY } from './market-view'
 
 /** 서로 거래할 수 있는 월드들. 같은 거래권 줄을 가리키는 월드다. */
 export interface PriceGroup {
@@ -63,6 +64,7 @@ export interface MarketKey {
 const shownItems = alias(items, 'shown_items')
 
 const CONSUMABLE_SINCE = new Date(`${CONSUMABLE_FROM}T00:00:00+09:00`)
+const isEquipmentBox = sql`${items.key} ~ ${EQUIPMENT_BOX_KEY.source}`
 
 /** 드롭 판매가 줄을 시세 범위 단위로 읽는다. 판정과 봉은 fence · candles 가 만든다. */
 @Injectable()
@@ -130,11 +132,13 @@ export class DropMarketRepository {
       .where(
         and(
           equipment
-            ? or(isNull(itemGroups.type), ne(itemGroups.type, CONSUMABLE_TYPE))
-            : and(
-                eq(itemGroups.type, CONSUMABLE_TYPE),
-                gte(dropSalePrices.pricedAt, CONSUMABLE_SINCE),
-              ),
+            ? or(isNull(itemGroups.type), ne(itemGroups.type, CONSUMABLE_TYPE), isEquipmentBox)
+            : and(eq(itemGroups.type, CONSUMABLE_TYPE), not(isEquipmentBox)),
+          or(
+            isNull(itemGroups.type),
+            ne(itemGroups.type, CONSUMABLE_TYPE),
+            gte(dropSalePrices.pricedAt, CONSUMABLE_SINCE),
+          ),
           eq(tradeGroups.key, scope.key),
           gte(dropSalePrices.pricedAt, since),
           market === undefined ? undefined : eq(shownItems.key, market.itemKey),

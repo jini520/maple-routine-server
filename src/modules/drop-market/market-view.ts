@@ -11,11 +11,17 @@ export interface FilledPoint {
 
 export type Grade = 'many' | 'normal' | 'few'
 
-/** 최근 14일 중 이만큼 새 기준가가 서야 신뢰 시세다. 유지한 값이 많은 시세를 지금 시세처럼 보이지 않게 한다. */
-const RELIABLE_FRESH_DAYS = 7
+/** 신뢰 시세인지 보는 기간 */
+export const RELIABLE_WINDOW_DAYS = 14
 
-export function isReliable(freshDaysInLast14: number): boolean {
-  return freshDaysInLast14 >= RELIABLE_FRESH_DAYS
+/**
+ * 최근 14일 중 절반 이상 새 기준가가 선 시세인지. 유지한 값이 많은 시세를 지금 시세처럼 보이지 않게 한다.
+ *
+ * @param freshDays 최근 14일 중 새 기준가가 선 날 수
+ * @param pricedDays 그 아이템의 시세를 세기 시작한 지 며칠째인지. 14일이 안 됐으면 이 날 수의 절반을 본다
+ */
+export function isReliable(freshDays: number, pricedDays: number): boolean {
+  return freshDays * 2 >= Math.min(pricedDays, RELIABLE_WINDOW_DAYS)
 }
 
 /** 최근 7일 판 사람 수를 같은 목록 1위와 견준 등급. 비율이라 한 사람이 더해져도 거의 바뀌지 않는다. */

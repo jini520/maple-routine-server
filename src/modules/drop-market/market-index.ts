@@ -1,4 +1,4 @@
-/** 바스켓 아이템의 범위 하나(장비는 거래권, 소비는 월드). 기준 기간의 기준가와 판 사람 수다. */
+/** 바스켓 아이템의 범위 하나(거래권). 기준 기간의 기준가와 판 사람 수다. */
 export interface BasketScope {
   scope: string
   basePrice: number

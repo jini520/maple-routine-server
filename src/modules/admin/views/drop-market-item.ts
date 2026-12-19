@@ -5,7 +5,7 @@ import { layout } from './layout'
  * 끝까지 채우고, 거래 줄은 그 안에서 스크롤한다.
  * 봉을 누르면 차트 위에 그 봉의 값이 뜬다. 처음엔 마지막 봉이고, 그 종가가 현재가다. 고른 봉 단위는 주소의 period 에 남는다.
  * 왜 빠졌는지 보이게 줄마다 하루 작업이 남긴 그날 울타리와 그 근거를 함께 보인다. 아직 내지 않은 오늘 줄은 판단 보류다.
- * 시세 하나는 주소의 kind · key · item · ring 이 정한다. 장비는 key 가 거래권, 소비는 월드다. ring 이 없으면 반지가 아닌 아이템이다.
+ * 시세 하나는 주소의 kind · key · item · ring 이 정한다. key 는 거래권이다. ring 이 없으면 반지가 아닌 아이템이다.
  * 차트는 서버가 내보내는 lightweight-charts 4 의 standalone 파일이 window.LightweightCharts 로 연다.
  */
 export const DROP_MARKET_ITEM_HTML = layout(
@@ -14,7 +14,7 @@ export const DROP_MARKET_ITEM_HTML = layout(
   `<script src="/drop-market/lightweight-charts.js"></script>
 <div class="head"><div><h1 id="title">드롭 시세</h1><p id="subtitle"></p></div><div><a class="btn ghost sm" id="back" href="/drop-market">목록으로</a></div></div>
 <div id="message" class="msg" role="status" hidden></div>
-<div class="toolbar"><span class="hint" id="scope-title">거래권</span><div id="groups" class="actions"></div><div id="periods" class="actions" style="margin-left:auto"></div></div>
+<div class="toolbar"><span class="hint">거래권</span><div id="groups" class="actions"></div><div id="periods" class="actions" style="margin-left:auto"></div></div>
 <div class="market-split" id="split">
   <section class="card chart-card">
     <header><p>최근 90일. 오른 봉은 빨강, 내린 봉은 파랑이다. 아래 막대가 거래 수다. 봉을 누르면 위에 값이 뜬다. 주봉은 목요일부터다</p></header>
@@ -127,11 +127,10 @@ export const DROP_MARKET_ITEM_HTML = layout(
   async function loadGroups() {
     var r = await call('GET', '/drop-market/scopes');
     if (!r.ok) { show(fail('못 읽었다', r), true); return; }
-    document.getElementById('scope-title').textContent = state.kind === 'equipment' ? '거래권' : '월드';
     var box = document.getElementById('groups'); box.innerHTML = '';
-    (state.kind === 'equipment' ? r.json.groups : r.json.worlds).forEach(function (g) {
+    r.json.groups.forEach(function (g) {
       var b = button(g.name, g.key === state.key ? 'btn sm' : 'btn ghost sm');
-      if (g.worlds) b.title = g.worlds.join(' · ');
+      b.title = g.worlds.join(' · ');
       b.addEventListener('click', function () { location.search = query(g.key) + '&period=' + state.period; });
       box.appendChild(b);
     });

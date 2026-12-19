@@ -1,19 +1,18 @@
 import { layout } from './layout'
 
 /**
- * 드롭 시세 한눈에 보기. 장비 · 소비를 고르고 장비는 거래권을, 소비는 월드를 고른다. 시세 하나(아이템 · 반지 레벨)가 한 줄이다.
- * 소비 아이템은 월드끼리 거래할 수 없어 값이 월드마다 다르고, 장비는 거래권 안에서 관세 10% 로 오가 차이가 작다.
+ * 드롭 시세 한눈에 보기. 장비 · 소비와 거래권을 고른다. 시세 하나(아이템 · 반지 레벨)가 한 줄이다.
  * 고른 것은 주소의 kind · key 에 남아 새로고침해도 그대로다. 정렬과 검색은 받은 줄 안에서 한다. 줄을 누르면 아이템 화면으로 간다.
  * 표는 화면 아래 끝까지 채우고 그 안에서 스크롤한다. 한 화면에 들어오게 하되 쪽으로 나누지 않는다.
  */
 export const DROP_MARKET_HTML = layout(
   '/drop-market',
   '드롭 시세',
-  `<div class="head"><div><h1>드롭 시세</h1><p>장비는 거래권마다, 소비 아이템은 월드마다 센 시세다. 잘못 적은 값은 IQR 울타리로 빼고 센다. 금일은 KST 0시부터, 금주는 목요일 0시부터다. 거래권은 <a href="/worlds">월드</a>, 소비 여부는 <a href="/items">아이템</a> 화면에서 그 아이템이 든 묶음의 종류로 정한다.</p></div></div>
+  `<div class="head"><div><h1>드롭 시세</h1><p>거래권마다 센 시세다. 소비 아이템은 2026-12-17 거래부터 센다. 잘못 적은 값은 그날 시세의 울타리로 빼고 센다. 금일은 KST 0시부터, 금주는 목요일 0시부터다. 거래권은 <a href="/worlds">월드</a>, 소비 여부는 <a href="/items">아이템</a> 화면에서 그 아이템이 든 묶음의 종류로 정한다.</p></div></div>
 <div id="message" class="msg" role="status" hidden></div>
 <div class="toolbar">
   <div id="kinds" class="seg" role="group" aria-label="종류"></div>
-  <select id="scope" class="on-bg"></select>
+  <select id="scope" class="on-bg" aria-label="거래권"></select>
   <div class="search">
     <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="M20 20l-3.5-3.5"></path></svg>
     <input id="q" class="on-bg" type="search" placeholder="아이템 이름" aria-label="아이템 이름으로 찾기">
@@ -38,7 +37,6 @@ export const DROP_MARKET_HTML = layout(
   var params = new URLSearchParams(location.search);
   var state = { kind: params.get('kind') === 'consumable' ? 'consumable' : 'equipment', key: params.get('key'), scopes: null, rows: [], q: '', sort: { key: 'lastPricedAt', dir: -1 } };
 
-  function options() { return state.kind === 'equipment' ? state.scopes.groups : state.scopes.worlds; }
   // 반지는 레벨까지가 시세 하나라, 이름이 같으면 레벨 차례로 선다.
   function sortValue(m) { return state.sort.key === 'name' ? m.itemName + ' ' + (m.ringLevel === null ? '' : String(m.ringLevel).padStart(2, '0')) : m[state.sort.key]; }
 
@@ -46,21 +44,21 @@ export const DROP_MARKET_HTML = layout(
     var kinds = document.getElementById('kinds'); kinds.innerHTML = '';
     KINDS.forEach(function (k) {
       var b = button(k[1]); b.setAttribute('aria-pressed', String(k[0] === state.kind));
-      b.addEventListener('click', function () { if (state.kind === k[0]) return; state.kind = k[0]; state.key = null; select(); });
+      b.addEventListener('click', function () { if (state.kind === k[0]) return; state.kind = k[0]; select(); });
       kinds.appendChild(b);
     });
     var scope = document.getElementById('scope'); scope.innerHTML = '';
-    scope.setAttribute('aria-label', state.kind === 'equipment' ? '거래권' : '월드');
-    options().forEach(function (o) { scope.appendChild(new Option(o.name, o.key)); });
+    state.scopes.groups.forEach(function (o) { scope.appendChild(new Option(o.name, o.key)); });
     scope.value = state.key || '';
-    var current = options().find(function (o) { return o.key === state.key; });
+    var current = state.scopes.groups.find(function (o) { return o.key === state.key; });
     document.getElementById('scope-name').textContent = current ? current.name : '';
-    document.getElementById('scope-worlds').textContent = state.kind === 'equipment' && current ? current.worlds.join(' · ') : '';
+    document.getElementById('scope-worlds').textContent = current ? current.worlds.join(' · ') : '';
   }
 
-  // 고른 범위가 목록에 없으면 첫 것으로 간다. 종류를 바꿨거나 주소의 key 가 낡은 경우다.
+  // 고른 거래권이 목록에 없으면 첫 것으로 간다. 주소의 key 가 낡은 경우다.
   function select() {
-    if (!options().some(function (o) { return o.key === state.key; })) state.key = options().length ? options()[0].key : null;
+    var groups = state.scopes.groups;
+    if (!groups.some(function (o) { return o.key === state.key; })) state.key = groups.length ? groups[0].key : null;
     history.replaceState(null, '', '?' + new URLSearchParams({ kind: state.kind, key: state.key || '' }).toString());
     renderControls();
     loadRows();

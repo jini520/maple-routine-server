@@ -2,8 +2,16 @@ import { fillSeries, gradeOf, isReliable, toResponse, type FilledPoint } from '.
 
 describe('isReliable', () => {
   it('최근 14일 중 새 기준가가 선 날이 7일 이상이면 신뢰 시세다', () => {
-    expect(isReliable(7)).toBe(true)
-    expect(isReliable(6)).toBe(false)
+    expect(isReliable(7, 90)).toBe(true)
+    expect(isReliable(6, 90)).toBe(false)
+  })
+
+  // 소비 시세는 2026-12-17 부터 새로 센다. 7일을 그대로 채우게 하면 그 사이 소비 목록이 빈다.
+  it('센 지 14일이 안 됐으면 지난 날의 절반 이상이면 된다', () => {
+    expect(isReliable(1, 2)).toBe(true)
+    expect(isReliable(1, 3)).toBe(false)
+    expect(isReliable(6, 13)).toBe(false)
+    expect(isReliable(7, 13)).toBe(true)
   })
 })
 

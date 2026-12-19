@@ -12,10 +12,11 @@ import {
   tradeGroups,
   worlds,
 } from '../../database/schema'
-import { WORLD_BOUND_TYPE } from '../items/items'
+import { CONSUMABLE_TYPE } from '../items/items'
 import { SUB_OWNERS, subOwnerOf } from '../users/sub-owners'
+import { CONSUMABLE_FROM } from './daily-reference'
 
-/** 장비를 서로 거래할 수 있는 월드들. 같은 거래권 줄을 가리키는 월드다. */
+/** 서로 거래할 수 있는 월드들. 같은 거래권 줄을 가리키는 월드다. */
 export interface PriceGroup {
   key: string
   /** 거래권 표의 이름. */
@@ -24,13 +25,12 @@ export interface PriceGroup {
   worlds: string[]
 }
 
-/** 고를 수 있는 범위. 장비는 거래권, 소비는 월드다. 거래권이 없는 월드는 양쪽 다 빠진다. */
+/** 고를 수 있는 거래권. 거래권이 없는 월드는 빠진다. */
 export interface MarketScopes {
   groups: PriceGroup[]
-  worlds: { key: string; name: string }[]
 }
 
-/** 시세 하나를 세는 범위. 장비는 거래권 key, 소비는 월드 key 다. 월드끼리 거래할 수 없는 소비 아이템은 값이 월드마다 다르다. */
+/** 시세 하나를 세는 범위. `key` 는 거래권 key 다. */
 export interface MarketScope {
   kind: 'equipment' | 'consumable'
   key: string
@@ -62,16 +62,17 @@ export interface MarketKey {
 /** 화면에 보이는 아이템. 반지는 원래 반지, 따로 둔 줄은 원래 아이템이다. 판매가 줄의 아이템과 같은 표라 별칭으로 한 번 더 붙인다. */
 const shownItems = alias(items, 'shown_items')
 
+const CONSUMABLE_SINCE = new Date(`${CONSUMABLE_FROM}T00:00:00+09:00`)
+
 /** 드롭 판매가 줄을 시세 범위 단위로 읽는다. 판정과 봉은 fence · candles 가 만든다. */
 @Injectable()
 export class DropMarketRepository {
   constructor(@Inject(DB) private readonly db: Db) {}
 
-  /** 거래권과 월드. 월드 표의 차례이고 거래권은 든 첫 월드의 차례다. */
+  /** 거래권. 든 첫 월드의 차례다. */
   async scopes(): Promise<MarketScopes> {
     const rows = await this.db
       .select({
-        key: worlds.key,
         name: worlds.name,
         groupKey: tradeGroups.key,
         groupName: tradeGroups.name,
@@ -85,15 +86,12 @@ export class DropMarketRepository {
       group.worlds.push(r.name)
       groups.set(r.groupKey, group)
     }
-    return {
-      groups: [...groups.values()],
-      worlds: rows.map((r) => ({ key: r.key, name: r.name })),
-    }
+    return { groups: [...groups.values()] }
   }
 
   /**
    * 범위 안에서 since 뒤에 거래된 판매가 줄. 반지는 레벨 줄이라 이름과 레벨은 원래 반지와 그 레벨로 보이고, 상자에서 나온
-   * 연마석처럼 따로 둔 줄은 같은 물건 연결을 따라 원래 아이템의 시세에 든다.
+   * 연마석처럼 따로 둔 줄은 같은 물건 연결을 따라 원래 아이템의 시세에 든다. 소비 아이템은 `CONSUMABLE_FROM` 부터의 줄만 있다.
    *
    * @param market 주면 그 시세 하나만 읽는다
    */
@@ -132,9 +130,12 @@ export class DropMarketRepository {
       .where(
         and(
           equipment
-            ? or(isNull(itemGroups.type), ne(itemGroups.type, WORLD_BOUND_TYPE))
-            : eq(itemGroups.type, WORLD_BOUND_TYPE),
-          equipment ? eq(tradeGroups.key, scope.key) : eq(worlds.key, scope.key),
+            ? or(isNull(itemGroups.type), ne(itemGroups.type, CONSUMABLE_TYPE))
+            : and(
+                eq(itemGroups.type, CONSUMABLE_TYPE),
+                gte(dropSalePrices.pricedAt, CONSUMABLE_SINCE),
+              ),
+          eq(tradeGroups.key, scope.key),
           gte(dropSalePrices.pricedAt, since),
           market === undefined ? undefined : eq(shownItems.key, market.itemKey),
           market === undefined

@@ -30,12 +30,12 @@ describeDb('DropMarketRepository', () => {
   let me: string
   const item: Record<string, string> = {}
   const world: Record<string, string> = {}
-  const since = new Date('2026-10-01T00:00:00Z')
+  const since = new Date('2026-12-01T00:00:00Z')
 
   /** 거래 한 줄. 기본은 스카니아의 반지 4레벨 줄이다. 레벨 줄이 없으면 반지 줄이다. */
   async function trade(
     priceMeso: number,
-    over: { itemKey?: string; world?: string; ringLevel?: number | null } = {},
+    over: { itemKey?: string; world?: string; ringLevel?: number | null; at?: string } = {},
   ) {
     await db.insert(dropSalePrices).values({
       id: randomUUID(),
@@ -47,7 +47,7 @@ describeDb('DropMarketRepository', () => {
       ),
       salePriceMeso: priceMeso,
       worldId: world[over.world ?? 'scania'],
-      pricedAt: new Date('2026-10-17T03:00:00Z'),
+      pricedAt: new Date(over.at ?? '2026-12-18T03:00:00Z'),
     })
   }
 
@@ -62,7 +62,7 @@ describeDb('DropMarketRepository', () => {
       .insert(items)
       .values([
         { key: 'ring', name: '반지', isDrop: true },
-        // 소비 묶음의 아이템은 시세를 월드마다 잰다.
+        // 소비 묶음의 아이템은 2026-12-17 거래부터 센다.
         {
           key: 'whetstone',
           name: '연마석',
@@ -99,12 +99,6 @@ describeDb('DropMarketRepository', () => {
         { key: 'general', name: '일반 월드', worlds: ['스카니아', '베라'] },
         { key: 'helios_eos', name: '에오스 · 핼리오스', worlds: ['에오스', '핼리오스'] },
       ],
-      worlds: [
-        { key: 'scania', name: '스카니아' },
-        { key: 'bera', name: '베라' },
-        { key: 'eos', name: '에오스' },
-        { key: 'helios', name: '핼리오스' },
-      ],
     })
   })
 
@@ -129,12 +123,12 @@ describeDb('DropMarketRepository', () => {
         itemId: item.ring,
         salePriceMeso: 100,
         worldId: world.scania,
-        pricedAt: new Date('2026-10-17T03:00:00Z'),
+        pricedAt: new Date('2026-12-18T03:00:00Z'),
       })
     }
 
     const shown = await repo.rows({ kind: 'equipment', key: 'general' }, since)
-    const daily = await new MarketDailyRepository(db).rowsBetween('2026-10-17', '2026-10-17')
+    const daily = await new MarketDailyRepository(db).rowsBetween('2026-12-18', '2026-12-18')
 
     // 시세의 사람은 사람 줄이다. 부계정의 사람은 그 계정을 등록한 로그인의 사람으로 센다.
     expect(new Set(shown.map((r) => r.person))).toEqual(new Set([`u:${me}`]))
@@ -154,14 +148,26 @@ describeDb('DropMarketRepository', () => {
     expect(heliosEos.map((r) => r.priceMeso)).toEqual([5])
   })
 
-  it('소비 아이템은 그 월드만 세고 장비는 안 센다', async () => {
-    await trade(9, { itemKey: 'whetstone', ringLevel: null })
-    await trade(20, { itemKey: 'whetstone', ringLevel: null, world: 'bera' })
+  // 2026-12-17 패치 전에는 소비 아이템을 월드끼리 거래할 수 없었다. 그 앞의 가격은 월드마다 달라 한 시세로 섞지 않는다.
+  it('소비 아이템도 거래권의 월드를 함께 세되 KST 2026-12-17 0시 앞의 줄은 화면과 하루 작업 모두 안 센다', async () => {
+    const whetstone = { itemKey: 'whetstone', ringLevel: null }
+    await trade(9, whetstone)
+    await trade(20, { ...whetstone, world: 'bera' })
+    await trade(5, { ...whetstone, world: 'eos' })
+    await trade(800, { ...whetstone, at: '2026-12-16T14:59:59Z' })
+    await trade(30, { ...whetstone, at: '2026-12-16T15:00:00Z' })
     await trade(100)
 
-    const scania = await repo.rows({ kind: 'consumable', key: 'scania' }, since)
+    const general = await repo.rows({ kind: 'consumable', key: 'general' }, since)
+    const daily = await new MarketDailyRepository(db).rowsBetween('2026-12-01', '2026-12-18')
 
-    expect(scania.map((r) => [r.itemKey, r.priceMeso])).toEqual([['whetstone', 9]])
+    expect(general.map((r) => r.priceMeso).sort((a, b) => a - b)).toEqual([9, 20, 30])
+    const dailyOf = (scope: string) =>
+      daily
+        .filter((r) => r.market === marketKey(item.whetstone, scope))
+        .map((r) => r.priceMeso)
+        .sort((a, b) => a - b)
+    expect([dailyOf('general'), dailyOf('helios_eos')]).toEqual([[9, 20, 30], [5]])
   })
 
   it('거래권이 없는 월드의 줄은 안 센다', async () => {
@@ -169,7 +175,7 @@ describeDb('DropMarketRepository', () => {
     await trade(9, { itemKey: 'whetstone', ringLevel: null, world: 'special' })
 
     expect(await repo.rows({ kind: 'equipment', key: 'general' }, since)).toEqual([])
-    expect(await repo.rows({ kind: 'consumable', key: 'special' }, since)).toEqual([])
+    expect(await repo.rows({ kind: 'consumable', key: 'general' }, since)).toEqual([])
   })
 
   // 판매가 줄은 반지를 레벨 줄로 가리킨다. 화면은 원래 반지의 이름과 레벨로 보인다.
@@ -215,14 +221,14 @@ describeDb('DropMarketRepository', () => {
       itemId: boxed.id,
       salePriceMeso: 11,
       worldId: world.scania,
-      pricedAt: new Date('2026-10-17T04:00:00Z'),
+      pricedAt: new Date('2026-12-18T04:00:00Z'),
     })
 
-    const shown = await repo.rows({ kind: 'consumable', key: 'scania' }, since, {
+    const shown = await repo.rows({ kind: 'consumable', key: 'general' }, since, {
       itemKey: 'whetstone',
       ringLevel: null,
     })
-    const daily = await new MarketDailyRepository(db).rowsBetween('2026-10-17', '2026-10-17')
+    const daily = await new MarketDailyRepository(db).rowsBetween('2026-12-18', '2026-12-18')
 
     expect(shown.map((r) => [r.itemId, r.marketItemId, r.itemKey, r.priceMeso])).toEqual([
       [item.whetstone, item.whetstone, 'whetstone', 9],
@@ -230,7 +236,7 @@ describeDb('DropMarketRepository', () => {
     ])
     expect(new Set(daily.map((r) => r.item))).toEqual(new Set([item.whetstone]))
     expect(new Set(daily.map((r) => r.market))).toEqual(
-      new Set([marketKey(item.whetstone, 'scania')]),
+      new Set([marketKey(item.whetstone, 'general')]),
     )
   })
 })

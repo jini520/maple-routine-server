@@ -11,7 +11,7 @@ import design from './design-tables.json'
 import * as schema from './schema'
 
 /**
- * 설계(`design-tables.json`)와 견주는 표. 1.1.0 전환 때 설계의 표가 모두 들었다.
+ * 설계(`design-tables.json`)와 견주는 표. 1.1.0 전환 때 설계의 표가 모두 들었고, 표를 더하면 여기에도 더한다.
  */
 const CONVERTED = [
   'assets',

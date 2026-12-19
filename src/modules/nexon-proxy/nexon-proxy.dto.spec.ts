@@ -3,7 +3,7 @@ import { MAX_PATHS, PROXY_PATHS, proxyBody, proxyPathOf } from './nexon-proxy.dt
 const OCID = 'a1b2c3d4e5f60718293a4b5c6d7e8f90'
 const SKILL = '/maplestory/v1/character/skill'
 
-/** 넥슨 Open API 문서의 `character_skill_grade` 가 받는 값(2026-12-20 확인). */
+/** 넥슨 Open API 문서의 `character_skill_grade` 가 받는 값 */
 const NEXON_SKILL_GRADES = ['0', '1', '1.5', '2', '2.5', '3', '4', 'hyperpassive', 'hyperactive', '5', '6']
 
 describe('proxyPathOf', () => {

@@ -62,8 +62,8 @@ TEST_DATABASE_URL=postgres://test:test@127.0.0.1:15432/test npm run test:db
   /srv/maple-routine-maintenance/              점검 파일. 루트 주소는 maintenance.json, api 주소는 api/maintenance.json(아래 점검 잠금). 있으면 그 주소가 점검 중이다. 서버는 읽지 않고 nginx 만 읽는다. 주인은 ubuntu
 DB 박스
   PostgreSQL 16 의 maple_routine(운영, 역할 maple_routine). pg_hba 는 앱 박스(10.0.0.55/32)만 scram 으로 받는다. max_connections 20
-  1.1.0 전환 전의 운영 DB(maple_routine_1014)를 2027-01-17 무렵까지 남겨 둔다. 심사 때 쓴 사본 · 심사용 서버 · nginx 는 2026-12-17 에 지웠고,
-  그 서버를 돌리던 사용자 mapleroutine 과 Node 22 는 남아 있다
+  1.1.0 전환 전의 운영 DB(maple_routine_1014)를 2027-01-17 무렵까지 남겨 둔다. 이 박스는 PostgreSQL 만 돌린다. 심사 때 쓴 사본 DB 와
+  심사용 서버, 그 서버가 쓰던 nginx · Node 22 · 사용자 mapleroutine 은 지웠다
 ```
 
 ```

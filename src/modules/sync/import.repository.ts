@@ -49,7 +49,7 @@ import {
   type SyncTableName,
 } from './sync.dto'
 import { mapleIdOwner, reasonOf } from './sync-table'
-import type { WriteContext } from './sync-write'
+import { sameContent, type WriteContext } from './sync-write'
 import { TABLE_WRITERS } from './tables'
 import {
   type EntryGroup,
@@ -120,6 +120,24 @@ function isRowViolation(error: unknown): boolean {
   return isUniqueViolation(error) || isForeignKeyViolation(error) || isCheckViolation(error)
 }
 
+/**
+ * 이미 있는 줄이 받은 값 그대로인지. 그런 줄은 다시 적지 않고 받은 것으로 답한다. 같은 값은 다시 적어도 변경 번호가 그대로라 결과가
+ * 올리기와 같다.
+ *
+ * 앱은 답을 처리하기 전에 꺼지면 같은 묶음을 통째로 다시 보낸다. 줄마다 올리기로 적으면 500줄쯤에서 앱의 시간 제한 10초를 넘고, 답을
+ * 못 받은 앱이 같은 묶음을 또 보내 처음 동기화가 끝나지 않는다.
+ */
+function isUnchanged<T extends { deletedAt: Date | null }>(
+  existing: T | undefined,
+  incoming: Partial<T>,
+): boolean {
+  return (
+    existing !== undefined &&
+    existing.deletedAt === null &&
+    sameContent(existing, incoming, Object.keys(incoming) as (keyof T)[])
+  )
+}
+
 /** 캐릭터 줄을 가리킨 줄. 열쇠는 유일 기준을 한 문자열로 만든 것이다. */
 interface Keyed<Row> extends Parsed<Row> {
   characterId: string
@@ -133,8 +151,11 @@ interface DeviceRowTable<Row extends { id: string; mapleId: string; ocid: string
   /** 대상 칸이 종류가 말하는 표에 없는 줄의 거절 이유. 대상 칸이 없는 표는 비운다. */
   missingTargets?(tx: Tx, rows: readonly Parsed<Row>[]): Promise<Map<number, string>>
   keyOf(row: Row, characterId: string): string
-  /** 받은 id 가운데 표에 이미 있는 id. 지운 줄 · 남의 줄도 든다. */
-  existingIds(tx: Tx, ids: readonly string[]): Promise<Set<string>>
+  /** 받은 id 가운데 표에 이미 있는 줄. 지운 줄 · 남의 줄도 든다. */
+  existingRows(
+    tx: Tx,
+    ids: readonly string[],
+  ): Promise<{ id: string; characterId: string; deletedAt: Date | null }[]>
   /** 유일 기준이 같은 줄. 열쇠마다 그 줄의 id 와 지운 줄인지 */
   sameKeys(
     tx: Tx,
@@ -171,11 +192,11 @@ async function characterIdsOf<Row extends { mapleId: string; ocid: string }>(
 }
 
 /**
- * 기기에 id 가 있는 표의 처음 올리기. 처음 보는 줄은 여러 줄 넣기 한 번으로 넣는다.
+ * 기기에 id 가 있는 표의 처음 올리기. 처음 보는 줄은 여러 줄 넣기 한 번으로 넣고, 이미 있고 값이 같은 줄은 다시 적지 않는다.
  *
  * 유일 기준이 같은 줄이 살아 있으면 덮지 않고 그 줄의 id 로 받는다. 처음 동기화는 받기를 먼저 끝내 그때 서버에 있던 줄은 기기에도
- * 있고, 그 뒤 다른 기기가 먼저 넣은 줄은 먼저 올린 쪽이 남는다. 같은 id 의 줄이 있거나, 같은 기준의 지운 줄만 있거나, 한 요청에
- * 같은 줄이 두 번 오면 올리기의 쓰기로 한 줄씩 적는다. 끊긴 처음 동기화를 다시 보낸 줄과 데이터 삭제 뒤 다시 받은 줄이고 드물다.
+ * 있고, 그 뒤 다른 기기가 먼저 넣은 줄은 먼저 올린 쪽이 남는다. 같은 id 의 줄이 다른 값으로 있거나, 같은 기준의 지운 줄만 있거나,
+ * 한 요청에 같은 줄이 두 번 오면 올리기의 쓰기로 한 줄씩 적는다. 다시 보내기 전에 고친 줄과 데이터 삭제 뒤 다시 받은 줄이고 드물다.
  */
 async function importDeviceRows<Row extends { id: string; mapleId: string; ocid: string }>(
   ctx: WriteContext,
@@ -197,9 +218,13 @@ async function importDeviceRows<Row extends { id: string; mapleId: string; ocid:
       ? []
       : [{ ...one, characterId, key: table.keyOf(one.row, characterId) }]
   })
-  const existing = await table.existingIds(
-    tx,
-    keyed.map(({ row }) => row.id),
+  const existing = new Map(
+    (
+      await table.existingRows(
+        tx,
+        keyed.map(({ row }) => row.id),
+      )
+    ).map((row) => [row.id, row]),
   )
   const sameKeys = await table.sameKeys(
     tx,
@@ -212,7 +237,12 @@ async function importDeviceRows<Row extends { id: string; mapleId: string; ocid:
   const seenKeys = new Set<string>()
   for (const one of keyed) {
     const sameKey = sameKeys.get(one.key)
-    if (existing.has(one.row.id) || seenIds.has(one.row.id) || seenKeys.has(one.key)) {
+    const incoming = { ...omit(one.row, ['mapleId', 'ocid']), characterId: one.characterId }
+    if (seenIds.has(one.row.id) || seenKeys.has(one.key)) {
+      oneByOne.push(one)
+    } else if (isUnchanged(existing.get(one.row.id), incoming)) {
+      results.ok(one.index, one.row.id)
+    } else if (existing.has(one.row.id)) {
       oneByOne.push(one)
     } else if (sameKey === undefined) {
       inserts.push(one)
@@ -271,13 +301,12 @@ const enhancementTotalsImport: DeviceRowTable<EnhancementTotalRow> = {
   name: 'enhancementTotals',
   schema: enhancementTotalRow,
   keyOf: (row, characterId) => keyText(characterId, row.historyDate, row.category, row.itemName),
-  async existingIds(tx, ids) {
-    if (ids.length === 0) return new Set()
-    const rows = await tx
-      .select({ id: enhancementTotals.id })
+  async existingRows(tx, ids) {
+    if (ids.length === 0) return []
+    return tx
+      .select()
       .from(enhancementTotals)
       .where(inArray(enhancementTotals.id, [...ids]))
-    return new Set(rows.map((row) => row.id))
   },
   async sameKeys(tx, rows) {
     if (rows.length === 0) return new Map()
@@ -345,13 +374,12 @@ const rememberedLevelsImport: DeviceRowTable<RememberedLevelRow> = {
         .map(({ index, row }) => [index, `종류가 말하는 표에 없는 대상이다: ${row.targetId}`]),
     )
   },
-  async existingIds(tx, ids) {
-    if (ids.length === 0) return new Set()
-    const rows = await tx
-      .select({ id: rememberedLevels.id })
+  async existingRows(tx, ids) {
+    if (ids.length === 0) return []
+    return tx
+      .select()
       .from(rememberedLevels)
       .where(inArray(rememberedLevels.id, [...ids]))
-    return new Set(rows.map((row) => row.id))
   },
   async sameKeys(tx, rows) {
     if (rows.length === 0) return new Map()
@@ -505,9 +533,10 @@ function hasSameKey(
 /**
  * 보스 수익 건의 처음 올리기. 처음 보는 줄은 여러 줄 넣기 한 번으로 넣고, 처치 드롭 정리는 정리할 것이 있는 묶음에만 돌린다.
  *
- * 같은 id 의 줄이 있거나, 같은 기준의 줄이 살아 있거나, 한 요청에 같은 기준이 두 번 오면 올리기의 쓰기로 한 건씩 적는다. 그래서
- * 결과는 올리기와 같다. 같은 기준인데 내용이 다르면 duplicate_record 다. 처음 보는 줄은 묶음에 다른 줄이 없으면 정리할 것이 없다.
- * 묶음에 처치한 줄이 있고 다른 줄이나 드롭이 함께 있을 때만 정리한다. 올리기도 보스 수익 건 넣기가 이어지면 이 쓰기를 쓴다.
+ * 이미 있고 값이 같은 줄은 다시 적지 않는다. 그 줄을 적은 요청이 묶음을 이미 정리했다. 같은 id 의 줄이 다른 값으로 있거나, 같은
+ * 기준의 줄이 살아 있거나, 한 요청에 같은 기준이 두 번 오면 올리기의 쓰기로 한 건씩 적는다. 그래서 결과는 올리기와 같다. 같은
+ * 기준인데 내용이 다르면 duplicate_record 다. 처음 보는 줄은 묶음에 다른 줄이 없으면 정리할 것이 없다. 묶음에 처치한 줄이 있고 다른
+ * 줄이나 드롭이 함께 있을 때만 정리한다. 올리기도 보스 수익 건 넣기가 이어지면 이 쓰기를 쓴다.
  */
 export async function importBossProfitEntries(
   ctx: WriteContext,
@@ -556,10 +585,11 @@ export async function importBossProfitEntries(
 
   const t = bossProfitEntries
   const ids = checked.map(({ row }) => row.id)
-  const existing = new Set(
-    ids.length === 0
-      ? []
-      : (await tx.select({ id: t.id }).from(t).where(inArray(t.id, ids))).map((row) => row.id),
+  const existing = new Map(
+    (ids.length === 0 ? [] : await tx.select().from(t).where(inArray(t.id, ids))).map((row) => [
+      row.id,
+      row,
+    ]),
   )
   const pairs = distinct(
     checked.map(({ characterId, row }) => keyText(characterId, row.periodCode)),
@@ -600,6 +630,11 @@ export async function importBossProfitEntries(
     }
   }
 
+  const valuesOf = ({ row, characterId, bossId }: (typeof checked)[number]) => ({
+    ...omit(row, ['mapleId', 'ocid']),
+    characterId,
+    bossId,
+  })
   const inserts: typeof checked = []
   const oneByOne: Parsed<BossProfitEntryRow>[] = []
   const seenIds = new Set<string>()
@@ -608,11 +643,14 @@ export async function importBossProfitEntries(
     const keys = entryKeys(one.row, one.characterId, one.bossId)
     const live = liveOf.get(keyText(one.characterId, one.row.periodCode)) ?? []
     if (
-      existing.has(one.row.id) ||
       seenIds.has(one.row.id) ||
       keys.some((key) => seenKeys.has(key)) ||
       hasSameKey(live, one.row, one.bossId)
     ) {
+      oneByOne.push(one)
+    } else if (isUnchanged(existing.get(one.row.id), valuesOf(one))) {
+      results.ok(one.index, one.row.id)
+    } else if (existing.has(one.row.id)) {
       oneByOne.push(one)
     } else {
       inserts.push(one)
@@ -624,13 +662,7 @@ export async function importBossProfitEntries(
   if (inserts.length > 0) {
     try {
       await tx.transaction(async (savepoint) => {
-        await savepoint.insert(t).values(
-          inserts.map(({ row, characterId, bossId }) => ({
-            ...omit(row, ['mapleId', 'ocid']),
-            characterId,
-            bossId,
-          })),
-        )
+        await savepoint.insert(t).values(inserts.map(valuesOf))
         for (const group of await groupsToSettle(savepoint, inserts)) {
           await settleClearedDrops({ tx: savepoint, identity: ctx.identity }, group)
         }
@@ -713,12 +745,131 @@ async function characterIdsByPair(
   return found
 }
 
+/** 검사를 마친 가계부 기록과 가리킬 캐릭터 줄 id */
+interface CheckedCashbookEntry extends Parsed<CashbookEntryRow> {
+  mapleId: string
+  characterId: string | null
+  receiverCharacterId: string | null
+  fragmentCharacterIds: (string | null)[]
+}
+
+/** 기록 줄에 적을 값 */
+const entryValuesOf = ({ row, mapleId, characterId }: CheckedCashbookEntry) => ({
+  ...omit(row, [
+    'mapleId',
+    'ocid',
+    'items',
+    'huntInput',
+    'transferInput',
+    'exchangeInput',
+    'fragmentUses',
+  ]),
+  mapleId,
+  characterId,
+})
+
+/** 기록의 딸린 줄에 적을 값. 표마다 줄 여럿이고 없으면 빈 배열이다. */
+const childValuesOf = ({
+  row,
+  receiverCharacterId,
+  fragmentCharacterIds,
+}: CheckedCashbookEntry) => ({
+  items: row.items.map((item) => ({ ...item, entryId: row.id })),
+  hunts: row.huntInput === null ? [] : [{ ...row.huntInput, entryId: row.id }],
+  exchanges: row.exchangeInput === null ? [] : [{ ...row.exchangeInput, entryId: row.id }],
+  transfers:
+    row.transferInput === null
+      ? []
+      : [
+          {
+            ...omit(row.transferInput, ['receiverMapleId', 'receiverOcid']),
+            receiverCharacterId,
+            entryId: row.id,
+          },
+        ],
+  fragmentUses: row.fragmentUses.map((use, at) => ({
+    ...omit(use, ['ocid']),
+    characterId: fragmentCharacterIds[at] ?? null,
+    entryId: row.id,
+  })),
+})
+
+type ChildTable = keyof ReturnType<typeof childValuesOf>
+
+/** 딸린 줄 묶음을 견주는 글자. 품목 · 조각 사용은 차례 칸이 없어 줄의 값으로 차례를 정하고, 줄 id 와 빈 칸은 뺀다. */
+const childrenText = (children: Record<ChildTable, readonly object[]>): string =>
+  JSON.stringify(
+    (['items', 'hunts', 'exchanges', 'transfers', 'fragmentUses'] as const).map((name) =>
+      children[name]
+        .map((child) =>
+          JSON.stringify(
+            Object.entries(child)
+              .filter(([key, value]) => key !== 'id' && value !== null)
+              .sort(([a], [b]) => (a < b ? -1 : 1)),
+          ),
+        )
+        .sort(),
+    ),
+  )
+
+/** 기록 id 마다 서버에 있는 딸린 줄의 `childrenText` */
+async function storedChildrenTexts(tx: Tx, ids: readonly string[]): Promise<Map<string, string>> {
+  if (ids.length === 0) return new Map()
+  const entryIds = [...ids]
+  // 트랜잭션은 연결 하나라 질의를 한 번에 하나씩 보낸다.
+  const items = await tx
+    .select()
+    .from(cashbookEntryItems)
+    .where(inArray(cashbookEntryItems.entryId, entryIds))
+  const hunts = await tx
+    .select()
+    .from(cashbookEntryHuntInputs)
+    .where(inArray(cashbookEntryHuntInputs.entryId, entryIds))
+  const exchanges = await tx
+    .select()
+    .from(cashbookEntryExchangeInputs)
+    .where(inArray(cashbookEntryExchangeInputs.entryId, entryIds))
+  const transfers = await tx
+    .select()
+    .from(cashbookEntryTransferInputs)
+    .where(inArray(cashbookEntryTransferInputs.entryId, entryIds))
+  const fragmentUses = await tx
+    .select()
+    .from(cashbookEntryFragmentUses)
+    .where(inArray(cashbookEntryFragmentUses.entryId, entryIds))
+  const byEntry = (rows: readonly { entryId: string }[]) => {
+    const groups = new Map<string, object[]>()
+    for (const row of rows) groups.set(row.entryId, [...(groups.get(row.entryId) ?? []), row])
+    return groups
+  }
+  const grouped = {
+    items: byEntry(items),
+    hunts: byEntry(hunts),
+    exchanges: byEntry(exchanges),
+    transfers: byEntry(transfers),
+    fragmentUses: byEntry(fragmentUses),
+  }
+  return new Map(
+    ids.map((id) => [
+      id,
+      childrenText({
+        items: grouped.items.get(id) ?? [],
+        hunts: grouped.hunts.get(id) ?? [],
+        exchanges: grouped.exchanges.get(id) ?? [],
+        transfers: grouped.transfers.get(id) ?? [],
+        fragmentUses: grouped.fragmentUses.get(id) ?? [],
+      }),
+    ]),
+  )
+}
+
 /**
  * 가계부 기록의 처음 올리기. 처음 보는 기록은 기록과 딸린 줄(품목 · 사냥 · 이전 · 환전 · 조각 사용)을 표마다 여러 줄 넣기로 넣는다.
  *
- * 가계부 기록은 내용으로 가리지 않아 같은 기준의 줄이 없다. 같은 id 의 줄이 있거나 한 요청에 같은 id 가 두 번 오면 올리기의 쓰기로
- * 한 건씩 적는다. 검사는 올리기와 같은 차례(품목 대상 · 메이플 ID · 캐릭터 · 받는 캐릭터 · 조각을 가져온 캐릭터)로 하고 거절 이유도
- * 같다. 새로 넣은 기록은 넣을 때 변경 번호를 받고 딸린 줄은 같은 트랜잭션에 들어가, 올리기처럼 번호를 다시 올리지 않는다.
+ * 가계부 기록은 내용으로 가리지 않아 같은 기준의 줄이 없다. 이미 있고 딸린 줄까지 값이 같은 기록은 다시 적지 않는다. 같은 id 의 줄이
+ * 다른 값으로 있거나 한 요청에 같은 id 가 두 번 오면 올리기의 쓰기로 한 건씩 적는다. 검사는 올리기와 같은 차례(품목 대상 ·
+ * 메이플 ID · 캐릭터 · 받는 캐릭터 · 조각을 가져온 캐릭터)로 하고 거절 이유도 같다. 새로 넣은 기록은 넣을 때 변경 번호를 받고 딸린
+ * 줄은 같은 트랜잭션에 들어가, 올리기처럼 번호를 다시 올리지 않는다.
  */
 export async function importCashbookEntries(
   ctx: WriteContext,
@@ -772,7 +923,7 @@ export async function importCashbookEntries(
   const characterIdOrNull = (pair: string | null): string | null | MapleIdNotOwned =>
     pair === null ? null : characterOf.get(pair)!
 
-  const checked = parsed.flatMap((one) => {
+  const checked = parsed.flatMap((one): CheckedCashbookEntry[] => {
     const { row } = one
     const missing = row.items.find(
       (item) =>
@@ -821,78 +972,62 @@ export async function importCashbookEntries(
 
   const t = cashbookEntries
   const ids = checked.map(({ row }) => row.id)
-  const existing = new Set(
-    ids.length === 0
-      ? []
-      : (await tx.select({ id: t.id }).from(t).where(inArray(t.id, ids))).map((row) => row.id),
+  const existing = new Map(
+    (ids.length === 0 ? [] : await tx.select().from(t).where(inArray(t.id, ids))).map((row) => [
+      row.id,
+      row,
+    ]),
   )
-  const inserts: typeof checked = []
+  const storedChildren = await storedChildrenTexts(tx, [...existing.keys()])
+  const inserts: CheckedCashbookEntry[] = []
   const oneByOne: Parsed<CashbookEntryRow>[] = []
   const seenIds = new Set<string>()
   for (const one of checked) {
-    if (existing.has(one.row.id) || seenIds.has(one.row.id)) oneByOne.push(one)
-    else inserts.push(one)
-    seenIds.add(one.row.id)
+    const { id } = one.row
+    if (seenIds.has(id)) {
+      oneByOne.push(one)
+    } else if (
+      isUnchanged(existing.get(id), entryValuesOf(one)) &&
+      storedChildren.get(id) === childrenText(childValuesOf(one))
+    ) {
+      results.ok(one.index, id)
+    } else if (existing.has(id)) {
+      oneByOne.push(one)
+    } else {
+      inserts.push(one)
+    }
+    seenIds.add(id)
   }
 
   if (inserts.length > 0) {
     try {
       await tx.transaction(async (savepoint) => {
-        await insertChunks(
-          savepoint,
-          t,
-          inserts.map(({ row, mapleId, characterId }) => ({
-            ...omit(row, [
-              'mapleId',
-              'ocid',
-              'items',
-              'huntInput',
-              'transferInput',
-              'exchangeInput',
-              'fragmentUses',
-            ]),
-            mapleId,
-            characterId,
-          })),
-        )
+        const children = inserts.map(childValuesOf)
+        await insertChunks(savepoint, t, inserts.map(entryValuesOf))
         await insertChunks(
           savepoint,
           cashbookEntryItems,
-          inserts.flatMap(({ row }) => row.items.map((item) => ({ ...item, entryId: row.id }))),
+          children.flatMap((child) => child.items),
         )
         await insertChunks(
           savepoint,
           cashbookEntryHuntInputs,
-          inserts.flatMap(({ row }) =>
-            row.huntInput === null ? [] : [{ ...row.huntInput, entryId: row.id }],
-          ),
+          children.flatMap((child) => child.hunts),
         )
         await insertChunks(
           savepoint,
           cashbookEntryExchangeInputs,
-          inserts.flatMap(({ row }) =>
-            row.exchangeInput === null ? [] : [{ ...row.exchangeInput, entryId: row.id }],
-          ),
+          children.flatMap((child) => child.exchanges),
         )
         await insertChunks(
           savepoint,
           cashbookEntryTransferInputs,
-          inserts.flatMap(({ row, receiverCharacterId }) => {
-            if (row.transferInput === null) return []
-            const transfer = omit(row.transferInput, ['receiverMapleId', 'receiverOcid'])
-            return [{ ...transfer, receiverCharacterId, entryId: row.id }]
-          }),
+          children.flatMap((child) => child.transfers),
         )
         await insertChunks(
           savepoint,
           cashbookEntryFragmentUses,
-          inserts.flatMap(({ row, fragmentCharacterIds }) =>
-            row.fragmentUses.map((use, at) => ({
-              ...omit(use, ['ocid']),
-              characterId: fragmentCharacterIds[at] ?? null,
-              entryId: row.id,
-            })),
-          ),
+          children.flatMap((child) => child.fragmentUses),
         )
       })
       for (const one of inserts) results.ok(one.index, one.row.id)

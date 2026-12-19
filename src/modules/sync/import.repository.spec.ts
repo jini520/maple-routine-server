@@ -307,6 +307,176 @@ describeDb('SyncImportRepository', () => {
     expect([attempts(mine.id), attempts(gone.id), attempts(theirs.id)]).toEqual([7, 2, 2])
   })
 
+  describe('답을 못 받아 다시 보낸 묶음', () => {
+    const ROWS = 30
+    const dayOf = (i: number) => `2026-10-${String(i + 1).padStart(2, '0')}`
+    const tables = ['bossProfitEntries', 'enhancementTotals', 'rememberedLevels', 'cashbookEntries']
+    let rowsOf: Record<string, Record<string, unknown>[]>
+
+    /** 질의 수를 세며 한 번 올린다. */
+    const countedImport = async (table: string, rows: object[]) => {
+      const pool = new Pool({ connectionString: TEST_DATABASE_URL })
+      let queries = 0
+      const counted = new SyncImportRepository(
+        drizzle(pool, { schema, logger: { logQuery: () => (queries += 1) } }),
+      )
+      const results = await counted.import(me, table as SyncImportTable, rows)
+      await pool.end()
+      return { results, queries }
+    }
+    /** 그 표와 가계부의 딸린 줄 전부. 다시 적으면 변경 번호나 딸린 줄 id 가 바뀐다. */
+    const snapshot = async (table: string) => {
+      const read = async (name: string) =>
+        (
+          await db.execute(
+            sql`SELECT to_jsonb(t) AS row FROM ${sql.identifier(name)} t ORDER BY t.id`,
+          )
+        ).rows
+      if (table !== 'cashbookEntries') {
+        return read(table.replace(/[A-Z]/g, (letter) => `_${letter.toLowerCase()}`))
+      }
+      const names = ['', '_items', '_hunt_inputs', '_exchange_inputs', '_fragment_uses']
+      return [
+        await read('cashbook_entries'),
+        ...(await Promise.all(names.slice(1).map((name) => read(`cashbook_entry${name}`)))),
+        await read('cashbook_entry_transfer_inputs'),
+      ]
+    }
+
+    beforeEach(async () => {
+      const ref = await insertRecordReferences(db)
+      const targets = await db
+        .insert(schema.symbols)
+        .values(
+          await Promise.all(
+            Array.from({ length: ROWS }, async (_, i) => ({
+              key: `symbol_${i}`,
+              groupId: (await db.select().from(schema.symbolGroups))[0].id,
+              name: `심볼 ${i}`,
+              requiredLevel: 200,
+              iconAssetId: (await db.select().from(schema.symbols))[0].iconAssetId,
+              sortOrder: i + 1,
+            })),
+          ),
+        )
+        .returning({ id: schema.symbols.id })
+      const rewardTypes = await db
+        .insert(schema.spendRewardTypes)
+        .values((['exp', 'sol_erda'] as const).map((key, i) => ({ key, name: key, sortOrder: i })))
+        .returning({ id: schema.spendRewardTypes.id })
+      const times = <T>(make: (i: number) => T) => Array.from({ length: ROWS }, (_, i) => make(i))
+      rowsOf = {
+        bossProfitEntries: times((i) => ({
+          id: randomUUID(),
+          mapleId: M_ME,
+          ocid: O_ME,
+          bossDifficultyId: ref.hard,
+          periodCode: `W2026${String(i + 1).padStart(2, '0')}`,
+          worldId: ref.worldId,
+          crystalPriceMeso: 300,
+          crystalReceivedMeso: 150,
+          splitType: 'even',
+          partySize: 2,
+          splitFeeFollowsMvpGrade: false,
+          clearedDate: '2026-11-20',
+          clearRecordedBy: 'auto',
+        })),
+        enhancementTotals: times((i) => total({ historyDate: dayOf(i), correctedCostMeso: 7 })),
+        rememberedLevels: times((i) => level({ targetId: targets[i].id })),
+        cashbookEntries: times((i) => ({
+          id: randomUUID(),
+          mapleId: M_ME,
+          ocid: i % 2 === 0 ? O_ME : null,
+          categoryId: ref.categoryId,
+          worldId: ref.worldId,
+          date: dayOf(i),
+          memo: '메모',
+          recordedAt: '2026-11-20T03:00:00.123Z',
+          // 품목과 조각 사용은 차례 칸이 없어, 읽은 차례가 보낸 차례와 다를 수 있다.
+          items: [
+            { itemName: '재획', amountMeso: 9_000_000_000, saleFeePercent: 3 },
+            ...rewardTypes.map(({ id }) => ({
+              spendRewardTypeId: id,
+              amountMeso: 100,
+              usesStoredFragments: false,
+            })),
+          ],
+          huntInput: { characterLevel: 260, usesWealthPotion: true, mesoAcquisitionPercent: 120 },
+          exchangeInput: { soldMeso: 100 },
+          transferInput: {
+            transferMeso: 100,
+            feePercent: 5,
+            feeFollowsMvpGrade: false,
+            receiverMapleId: M_ME,
+            receiverOcid: O_ALT,
+          },
+          fragmentUses: [
+            { fragmentSource: 'hunt', ocid: O_ALT, fragmentQuantity: 3 },
+            { fragmentSource: 'hunt', ocid: O_ME, fragmentQuantity: 1 },
+          ],
+        })),
+      }
+    })
+
+    // 앱은 답을 처리하기 전에 꺼지면 같은 묶음을 다시 보낸다. 줄마다 올리기의 쓰기로 적으면 520줄이 시간 제한 10초를 넘고, 앱은 답을
+    // 받지 못해 같은 묶음을 또 보내 처음 동기화가 끝나지 않는다(1.1.0 에서 실제로 막혔다).
+    it.each(tables)(
+      '%s: 값이 같은 줄은 다시 적지 않고 받은 것으로 답하며, 질의 수가 줄 수에 비례하지 않는다',
+      async (table) => {
+        const rows = rowsOf[table]
+        const first = await countedImport(table, rows)
+        expect(codes(first.results)).toEqual(rows.map(() => 'ok'))
+        const before = await snapshot(table)
+
+        const again = await countedImport(table, rows)
+
+        expect(again.results).toEqual(
+          rows.map((row) => ({ recordId: row.id, ok: true, id: row.id })),
+        )
+        expect(await snapshot(table)).toEqual(before)
+        expect(again.queries).toBeLessThan(ROWS)
+      },
+    )
+
+    it('그 사이 기기에서 고친 줄만 나중에 온 값으로 덮고 변경 번호를 올린다. 가계부는 딸린 줄만 고친 것도 본다', async () => {
+      const [entries, records] = [rowsOf.bossProfitEntries, rowsOf.cashbookEntries]
+      await importRows(me, 'bossProfitEntries', ...entries)
+      await importRows(me, 'cashbookEntries', ...records)
+      const seqs = async (table: string, rows: Record<string, unknown>[]) =>
+        Promise.all(rows.map((row) => seqOf(table, row.id as string)))
+      const before = [
+        await seqs('boss_profit_entries', entries),
+        await seqs('cashbook_entries', records),
+      ]
+      const [item] = records[3].items as object[]
+
+      const results = [
+        ...(await importRows(
+          me,
+          'bossProfitEntries',
+          ...entries.map((row, i) => (i === 2 ? { ...row, crystalReceivedMeso: 1 } : row)),
+        )),
+        ...(await importRows(
+          me,
+          'cashbookEntries',
+          ...records.map((row, i) => (i === 3 ? { ...row, items: [item] } : row)),
+        )),
+      ]
+
+      expect(codes(results)).toEqual(results.map(() => 'ok'))
+      const after = [
+        await seqs('boss_profit_entries', entries),
+        await seqs('cashbook_entries', records),
+      ]
+      const changedAt = after.map((list, t) =>
+        list.flatMap((seq, i) => (seq === before[t][i] ? [] : [i])),
+      )
+      expect(changedAt).toEqual([[2], [3]])
+      const items = await db.select().from(schema.cashbookEntryItems)
+      expect(items.filter((row) => row.entryId === records[3].id)).toHaveLength(1)
+    })
+  })
+
   // 기기에도 같은 유일 기준이 있어 보통은 없다. 그래도 한 요청 안에 같은 줄이 두 번 오면 여러 줄 넣기가 실패해 요청 전체가 멈춘다.
   it('한 요청 안에 같은 굳은 날 · 같은 기록 id 가 두 번 와도 한 줄만 두고 둘 다 그 줄의 id 로 받는다', async () => {
     const same = total()

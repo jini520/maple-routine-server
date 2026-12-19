@@ -53,6 +53,8 @@ TEST_DATABASE_URL=postgres://test:test@127.0.0.1:15432/test npm run test:db
   /etc/nginx/sites-available/maple-routine-local   deploy/nginx/app-box-local.conf. 127.0.0.1:8080 에서 그림 · OTA 파일은 디스크에서 내고 나머지는 서버로
   /etc/nginx/snippets/mapleroutine-api-upstream.conf  deploy/nginx/app-box-api.conf. 루트 · api 의 서버 경로 · 점검 잠금 · 속도 제한
   /etc/nginx/conf.d/maple-api-upstream.conf    deploy/nginx/app-box-upstream.conf. upstream maple_api = 127.0.0.1:8080
+  /etc/sysctl.d/60-maple-conntrack.conf        deploy/app-box-conntrack.sysctl.conf. 연결 추적 표 상한(아래 연결 추적 표)
+  /etc/modules-load.d/maple-conntrack.conf     deploy/app-box-conntrack.modules.conf. 부팅 때 위 값이 들어가도록 모듈을 먼저 올린다
   /etc/nginx/conf.d/maple-web-origins.conf     deploy/nginx/app-box-web-origins.conf. nginx 가 답하는 응답에 CORS 를 허락하는 웹 주소. env 의 WEB_ORIGINS 와 같게 둔다
   /etc/nginx/snippets/mapleroutine-web.conf    앱 저장소 apps/web/deploy/mapleroutine-web.conf. 루트의 웹(/var/www/mapleroutine-web). 웹에 없는 주소는 안내 사이트 폴더에서 낸다
   /etc/nginx/snippets/mapleroutine-site.conf   info 가 include 하는 안내 사이트(/var/www/mapleroutine)
@@ -193,6 +195,15 @@ sudo -u postgres psql maple_routine
   - 넥슨 동의 화면의 `취소` 는 state 없이 오므로 서버가 웹인지 모르고 앱 스킴으로 돌려보낸다. 그래서 웹에서 동의를 취소하면 브라우저가
     앱 스킴을 열지 못해 에러 화면이 뜬다.
 
+- **연결 추적 표(`nf_conntrack`)의 상한은 65,536 이다.** 앱 박스의 방화벽이 연결마다 이 표에 한 줄을 두고, 표가 차면 커널이 새 연결의
+  패킷을 버린다. 닫힌 연결도 120초 남는다. 기본 상한은 메모리로 정해져 7,680 이었다. 2026-12-18 10:01 ~ 10:06 KST 에 넥슨 공지 알림을 받고
+  앱을 연 기기들이 그림을 함께 받아 한 분에 15,339건이 오자 표가 찼고, 동기화와 사용 로그 76건이 504 로 실패했다(앱 저장소 #1677).
+  - 2026-12-19 평소에 재면 닫힌 연결의 열에 아홉이 박스 안의 nginx 둘과 서버 사이의 것이었다. 그래서 두 구간(주소 nginx → 8080, 8080 →
+    4000)이 연결을 다시 쓴다(`deploy/nginx/app-box-upstream.conf` · `app-box-local.conf` 의 `keepalive`).
+  - 표가 가득 차면 커널 메모리를 20MB 안팎 쓸 것으로 어림했다(한 줄 320바이트).
+  - 적용은 파일 둘을 위 목록의 자리에 root 로 두고 `sudo modprobe nf_conntrack && sudo sysctl --system` 이다. nginx 는 파일을 바꾸고
+    `sudo nginx -t && sudo systemctl reload nginx` 다. 서버는 다시 켜지 않는다.
+  - 찼는지는 `sudo journalctl -k | grep "table full"` 로, 지금 쓰는 줄 수는 `sysctl net.netfilter.nf_conntrack_count` 로 본다.
 - **nginx 압축. JSON 응답은 nginx 가 gzip 으로 줄인다**(2026-11-20 사용자 지정, 앱 저장소 `ADR-016` 결정 3). `game-data` 전체 받기가
   1,018KB 에서 241KB 로, 앱을 열 때마다 두 번 받는 소식 목록이 23KB 에서 8KB 로 준다. `/etc/nginx/nginx.conf` 의 `http` 블록은 이렇다.
 

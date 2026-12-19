@@ -21,6 +21,7 @@ import {
 } from './market-daily.repository'
 import { RANGE_DAYS, rangeOf, type MarketRange, type RangeDay } from './market-range'
 import {
+  EQUIPMENT_BOX_KEY,
   fillSeries,
   gradeOf,
   isReliable,
@@ -459,7 +460,7 @@ export class MarketPublishService {
       const prev = series[series.length - 2]
       built.push({
         scope: m.scope,
-        consumable: item.consumable,
+        consumable: item.consumable && !EQUIPMENT_BOX_KEY.test(item.key),
         series,
         persons: persons.get(market)?.size ?? 0,
         entry: {

@@ -140,6 +140,12 @@ describeDb('MarketPublishService', () => {
           groupId: await itemGroupId(db, 'boss_loot'),
           isDrop: true,
         },
+        {
+          key: 'mitra_rage_selection_box',
+          name: '선택 상자',
+          groupId: await itemGroupId(db, 'box'),
+          isDrop: true,
+        },
       ])
       .returning({ id: items.id, key: items.key })
     for (const r of itemRows) item[r.key] = r.id
@@ -202,6 +208,23 @@ describeDb('MarketPublishService', () => {
       items: [{ itemKey: 'whetstone', price: 5 * EOK, spark: [5 * EOK, 5 * EOK] }],
     })
     expect(await repo.latestResponse('item:whetstone:general')).not.toBeNull()
+  })
+
+  it('고르면 장비가 나오는 상자는 장비 목록에 서고, 시세는 소비처럼 2026-12-17 뒤의 줄만 센다', async () => {
+    const box = { itemKey: 'mitra_rage_selection_box', ringLevel: null }
+    await steadyMarket('2026-12-14', '2026-12-16', 30 * EOK, box)
+    await steadyMarket('2026-12-17', '2026-12-18', 18 * EOK, box)
+
+    await service.backfill('2026-12-18')
+
+    const list = JSON.parse((await repo.latestResponse('items'))?.body ?? '{}') as {
+      equipment: unknown
+      consumable: { items: unknown }
+    }
+    expect(list.equipment).toMatchObject([
+      { itemKey: 'mitra_rage_selection_box', price: 18 * EOK, spark: [18 * EOK, 18 * EOK] },
+    ])
+    expect(list.consumable.items).toEqual([])
   })
 
   it('소비만 다시 내면 월드마다 재던 줄이 사라지고, 장비 기준가 · 판정 · 이미 낸 MASPI 는 그대로다. 다시 돌려도 같다', async () => {

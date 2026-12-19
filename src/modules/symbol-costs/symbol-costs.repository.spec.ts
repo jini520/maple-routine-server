@@ -59,6 +59,23 @@ describeDb('SymbolCostsRepository', () => {
     { fromLevel: 3, costMeso: 300 },
   ]
 
+  it('비용은 1 부터 아는 레벨까지만 넣고 뒤 레벨을 나중에 이어 넣는다. 사이가 비면 아무것도 안 넣는다', async () => {
+    await repo.createGroup(grand)
+    await repo.createSymbol(tallahart())
+    await repo.addCosts('tallahart', { validFrom: '2026-12-17', costs: three.slice(0, 1) })
+    const before = await repo.section()
+    expect(before.symbolLevelCosts.map((c) => [c.fromLevel, c.costMeso])).toEqual([[1, 100]])
+
+    await expect(
+      repo.addCosts('tallahart', { validFrom: '2026-12-17', costs: three.slice(2) }),
+    ).rejects.toMatchObject({ message: '2' })
+    expect(await repo.section()).toEqual(before)
+
+    await repo.addCosts('tallahart', { validFrom: '2026-12-17', costs: three.slice(1) })
+    const after = await repo.section()
+    expect(after.symbolLevelCosts.map((c) => c.fromLevel)).toEqual([1, 2, 3])
+  })
+
   it('빈 표는 표 이름의 배열 셋이 모두 빈다', async () => {
     expect(await repo.section()).toEqual({
       updatedAt: null,
@@ -69,7 +86,7 @@ describeDb('SymbolCostsRepository', () => {
     expect(await repo.adminRows()).toEqual({ updatedAt: null, groups: [] })
   })
 
-  it('묶음과 심볼을 더하고, 비용은 레벨 전부를 한 번에 넣는다. 빠지면 LevelsIncomplete, 그림 표에 없는 그림은 AssetNotFound 다', async () => {
+  it('묶음과 심볼을 더하고 비용을 넣는다. 사이 레벨이 빠지면 LevelsIncomplete, 그림 표에 없는 그림은 AssetNotFound 다', async () => {
     const { id: groupId } = await repo.createGroup(grand)
     await expect(repo.createGroup(grand)).rejects.toBeInstanceOf(SymbolGroupExists)
     await expect(repo.createSymbol({ ...tallahart(), group: 'nobody' })).rejects.toBeInstanceOf(
@@ -84,7 +101,7 @@ describeDb('SymbolCostsRepository', () => {
       NoSymbol,
     )
     await expect(
-      repo.addCosts('tallahart', { validFrom: null, costs: three.slice(0, 2) }),
+      repo.addCosts('tallahart', { validFrom: null, costs: three.slice(1) }),
     ).rejects.toBeInstanceOf(LevelsIncomplete)
     await expect(
       repo.addCosts('tallahart', {
@@ -217,15 +234,13 @@ describeDb('SymbolCostsRepository', () => {
       ['geardrak', '기어드락!', g],
       ['tallahart', '탈라하트', tallahart().iconAssetId],
     ])
-    // 만렙을 올리면 레벨 4 가 비어 선다. 화면이 그것을 보이고 addCosts 가 채운다.
+    // 만렙을 올리면 레벨 4 가 비어 선다. 4 를 몰라도 아는 레벨의 새 비용은 받고, 4 는 나중에 채운다.
     const admin = await repo.adminRows()
     expect(admin.groups[0]?.symbols[1]?.levels.map((l) => l.costs.length)).toEqual([1, 1, 1, 0])
-    await expect(
-      repo.addCosts('tallahart', {
-        validFrom: '2026-10-22',
-        costs: [{ fromLevel: 3, costMeso: 1 }],
-      }),
-    ).rejects.toBeInstanceOf(LevelsIncomplete)
+    await repo.addCosts('tallahart', {
+      validFrom: '2026-10-22',
+      costs: [{ fromLevel: 3, costMeso: 1 }],
+    })
     await repo.addCosts('tallahart', {
       validFrom: '2026-10-22',
       costs: [{ fromLevel: 4, costMeso: 400 }],

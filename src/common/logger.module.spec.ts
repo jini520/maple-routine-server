@@ -16,8 +16,12 @@ describe('실패한 요청의 로그', () => {
 // 넥슨 로그인 콜백의 쿼리에는 인가 코드와 state 가 든다. 한 번만 쓰는 값이어도 로그에 남길 까닭이 없다.
 describe('요청 로그의 주소', () => {
   it('넥슨 로그인 콜백은 쿼리를 떼고 경로만 남긴다', () => {
-    expect(loggedUrl('/v1/auth/nexon/callback?code=abc&state=web.xyz')).toBe('/v1/auth/nexon/callback')
-    expect(loggedUrl('/v1/auth/nexon/callback?error_name=user_cancel_consent')).toBe('/v1/auth/nexon/callback')
+    expect(loggedUrl('/v1/auth/nexon/callback?code=abc&state=web.xyz')).toBe(
+      '/v1/auth/nexon/callback',
+    )
+    expect(loggedUrl('/v1/auth/nexon/callback?error_name=user_cancel_consent')).toBe(
+      '/v1/auth/nexon/callback',
+    )
   })
 
   it('다른 주소는 쿼리를 그대로 남긴다', () => {

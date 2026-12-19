@@ -1346,7 +1346,7 @@ export class AdminController {
       throw new NotFoundException(`모르는 심볼이다: ${key}`)
   }
 
-  /** 강화 전 레벨 여럿의 새 비용을 한 번에 연다. 지금 줄은 닫힌다. 모르는 심볼은 404, 시작 · 레벨 · 빠진 레벨은 400 이다. */
+  /** 강화 전 레벨 여럿의 새 비용을 한 번에 연다. 지금 줄은 닫힌다. 모르는 심볼은 404, 시작 · 레벨 · 사이에 빠진 레벨은 400 이다. */
   @Post('symbol-costs/symbols/:key/costs')
   @HttpCode(201)
   async addSymbolCosts(
@@ -1364,7 +1364,7 @@ export class AdminController {
         throw new BadRequestException(`레벨이 범위 밖이다: ${error.message}`)
       if (error instanceof LevelsIncomplete)
         throw new BadRequestException(
-          `레벨 ${error.message} 의 비용이 없다. 1 부터 만렙 - 1 까지 전부 있어야 한다`,
+          `레벨 ${error.message} 의 비용이 없다. 1 부터 아는 레벨까지 빠짐없이 있어야 한다`,
         )
       if (error instanceof NotAfterCurrentCost)
         throw new BadRequestException(`시작이 지금 줄보다 뒤여야 한다: ${error.message}`)

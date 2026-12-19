@@ -75,7 +75,7 @@ export class NoSymbolGroup extends Error {}
 export class NoSymbol extends Error {}
 /** 강화 전 레벨이 1 보다 작거나 만렙 이상이다. 비용은 max_level - 1 까지만 있다. */
 export class LevelOutOfRange extends Error {}
-/** 넣고 나서도 지금 서는 줄이 1 부터 max_level - 1 까지 다 있지 않다. 빈 레벨이 있으면 앱의 구간 합이 틀린다. */
+/** 넣고 나서도 지금 서는 줄의 사이 레벨이 비어 있다. 비용은 1 부터 차례로 알려지므로 사이가 비면 잘못 적은 것이다. */
 export class LevelsIncomplete extends Error {}
 /** 시작이 지금 줄의 시작보다 뒤가 아니거나 글자가 날짜가 아니다. */
 export class NotAfterCurrent extends Error {}
@@ -313,7 +313,8 @@ export class SymbolCostsRepository {
    * 강화 전 레벨 여럿의 새 비용을 한 번에 적는다. 레벨마다 지금 줄이 있으면 그 줄의 valid_until 을 새 시작으로 닫고 새 줄을 연다.
    *
    * 첫 줄은 시작이 없어도 된다(처음부터). 지금 줄이 있는 레벨은 시작이 있어야 하고 지금 줄의 시작보다 뒤여야 한다.
-   * 넣고 나서 지금 서는 줄이 1 부터 max_level - 1 까지 다 있어야 한다. 새 심볼은 전부를 한 번에 넣는다.
+   * 넣고 나서 지금 서는 줄이 1 부터 빠짐없이 이어져야 한다. 새 심볼은 뒤 레벨의 비용이 늦게 알려져 만렙까지 없어도 받는다.
+   * 비용이 없는 레벨이 낀 범위는 앱이 저장을 막는다.
    */
   async addCosts(
     symbolKey: string,
@@ -359,7 +360,7 @@ export class SymbolCostsRepository {
         .from(symbolLevelCosts)
         .where(and(eq(symbolLevelCosts.symbolId, found.id), isNull(symbolLevelCosts.validUntil)))
       const standing = new Set(after.map((r) => r.fromLevel))
-      for (let level = 1; level < found.maxLevel; level += 1) {
+      for (let level = 1; level < Math.max(...standing); level += 1) {
         if (!standing.has(level)) throw new LevelsIncomplete(`${level}`)
       }
       await touchSection(tx, 'symbolCosts')

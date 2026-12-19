@@ -122,10 +122,19 @@ describe('AdminItemsController', () => {
       isDrop: false,
       isEquipment: false,
     }
-    const event = { type: 'event', npcPriceMeso: null, validFrom: '2026-12-17', validUntil: '2027-01-21' }
+    const event = {
+      type: 'event',
+      npcPriceMeso: null,
+      validFrom: '2026-12-17',
+      validUntil: '2027-01-21',
+    }
 
     it('전리품 칸을 아이템과 함께 저장소에 넘긴다', async () => {
-      const res = await app.inject({ method: 'POST', url: '/items', payload: { ...ticket, huntLoot: event } })
+      const res = await app.inject({
+        method: 'POST',
+        url: '/items',
+        payload: { ...ticket, huntLoot: event },
+      })
       expect(res.statusCode).toBe(201)
       const { key, ...input } = ticket
       expect(items.create).toHaveBeenCalledWith(key, input, event)
@@ -144,7 +153,11 @@ describe('AdminItemsController', () => {
 
     it('표가 NPC 가격 모양을 거절하면 400 이다', async () => {
       items.create.mockRejectedValueOnce(new HuntLootPriceShape('safe_ticket'))
-      const res = await app.inject({ method: 'POST', url: '/items', payload: { ...ticket, huntLoot: event } })
+      const res = await app.inject({
+        method: 'POST',
+        url: '/items',
+        payload: { ...ticket, huntLoot: event },
+      })
       expect([res.statusCode, res.json<{ message: string }>().message]).toEqual([
         400,
         'NPC 가격은 소비에만 있고 소비에는 반드시 있다',

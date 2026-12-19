@@ -928,10 +928,10 @@ describe('AdminController', () => {
 
       await app.inject({
         method: 'GET',
-        url: '/drop-market/item/rows?kind=consumable&key=scania&item=life_whetstone',
+        url: '/drop-market/item/rows?kind=consumable&key=helios_eos&item=life_whetstone',
       })
       expect(market.detail).toHaveBeenLastCalledWith(
-        { kind: 'consumable', key: 'scania' },
+        { kind: 'consumable', key: 'helios_eos' },
         { itemKey: 'life_whetstone', ringLevel: null },
         expect.any(Date),
       )

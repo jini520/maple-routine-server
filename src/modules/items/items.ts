@@ -24,10 +24,10 @@ export function isItemKind(value: string): value is ItemKind {
 }
 
 /**
- * 시세를 월드마다 재는 묶음 종류. 소비 아이템은 월드끼리 거래할 수 없다. 그 밖은 거래권마다 잰다. 판매가는 드롭 표의
- * 장비 · 소비 칸에서 고른 기록에만 있어서 기타 · 캐시 묶음에는 시세가 생기지 않는다.
+ * 소비 묶음의 종류. 시세가 장비와 소비를 이것으로 가른다. 판매가는 드롭 표의 장비 · 소비 칸에서 고른 기록에만 있어서
+ * 기타 · 캐시 묶음에는 시세가 생기지 않는다.
  */
-export const WORLD_BOUND_TYPE = 'consumable' satisfies ItemKind
+export const CONSUMABLE_TYPE = 'consumable' satisfies ItemKind
 
 /** 앱이 넥슨 이름에서 key 를 얻는 규칙과 같다. NFC 로 맞추고 공백을 모두 지운다. */
 export function comparableItemName(name: string): string {

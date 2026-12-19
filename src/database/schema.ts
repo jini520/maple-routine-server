@@ -1530,7 +1530,7 @@ export const marketReferenceSourceEnum = pgEnum('market_reference_source', [
   'kept',
 ])
 
-/** 시세의 범위가 무엇의 줄인가. 장비는 거래권(`trade_groups`), 소비 아이템은 월드(`worlds`)다. */
+/** 시세의 범위가 무엇의 줄인가. 지금은 모두 거래권(`trade_group`)이다. `world` 는 소비 아이템을 월드마다 재던 2026-12-18 까지 썼다. */
 export const marketScopeTypeEnum = pgEnum('market_scope_type', ['trade_group', 'world'])
 
 /**
@@ -1635,7 +1635,7 @@ export const marketResponses = pgTable(
   {
     id: uuid('id').primaryKey().defaultRandom(),
     date: date('date', { mode: 'string' }).notNull(),
-    /** 응답을 찾는 열쇠. `maspi` · `items:<월드 key>` · `item:<아이템 key>:<범위 key>` */
+    /** 응답을 찾는 열쇠. `maspi` · `items` · `item:<아이템 key>:<거래권 key>` */
     key: text('key').notNull(),
     body: text('body').notNull(),
     etag: text('etag').notNull(),

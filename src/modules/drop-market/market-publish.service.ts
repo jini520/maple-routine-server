@@ -1,6 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common'
 
 import {
+  CONSUMABLE_FROM,
   referenceFromVotes,
   runDay,
   shiftDay,
@@ -23,6 +24,7 @@ import {
   fillSeries,
   gradeOf,
   isReliable,
+  RELIABLE_WINDOW_DAYS,
   toResponse,
   type FilledPoint,
   type Grade,
@@ -33,13 +35,13 @@ export const MASPI_BASE_FROM = '2026-10-22'
 export const MASPI_BASE_TO = '2026-10-28'
 /** 바스켓에 드는 아이템의 기준 기간 판 사람 수 */
 const BASKET_MIN_PERSONS = 5
-/** 이 거래권과 그 월드의 시세는 MASPI 에 넣지 않는다. 같은 아이템도 일반 월드와 시세가 몇 배 다르다 */
+/** 이 거래권의 시세는 MASPI 에 넣지 않는다. 같은 아이템도 일반 월드와 시세가 몇 배 다르다 */
 const EXCLUDED_GROUP = 'helios_eos'
 /** 출시 직후라 시세가 자리 잡지 않은 아이템. key 가 이 말로 시작하면 이 날부터 지수에 든다 */
 const LATE_ENTRY: [string, string][] = [['soul_ether', '2026-11-01']]
 /** 지수를 그리기 시작하는 날. 바스켓 무게의 이만큼이 기준가를 가진 첫날이다 */
 const MASPI_MIN_COVERAGE = 0.95
-/** 앱의 장비 목록에 넣는 거래권. 에오스 · 핼리오스는 기록이 적어 지금은 넣지 않는다 */
+/** 앱 목록에 넣는 거래권. 에오스 · 핼리오스는 기록이 적어 지금은 넣지 않는다 */
 const LISTED_GROUP = 'general'
 const SPARK_DAYS = 30
 const SERIES_DAYS = 365
@@ -160,12 +162,18 @@ export class MarketPublishService {
 
   /** 그날의 일일 기준가 · 범위와 판정을 남긴다. 기준가는 3일 줄로, 범위는 7일 줄로 낸다. 이미 낸 날이면 false */
   async computeDay(day: string): Promise<boolean> {
+    const { references, judged, dummies } = await this.compute(day)
+    return this.repo.saveDay(day, references, judged, dummies)
+  }
+
+  /** 그날의 기준가 · 범위와 판정을 낸다. 저장하지 않는다. */
+  private async compute(day: string) {
     const from = shiftDay(day, -(RANGE_DAYS - 1))
     const refFrom = shiftDay(day, -2)
     const yesterday = shiftDay(day, -1)
     const [rows, dummies, stored, judgements] = await Promise.all([
       this.repo.rowsBetween(from, day),
-      this.repo.dummyDays(from, yesterday),
+      this.repo.dummyDays(from, day),
       this.repo.referencesBetween(from, yesterday),
       this.repo.judgementSums(shiftDay(day, -30), yesterday),
     ])
@@ -194,7 +202,7 @@ export class MarketPublishService {
         ref === null ? null : { ...ref, q1: range?.q1 ?? null, q3: range?.q3 ?? null },
       )
     }
-    return this.repo.saveDay(day, references, result.judged, result.dummies)
+    return { references, judged: result.judged, dummies: result.dummies }
   }
 
   /**
@@ -228,6 +236,31 @@ export class MarketPublishService {
   }
 
   /**
+   * 소비 시세만 `CONSUMABLE_FROM` 부터 낸 날을 다시 내고, 월드마다 재던 지난 기준가와 바스켓 줄을 걷는다. 장비의 기준가와 판정,
+   * 이미 낸 MASPI 종가는 그대로다. 날 차례로 내야 유지할 값이 다시 낸 전날의 기준가에서 온다.
+   *
+   * @returns 다시 낸 날 수
+   */
+  async recomputeConsumables(): Promise<number> {
+    const ran = await this.repo.ranDays()
+    const days = ran.filter((d) => d >= CONSUMABLE_FROM)
+    await this.repo.deleteConsumableReferences()
+    for (const day of days) {
+      const { references } = await this.compute(day)
+      const meta = await this.repo.itemsById([
+        ...new Set([...references.keys()].map((k) => parseMarketKey(k).itemId)),
+      ])
+      await this.repo.insertReferences(
+        day,
+        new Map([...references].filter(([k]) => meta.get(parseMarketKey(k).itemId)?.consumable)),
+      )
+    }
+    await this.repo.mergeWorldBasket()
+    await this.rebuildLatestResponses()
+    return days.length
+  }
+
+  /**
    * 마지막으로 낸 날의 앱 응답을 다시 만든다. 옛 DB 를 옮긴 뒤 한 번 돌린다. 옛 응답은 반지 레벨이 든 열쇠와 몸이라 옮기지 않는다.
    *
    * @returns 다시 만든 날. 낸 날이 없으면 `null`
@@ -244,21 +277,16 @@ export class MarketPublishService {
   async ensureBasket(): Promise<BasketItem[]> {
     const stored = await this.repo.basket()
     if (stored.length > 0) return basketItemsOf(stored)
-    const [rows, dummies, judgements, worlds] = await Promise.all([
+    const [rows, dummies, judgements] = await Promise.all([
       this.repo.rowsBetween(MASPI_BASE_FROM, MASPI_BASE_TO),
       this.repo.dummyDays(MASPI_BASE_FROM, MASPI_BASE_TO),
       this.repo.judgementSums(shiftDay(MASPI_BASE_TO, -29), MASPI_BASE_TO),
-      this.repo.worlds(),
-    ])
-    const excluded = new Set([
-      EXCLUDED_GROUP,
-      ...worlds.filter((w) => w.tradeGroupKey === EXCLUDED_GROUP).map((w) => w.key),
     ])
     const weightOf = (p: string): number =>
       trustWeight(judgements.get(p) ?? { judged: 0, excluded: 0 })
     const byMarket = new Map<string, MarketRow[]>()
     for (const r of rows) {
-      if (dummies.has(`${r.day}|${r.person}`) || excluded.has(parseMarketKey(r.market).scope))
+      if (dummies.has(`${r.day}|${r.person}`) || parseMarketKey(r.market).scope === EXCLUDED_GROUP)
         continue
       byMarket.set(r.market, [...(byMarket.get(r.market) ?? []), r])
     }
@@ -384,10 +412,9 @@ export class MarketPublishService {
   /** 그날 앱에 줄 응답을 모두 만들어 저장한다. 판 사람 수 · 기준가의 근거 · 빈 날 표시는 싣지 않는다. */
   async buildResponses(day: string): Promise<void> {
     const from = shiftDay(day, -(SERIES_DAYS - 1))
-    const [refs, recent, worlds, maspi] = await Promise.all([
+    const [refs, recent, maspi] = await Promise.all([
       this.repo.referencesBetween(from, day),
       this.repo.rowsBetween(shiftDay(day, -6), day),
-      this.repo.worlds(),
       this.repo.maspiBetween(shiftDay(day, -(SPARK_DAYS - 1)), day),
     ])
     const persons = new Map<string, Set<string>>()
@@ -397,20 +424,23 @@ export class MarketPublishService {
       ...new Set([...refs.keys()].map((k) => parseMarketKey(k).itemId)),
     ])
     const days = daysFrom(from, day)
-    const freshFrom = shiftDay(day, -13)
+    const freshFrom = shiftDay(day, -(RELIABLE_WINDOW_DAYS - 1))
+    const consumableDays = daysFrom(CONSUMABLE_FROM, day).length
 
     type Built = {
-      market: string
       scope: string
-      worldBound: boolean
+      consumable: boolean
       entry: Omit<MarketEntry, 'grade'>
       series: FilledPoint[]
       persons: number
     }
     const built: Built[] = []
     for (const [market, list] of refs) {
+      const m = parseMarketKey(market)
+      const item = meta.get(m.itemId)
+      if (item === undefined) continue
       const fresh = list.filter((r) => r.day >= freshFrom && r.source !== 'kept').length
-      if (!isReliable(fresh)) continue
+      if (!isReliable(fresh, item.consumable ? consumableDays : RELIABLE_WINDOW_DAYS)) continue
       const byDay = new Map(list.map((r) => [r.day, r]))
       const series = fillSeries(
         days.map((d) => {
@@ -425,15 +455,11 @@ export class MarketPublishService {
         }),
       )
       if (series.length === 0) continue
-      const m = parseMarketKey(market)
-      const item = meta.get(m.itemId)
-      if (item === undefined) continue
       const last = series[series.length - 1]
       const prev = series[series.length - 2]
       built.push({
-        market,
         scope: m.scope,
-        worldBound: item.worldBound,
+        consumable: item.consumable,
         series,
         persons: persons.get(market)?.size ?? 0,
         entry: {
@@ -446,9 +472,9 @@ export class MarketPublishService {
       })
     }
 
-    const listOf = (pick: (b: Built) => boolean): (Built & { grade: Grade })[] => {
+    const listOf = (consumable: boolean): (Built & { grade: Grade })[] => {
       const picked = built
-        .filter(pick)
+        .filter((b) => b.consumable === consumable && b.scope === LISTED_GROUP)
         .sort((a, b) => b.persons - a.persons || a.entry.itemKey.localeCompare(b.entry.itemKey))
       const leader = picked[0]?.persons ?? 0
       return picked.map((b) => ({ ...b, grade: gradeOf(b.persons, leader) }))
@@ -459,7 +485,8 @@ export class MarketPublishService {
       spark: b.series.slice(-SPARK_DAYS).map((p) => p.price),
     })
 
-    const equipment = listOf((b) => !b.worldBound && b.scope === LISTED_GROUP)
+    const equipment = listOf(false)
+    const consumable = listOf(true)
     const responses: { key: string; body: string; etag: string }[] = []
     const last = maspi[maspi.length - 1]
     const before = maspi[maspi.length - 2]
@@ -477,20 +504,16 @@ export class MarketPublishService {
             },
       ),
     })
-    const details = [...equipment]
-    for (const w of worlds) {
-      const consumable = listOf((b) => b.worldBound && b.scope === w.key)
-      details.push(...consumable)
-      responses.push({
-        key: `items:${w.key}`,
-        ...toResponse({
-          date: day,
-          equipment: equipment.map(toEntry),
-          consumable: { world: w.key, items: consumable.map(toEntry) },
-        }),
-      })
-    }
-    for (const b of details) {
+    // 1.1.0 까지의 앱은 `consumable.world` 가 글자가 아니면 목록을 버린다. 그래서 거래권 key 를 적어 둔다.
+    responses.push({
+      key: 'items',
+      ...toResponse({
+        date: day,
+        equipment: equipment.map(toEntry),
+        consumable: { world: LISTED_GROUP, items: consumable.map(toEntry) },
+      }),
+    })
+    for (const b of [...equipment, ...consumable]) {
       responses.push({
         key: `item:${b.entry.itemKey}:${b.scope}`,
         ...toResponse({ date: day, ...b.entry, grade: b.grade, series: b.series }),

@@ -3,7 +3,7 @@
  *
  * 그때까지의 드롭 가격 줄로 첫날부터 어제(KST)까지의 일일 기준가를 차례로 내고, 기준 기간으로 MASPI 바스켓을 정한 뒤
  * MASPI 와 앱에 줄 응답을 만든다. 한 번만 돌린다. 이미 낸 날이 있으면 아무것도 하지 않고 끝낸다. 그 뒤는 하루 작업이
- * 날마다 이어서 낸다. 배포 뒤 컨테이너 안에서 `docker compose run --rm server node dist/cli/market-backfill.js` 로 돌린다.
+ * 날마다 이어서 낸다.
  */
 import { drizzle } from 'drizzle-orm/node-postgres'
 import { Pool } from 'pg'

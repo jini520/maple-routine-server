@@ -129,7 +129,7 @@ export type RequiredLevelBody = z.infer<typeof requiredLevelBody>
 export const shortNameBody = z.object({ shortName: z.string().trim().min(1).max(100) })
 export type ShortNameBody = z.infer<typeof shortNameBody>
 
-/** 드롭 시세의 범위. 장비는 거래권 key, 소비는 월드 key 다. */
+/** 드롭 시세의 범위. `key` 는 거래권 key 다. */
 export const dropMarketQuery = z.object({
   kind: z.enum(['equipment', 'consumable']).default('equipment'),
   key: snakeKey.max(50).default('general'),

@@ -71,6 +71,11 @@ DB 박스
 git switch main && git pull --ff-only
 deploy/deploy.sh ubuntu@158.179.175.230     # 맥에서 빌드해 올리고, 마이그레이션 · 판 바꾸기 · 재시작 · /healthz 확인까지 한다
 
+# 앱 박스에서. 한 번 돌리는 명령(dist/cli)은 서비스와 같은 사용자 · 환경 파일로 돌린다
+sudo systemd-run --quiet --wait --pipe --uid=mapleroutine --gid=mapleroutine \
+  --property=EnvironmentFile=/etc/maple-routine-server/env --working-directory=/srv/maple-routine-server/current \
+  /usr/bin/node dist/cli/<명령>.js
+
 # 앱 박스에서. 로그와 상태
 sudo journalctl -u maple-routine-server --since -10min --no-pager -o cat
 systemctl show maple-routine-server -p MemoryCurrent -p NRestarts
@@ -316,7 +321,8 @@ sudo -u postgres psql maple_routine
   못한다. 이름을 NFC 로 맞추고 공백을 지웠을 때 다른 key 의 아이템과 같으면 더하거나 고칠 수 없다. 한 물건이 두 key 로 서면
   기록이 갈려서다. 같은 물건의 따로 둔 줄은 원래 줄과 이름이 같아 이 검사에서 뺀다. 같은 물건 연결은 한 번만 잇는다. 원래 줄이
   다른 줄의 따로 둔 줄이 되거나 따로 둔 줄이 다른 줄의 원래 줄이 되면 트리거 `same_item_links_one_hop` 가 거절한다. 시세와 게임
-  데이터는 연결을 한 번만 따라간다. 시세는 소비 묶음 아이템을 월드마다, 그 밖을 거래권(`trade_groups`)마다 잰다.
+  데이터는 연결을 한 번만 따라간다. 시세는 거래권(`trade_groups`)마다 재고, 소비 묶음 아이템은
+  2026-12-17 거래부터 센다(앱 저장소 `ADR-071` 결정 1).
 - **헥사 코어는 직업 줄(`jobs`)과 종류 줄(`hexa_core_types`)을 가리킨다**(앱 저장소 `ADR-099` 결정 35 · 65). 모든 직업이 함께 쓰는
   코어(솔 야누스 · 솔 헤카테)는 `전직업` 줄(`jobs.is_all_jobs`)을 가리킨다. 한 직업의 코어 목록은 그 직업과 전직업의 코어를
   종류의 차례, 같은 종류 안에서는 코어의 차례로 섞어 만든다. 그래서 코어의 차례(`hexa_cores.sort_order`)는 같은 직업 · 같은 종류

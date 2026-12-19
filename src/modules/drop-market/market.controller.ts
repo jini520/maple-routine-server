@@ -1,4 +1,4 @@
-import { Controller, Get, NotFoundException, Param, Query, Req, Res } from '@nestjs/common'
+import { Controller, Get, NotFoundException, Param, Req, Res } from '@nestjs/common'
 import type { FastifyReply, FastifyRequest } from 'fastify'
 
 import { MarketDailyRepository } from './market-daily.repository'
@@ -21,14 +21,11 @@ export class MarketController {
     await send(req, reply, stored ?? { body: EMPTY_MASPI, etag: EMPTY_MASPI_ETAG })
   }
 
+  /** 1.1.0 까지의 앱은 목록과 상세에 `?world=` 를 붙인다. 시세는 거래권마다 하나라 보지 않는다. */
   @Get('v1/market/items')
-  async items(
-    @Query('world') world: string | undefined,
-    @Req() req: FastifyRequest,
-    @Res() reply: FastifyReply,
-  ): Promise<void> {
-    const stored = world === undefined ? null : await this.repo.latestResponse(`items:${world}`)
-    if (stored === null) throw new NotFoundException('시세가 없는 월드다')
+  async items(@Req() req: FastifyRequest, @Res() reply: FastifyReply): Promise<void> {
+    const stored = await this.repo.latestResponse('items')
+    if (stored === null) throw new NotFoundException('낸 시세가 없다')
     await send(req, reply, stored)
   }
 
@@ -36,15 +33,10 @@ export class MarketController {
   @Get('v1/market/items/:itemKey')
   async item(
     @Param('itemKey') itemKey: string,
-    @Query('world') world: string | undefined,
     @Req() req: FastifyRequest,
     @Res() reply: FastifyReply,
   ): Promise<void> {
-    const item = await this.repo.itemByKey(itemKey)
-    // 장비는 일반 거래권 하나라 월드를 보지 않는다. 소비 아이템은 월드마다 값이 다르다.
-    const scope = item === null ? null : item.worldBound ? (world ?? null) : 'general'
-    const stored =
-      scope === null ? null : await this.repo.latestResponse(`item:${itemKey}:${scope}`)
+    const stored = await this.repo.latestResponse(`item:${itemKey}:general`)
     if (stored === null) throw new NotFoundException('신뢰할 수 있는 시세가 아니다')
     await send(req, reply, stored)
   }

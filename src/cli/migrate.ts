@@ -2,8 +2,8 @@
  * 마이그레이션을 적용한다. `node dist/cli/migrate.js`
  *
  * 실행 이미지에는 drizzle-kit 이 없다(개발 의존성). drizzle-orm 의 migrator 가 같은 SQL 파일을 읽어
- * 같은 순서로 적용하므로 운영에서는 이것을 쓴다. 이미 적용된 것은 건너뛴다. 배포 때 컨테이너 안에서
- * `docker compose run --rm server node dist/cli/migrate.js` 로 돌린다.
+ * 같은 순서로 적용하므로 운영에서는 이것을 쓴다. 이미 적용된 것은 건너뛴다. 배포 때
+ * `deploy/deploy.sh` 가 돌린다.
  */
 import { drizzle } from 'drizzle-orm/node-postgres'
 import { migrate } from 'drizzle-orm/node-postgres/migrator'

@@ -26,9 +26,9 @@ function request(ifNoneMatch?: string): FastifyRequest {
   } as FastifyRequest
 }
 
-function controller(stored: typeof STORED | null) {
+function controller(stored: typeof STORED | null, asked: string[] = []) {
   return new MarketController({
-    latestResponse: () => Promise.resolve(stored),
+    latestResponse: (key: string) => (asked.push(key), Promise.resolve(stored)),
   } as unknown as MarketDailyRepository)
 }
 
@@ -45,6 +45,17 @@ describe('MarketController', () => {
       headers: { etag: '"abc"', 'cache-control': 'no-cache' },
     })
     expect(again.sent).toMatchObject({ status: 304, body: undefined })
+  })
+
+  // 1.1.0 까지의 앱은 고른 월드를 `?world=` 로 붙여 부른다. 시세는 거래권 하나라 그 값과 상관없이 같은 몸을 준다.
+  it('목록과 상세는 일반 거래권의 저장한 몸을 주고, 낸 것이 없으면 404 다', async () => {
+    const asked: string[] = []
+    await controller(STORED, asked).items(request(), fakeReply().reply)
+    await controller(STORED, asked).item('life_whetstone', request(), fakeReply().reply)
+
+    expect(asked).toEqual(['items', 'item:life_whetstone:general'])
+    await expect(controller(null).items(request(), fakeReply().reply)).rejects.toThrow()
+    await expect(controller(null).item('ring', request(), fakeReply().reply)).rejects.toThrow()
   })
 
   it('낸 MASPI 가 아직 없으면 close 가 null 인 빈 몸을 준다', async () => {

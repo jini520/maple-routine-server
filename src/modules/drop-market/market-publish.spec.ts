@@ -8,6 +8,7 @@ import {
   marketJudgements,
   marketReferencePrices,
   marketResponses,
+  maspiBasketItems,
   maspiDailyCloses,
   ringLevelItems,
   tradeGroups,
@@ -36,6 +37,7 @@ describeDb('MarketPublishService', () => {
   const item: Record<string, string> = {}
   const world: Record<string, string> = {}
   const person: Record<string, string> = {}
+  let generalGroup: string
 
   async function trade(
     who: string,
@@ -79,6 +81,44 @@ describeDb('MarketPublishService', () => {
     }
   }
 
+  /** 연마석이 12/17 앞에는 스카니아에서 8억, 그 뒤로는 일반 월드 둘을 합쳐 세 사람이 5억에 팔린다. */
+  async function whetstoneMarket() {
+    const whetstone = { itemKey: 'whetstone', ringLevel: null }
+    await steadyMarket('2026-12-14', '2026-12-16', 8 * EOK, whetstone)
+    for (const day of ['2026-12-17', '2026-12-18']) {
+      await trade('a', day, 5 * EOK, whetstone)
+      for (const who of ['b', 'c']) await trade(who, day, 5 * EOK, { ...whetstone, world: 'bera' })
+    }
+  }
+
+  /** 기준가 줄 전부. 다시 낸 줄은 새 줄이라 줄 id 와 만든 시각은 뺀다. */
+  async function allReferences() {
+    return db
+      .select({
+        date: marketReferencePrices.date,
+        itemId: marketReferencePrices.itemId,
+        scopeType: marketReferencePrices.scopeType,
+        scopeId: marketReferencePrices.scopeId,
+        source: marketReferencePrices.source,
+        referencePriceMeso: marketReferencePrices.referencePriceMeso,
+        rangeLowMeso: marketReferencePrices.rangeLowMeso,
+        fenceLowMeso: marketReferencePrices.fenceLowMeso,
+        fenceHighMeso: marketReferencePrices.fenceHighMeso,
+        freshDate: marketReferencePrices.freshDate,
+      })
+      .from(marketReferencePrices)
+      .orderBy(marketReferencePrices.date, marketReferencePrices.itemId)
+  }
+
+  function basketRow(worldKey: string) {
+    return {
+      itemId: item.whetstone,
+      scopeType: 'world' as const,
+      scopeId: world[worldKey],
+      indexWeight: 0.1,
+    }
+  }
+
   beforeAll(async () => {
     ;({ db, close, truncate } = await openTestDb())
     repo = new MarketDailyRepository(db)
@@ -93,7 +133,7 @@ describeDb('MarketPublishService', () => {
       .insert(items)
       .values([
         { key: 'ring', name: '반지', isDrop: true },
-        // 소비 묶음의 아이템은 시세를 월드마다 잰다.
+        // 소비 묶음의 아이템은 2026-12-17 거래부터 센다.
         {
           key: 'whetstone',
           name: '연마석',
@@ -114,19 +154,17 @@ describeDb('MarketPublishService', () => {
       .insert(worlds)
       .values([
         { key: 'scania', name: '스카니아', sortOrder: 0, tradeGroupId: general?.id },
-        { key: 'eos', name: '에오스', sortOrder: 1, tradeGroupId: heliosEos?.id },
+        { key: 'bera', name: '베라', sortOrder: 1, tradeGroupId: general?.id },
+        { key: 'eos', name: '에오스', sortOrder: 2, tradeGroupId: heliosEos?.id },
       ])
       .returning({ id: worlds.id, key: worlds.key })
     for (const r of worldRows) world[r.key] = r.id
+    generalGroup = general.id
   })
   afterAll(() => close())
 
   it('처음 채우면 기준 기간 첫날의 MASPI 가 10,000 이고, 응답에는 판 사람 수와 기준가의 근거가 없다', async () => {
     await steadyMarket('2026-10-22', '2026-11-05', 30 * EOK)
-    await steadyMarket('2026-10-22', '2026-11-05', 8 * EOK, {
-      itemKey: 'whetstone',
-      ringLevel: null,
-    })
 
     await service.backfill('2026-11-05')
 
@@ -135,18 +173,101 @@ describeDb('MarketPublishService', () => {
       .from(maspiDailyCloses)
       .where(sqlDay(maspiDailyCloses.date, '2026-10-22'))
     expect(base.close).toBeCloseTo(10_000)
-    const list = await repo.latestResponse('items:scania')
+    const list = await repo.latestResponse('items')
     const body = JSON.parse(list?.body ?? '{}') as {
       equipment: { itemKey: string; price: number; grade: string }[]
-      consumable: { items: unknown[] }
     }
     expect(body.equipment).toEqual([
       expect.objectContaining({ itemKey: 'ring', price: 30 * EOK, grade: 'many' }),
     ])
-    expect(body.consumable.items).toHaveLength(1)
     expect(list?.body).not.toMatch(/voters|source|persons|fresh/)
-    // 에오스는 신뢰 시세가 없어 소비 목록이 비고, 앱은 빈 상태를 그린다.
-    expect((await repo.latestResponse('items:eos'))?.body).toContain('"items":[]')
+  })
+
+  // 1.1.0 까지의 앱은 목록의 `consumable.world` 가 글자여야 읽는다.
+  it('소비 시세는 2026-12-17 뒤의 줄만 거래권으로 모아 내고, 14일이 차기 전에도 목록에 선다', async () => {
+    await whetstoneMarket()
+
+    await service.backfill('2026-12-18')
+
+    const refs = await allReferences()
+    expect(refs.map((r) => [r.date, r.scopeId, r.referencePriceMeso])).toEqual([
+      ['2026-12-17', generalGroup, 5 * EOK],
+      ['2026-12-18', generalGroup, 5 * EOK],
+    ])
+    const list = JSON.parse((await repo.latestResponse('items'))?.body ?? '{}') as {
+      consumable: unknown
+    }
+    expect(list.consumable).toMatchObject({
+      world: 'general',
+      items: [{ itemKey: 'whetstone', price: 5 * EOK, spark: [5 * EOK, 5 * EOK] }],
+    })
+    expect(await repo.latestResponse('item:whetstone:general')).not.toBeNull()
+  })
+
+  it('소비만 다시 내면 월드마다 재던 줄이 사라지고, 장비 기준가 · 판정 · 이미 낸 MASPI 는 그대로다. 다시 돌려도 같다', async () => {
+    await steadyMarket('2026-10-22', '2026-10-28', 30 * EOK)
+    await steadyMarket('2026-12-15', '2026-12-18', 30 * EOK)
+    await whetstoneMarket()
+    await service.backfill('2026-12-18')
+    const refs = await allReferences()
+    const judgements = await db.select().from(marketJudgements)
+    const maspi = await db.select().from(maspiDailyCloses)
+    const response = await repo.latestResponse('items')
+    // 월드마다 재던 때의 기준가와 바스켓, 그것으로 만든 응답이 남아 있던 상태.
+    await db.delete(marketReferencePrices).where(eq(marketReferencePrices.itemId, item.whetstone))
+    await db.insert(marketReferencePrices).values(
+      ['2026-12-16', '2026-12-17', '2026-12-18'].map((date) => ({
+        date,
+        itemId: item.whetstone,
+        scopeType: 'world' as const,
+        scopeId: world.scania,
+        source: 'today' as const,
+        referencePriceMeso: 8 * EOK,
+        fenceLowMeso: 6 * EOK,
+        fenceHighMeso: 10 * EOK,
+        freshDate: date,
+      })),
+    )
+    await db.insert(maspiBasketItems).values([
+      { ...basketRow('scania'), basePriceMeso: 8 * EOK, voterCount: 1 },
+      { ...basketRow('bera'), basePriceMeso: 2 * EOK, voterCount: 1 },
+    ])
+    await db.update(marketResponses).set({ body: '{}', etag: '"old"' })
+
+    for (let run = 0; run < 2; run++) {
+      await service.recomputeConsumables()
+
+      expect(await allReferences()).toEqual(refs)
+      expect(await db.select().from(marketJudgements)).toEqual(judgements)
+      expect(await db.select().from(maspiDailyCloses)).toEqual(maspi)
+      expect(await repo.latestResponse('items')).toEqual(response)
+      const basket = await db
+        .select()
+        .from(maspiBasketItems)
+        .where(eq(maspiBasketItems.itemId, item.whetstone))
+      // 8억과 2억의 로그 평균은 4억이다. 월드마다 구한 등락비를 같은 무게로 평균하던 것과 같은 값을 낸다.
+      expect(basket).toEqual([
+        expect.objectContaining({
+          scopeType: 'trade_group',
+          scopeId: generalGroup,
+          basePriceMeso: 4 * EOK,
+          voterCount: 2,
+          indexWeight: 0.1,
+        }),
+      ])
+    }
+  })
+
+  // 거래가 끊긴 시세의 마지막 응답을 그대로 주면, 몇 주 전 값이 지금 시세로 읽힌다.
+  it('마지막으로 낸 날에 신뢰 시세가 아니게 된 아이템의 지난 응답은 주지 않는다', async () => {
+    await steadyMarket('2026-10-22', '2026-11-05', 30 * EOK)
+    await service.backfill('2026-11-05')
+    expect(await repo.latestResponse('item:ring:general')).not.toBeNull()
+
+    await service.catchUp('2026-11-20')
+
+    expect(await repo.latestResponse('items')).not.toBeNull()
+    expect(await repo.latestResponse('item:ring:general')).toBeNull()
   })
 
   it('낸 날은 뒤늦은 줄이 와도 다시 계산하지 않고, 하루 작업은 끝내지 않은 날만 낸다', async () => {
@@ -198,7 +319,7 @@ describeDb('MarketPublishService', () => {
     const days = await db.select().from(marketReferencePrices)
     const judgements = await db.select().from(marketJudgements)
     const maspi = await db.select().from(maspiDailyCloses)
-    const response = await repo.latestResponse('items:scania')
+    const response = await repo.latestResponse('items')
     // 옛 방식의 범위와 그것으로 만든 응답이 남아 있던 상태.
     await db.update(marketReferencePrices).set({ rangeLowMeso: 1, rangeHighMeso: 1 })
     await db.update(marketResponses).set({ body: '{}', etag: '"old"' })
@@ -208,7 +329,7 @@ describeDb('MarketPublishService', () => {
     expect(await db.select().from(marketReferencePrices)).toEqual(days)
     expect(await db.select().from(marketJudgements)).toEqual(judgements)
     expect(await db.select().from(maspiDailyCloses)).toEqual(maspi)
-    expect(await repo.latestResponse('items:scania')).toEqual(response)
+    expect(await repo.latestResponse('items')).toEqual(response)
   })
 
   // 반지는 레벨마다 아이템 줄이 따로 있다. 앱은 레벨 아이템의 key 로 시세를 부르고, 레벨 조각은 열쇠에 없다.
@@ -227,7 +348,7 @@ describeDb('MarketPublishService', () => {
     const refs = await db.select().from(marketReferencePrices)
     expect(new Set(refs.map((r) => r.itemId))).toEqual(new Set([level.id]))
     expect(refs[0]).toMatchObject({ scopeType: 'trade_group' })
-    const list = JSON.parse((await repo.latestResponse('items:scania'))?.body ?? '{}') as {
+    const list = JSON.parse((await repo.latestResponse('items'))?.body ?? '{}') as {
       equipment: { itemKey: string }[]
     }
     expect(list.equipment.map((e) => e.itemKey)).toEqual(['ring_lv4'])
@@ -281,12 +402,12 @@ describeDb('MarketPublishService', () => {
   it('응답이 하나도 없어도 마지막으로 낸 날의 응답을 다시 만든다', async () => {
     await steadyMarket('2026-10-22', '2026-11-05', 30 * EOK)
     await service.backfill('2026-11-05')
-    const before = await repo.latestResponse('items:scania')
+    const before = await repo.latestResponse('items')
     await db.delete(marketResponses)
 
     await expect(service.rebuildLatestResponses()).resolves.toBe('2026-11-05')
 
-    expect(await repo.latestResponse('items:scania')).toEqual(before)
+    expect(await repo.latestResponse('items')).toEqual(before)
   })
 
   it('같은 날 응답을 다시 만들어도 몸과 ETag 가 같다', async () => {

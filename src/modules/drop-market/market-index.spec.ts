@@ -19,7 +19,7 @@ describe('buildBasket', () => {
 })
 
 describe('relativeOf', () => {
-  it('월드마다 등락비를 구해 판 사람 수로 평균한다. 가격 수준이 달라도 섞인다', () => {
+  it('범위마다 등락비를 구해 판 사람 수로 평균한다. 가격 수준이 달라도 섞인다', () => {
     const item: BasketItem = {
       key: 'life',
       weight: 1,

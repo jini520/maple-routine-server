@@ -4,7 +4,19 @@ const OCID = 'a1b2c3d4e5f60718293a4b5c6d7e8f90'
 const SKILL = '/maplestory/v1/character/skill'
 
 /** 넥슨 Open API 문서의 `character_skill_grade` 가 받는 값 */
-const NEXON_SKILL_GRADES = ['0', '1', '1.5', '2', '2.5', '3', '4', 'hyperpassive', 'hyperactive', '5', '6']
+const NEXON_SKILL_GRADES = [
+  '0',
+  '1',
+  '1.5',
+  '2',
+  '2.5',
+  '3',
+  '4',
+  'hyperpassive',
+  'hyperactive',
+  '5',
+  '6',
+]
 
 describe('proxyPathOf', () => {
   it('정한 경로마다 ocid 와 date 를 받고 넥슨에 보낼 경로로 돌려준다', () => {
@@ -48,7 +60,9 @@ describe('proxyPathOf', () => {
     expect(proxyPathOf(`${basic}?ocid=${OCID}&character_name=x`)).toBeNull()
     expect(proxyPathOf(`${basic}?ocid=${OCID}&ocid=${OCID}`)).toBeNull()
     expect(proxyPathOf(`${basic}?ocid=${OCID}&date=2026-11-30&date=2026-11-29`)).toBeNull()
-    expect(proxyPathOf(`${SKILL}?ocid=${OCID}&character_skill_grade=0&character_skill_grade=6`)).toBeNull()
+    expect(
+      proxyPathOf(`${SKILL}?ocid=${OCID}&character_skill_grade=0&character_skill_grade=6`),
+    ).toBeNull()
   })
 
   it('ocid 와 date 의 모양이 다르면 거절한다', () => {

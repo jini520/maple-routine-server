@@ -3,6 +3,7 @@ import { Test } from '@nestjs/testing'
 
 import { AssetNotFound } from '../assets/asset-refs'
 import { HuntLootPriceShape } from '../hunt-loot/hunt-loot.repository'
+import { NoRegion, RegionHasCore } from '../hunting-grounds/hunting-grounds.repository'
 import {
   ItemGroupExists,
   ItemGroupInUse,
@@ -10,6 +11,7 @@ import {
   ItemGroupsRepository,
 } from '../items/item-groups.repository'
 import {
+  CoreIconMissing,
   FollowingItem,
   InvalidItemGroup,
   ItemExists,
@@ -31,7 +33,13 @@ const body = {
 
 describe('AdminItemsController', () => {
   let app: NestFastifyApplication
-  const items = { adminRows: jest.fn(), create: jest.fn(), update: jest.fn() }
+  const items = {
+    adminRows: jest.fn(),
+    regionsWithoutCore: jest.fn(),
+    create: jest.fn(),
+    attachCore: jest.fn(),
+    update: jest.fn(),
+  }
   const groups = {
     tree: jest.fn(),
     create: jest.fn(),
@@ -73,10 +81,13 @@ describe('AdminItemsController', () => {
     }
 
     items.adminRows.mockResolvedValue([])
+    const regions = [{ key: 'geardrak', name: '기어드락' }]
+    items.regionsWithoutCore.mockResolvedValue(regions)
     groups.tree.mockResolvedValue(tree)
     expect((await app.inject({ method: 'GET', url: '/items/rows' })).json()).toEqual({
       categories: tree,
       items: [],
+      coreRegions: regions,
     })
   })
 
@@ -151,6 +162,39 @@ describe('AdminItemsController', () => {
       expect(items.create).not.toHaveBeenCalled()
     })
 
+    it('코어는 지역만 넘긴다. 지역이 없거나 그림이 없으면 400 이고 저장소를 안 부른다', async () => {
+      const core = { type: 'core', region: 'ultima_polis' }
+      for (const payload of [
+        { ...ticket, huntLoot: { type: 'core' } },
+        { ...ticket, iconAssetId: null, huntLoot: core },
+      ])
+        expect((await app.inject({ method: 'POST', url: '/items', payload })).statusCode).toBe(400)
+      expect(items.create).not.toHaveBeenCalled()
+
+      const res = await app.inject({
+        method: 'POST',
+        url: '/items',
+        payload: { ...ticket, huntLoot: core },
+      })
+      expect(res.statusCode).toBe(201)
+      const { key, ...input } = ticket
+      expect(items.create).toHaveBeenCalledWith(key, input, core)
+    })
+
+    it('이미 있는 아이템을 지역의 코어로 붙이면 204, 모르는 아이템은 404 다', async () => {
+      const attach = () =>
+        app.inject({
+          method: 'POST',
+          url: '/items/core_ultima/core',
+          payload: { region: 'ultima_polis' },
+        })
+      items.attachCore.mockResolvedValueOnce(true)
+      expect((await attach()).statusCode).toBe(204)
+      expect(items.attachCore).toHaveBeenCalledWith('core_ultima', 'ultima_polis')
+      items.attachCore.mockResolvedValueOnce(false)
+      expect((await attach()).statusCode).toBe(404)
+    })
+
     it('표가 NPC 가격 모양을 거절하면 400 이다', async () => {
       items.create.mockRejectedValueOnce(new HuntLootPriceShape('safe_ticket'))
       const res = await app.inject({
@@ -181,6 +225,9 @@ describe('AdminItemsController', () => {
         '원래 아이템 restraint_ring 을 따라 바뀌는 줄이라 직접 못 고친다',
       ],
       [new AssetNotFound('x'), 400, '그림 표에 없는 그림이다: x'],
+      [new NoRegion('nowhere'), 404, '모르는 지역이다: nowhere'],
+      [new RegionHasCore('ultima_polis'), 409, '이미 코어가 있는 지역이다: ultima_polis'],
+      [new CoreIconMissing('core_blank'), 400, '코어는 그림이 있어야 한다: core_blank'],
     ]
     for (const [error, status, message] of cases) {
       items.update.mockRejectedValueOnce(error)

@@ -167,6 +167,13 @@ const fragmentUseRow = z.object({
   fragmentQuantity: fragments,
 })
 
+/** 사냥에서 얻은 어센틱코어. 가격이 빈 줄은 보관한 코어다. */
+const huntCoreRow = z.object({
+  itemId: rowId,
+  quantity: fragments.min(1),
+  priceMeso: empty(meso),
+})
+
 /** 가계부 기록 한 건과 딸린 줄. ocid 가 없는 기록은 메이플 ID 에 붙은 기록이다. 수입인지 지출인지는 분류 줄에서 읽는다. */
 export const cashbookEntryRow = z.object({
   id: recordId,
@@ -182,6 +189,7 @@ export const cashbookEntryRow = z.object({
   transferInput: empty(transferInputRow),
   exchangeInput: empty(exchangeInputRow),
   fragmentUses: z.array(fragmentUseRow).max(100).default([]),
+  huntCores: z.array(huntCoreRow).max(100).default([]),
 })
 export type CashbookEntryRow = z.infer<typeof cashbookEntryRow>
 

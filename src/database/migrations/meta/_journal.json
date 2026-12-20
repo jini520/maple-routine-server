@@ -533,6 +533,13 @@
       "when": 1797397029600,
       "tag": "0075_image_crop_tile_types",
       "breakpoints": true
+    },
+    {
+      "idx": 76,
+      "version": "7",
+      "when": 1797742730839,
+      "tag": "0076_hunt_cores",
+      "breakpoints": true
     }
   ]
 }

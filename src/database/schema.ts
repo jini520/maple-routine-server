@@ -1329,6 +1329,8 @@ export const huntingRegions = pgTable('hunting_regions', {
   forceType: forceTypeEnum('force_type').notNull(),
   /** 지역 아이콘 그림. 가계부 사냥 시트의 지역 드롭다운에 선다. 비면 이름만 선다. */
   iconAssetId: uuid('icon_asset_id').references(() => assets.id),
+  /** 그 지역의 몬스터가 떨어뜨리는 어센틱코어. 비면 코어가 안 나오는 지역이다. 기록이 아이템을 가리켜 한번 채우면 바꾸지 않는다. */
+  coreItemId: uuid('core_item_id').references(() => items.id),
   /** 파일의 차례. 앱은 역순으로 세운다. */
   sortOrder: integer('sort_order').notNull(),
 })
@@ -2494,5 +2496,26 @@ export const cashbookEntryFragmentUses = pgTable(
     unique('cashbook_entry_fragment_uses_entry_source_character_unique')
       .on(t.entryId, t.fragmentSource, t.characterId)
       .nullsNotDistinct(),
+  ],
+)
+
+/** 사냥에서 얻은 어센틱코어 한 줄. 한 기록에 코어마다 한 줄이고, 얻지 않은 코어는 줄이 없다. */
+export const cashbookEntryHuntCores = pgTable(
+  'cashbook_entry_hunt_cores',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    entryId: uuid('entry_id')
+      .notNull()
+      .references(() => cashbookEntries.id, { onDelete: 'cascade' }),
+    itemId: uuid('item_id')
+      .notNull()
+      .references(() => items.id),
+    quantity: integer('quantity').notNull(),
+    /** 판 개당 가격. NULL 은 팔지 않고 보관한 것이고 0 은 0 메소에 판 것이다. */
+    priceMeso: bigint('price_meso', { mode: 'number' }),
+  },
+  (t) => [
+    unique('cashbook_entry_hunt_cores_entry_item_unique').on(t.entryId, t.itemId),
+    check('cashbook_entry_hunt_cores_quantity_positive', sql`${t.quantity} >= 1`),
   ],
 )

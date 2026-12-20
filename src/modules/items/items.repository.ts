@@ -1,10 +1,11 @@
 import { Inject, Injectable } from '@nestjs/common'
-import { asc, eq } from 'drizzle-orm'
+import { asc, desc, eq, isNull, sql } from 'drizzle-orm'
 import { alias } from 'drizzle-orm/pg-core'
 
 import { DB, type Db } from '../../database/database.module'
 import {
   assets,
+  huntingRegions,
   huntLootItems,
   itemGroups,
   items,
@@ -19,6 +20,7 @@ import {
   type HuntLootType,
   insertHuntLoot,
 } from '../hunt-loot/hunt-loot.repository'
+import { attachRegionCore } from '../hunting-grounds/hunting-grounds.repository'
 import { type ItemKind, sameNameItem } from './items'
 
 /** 관리 화면 아이템 줄. 그림은 미리보기 주소(`/assets/<file>`)를 만들 파일 이름까지 든다. */
@@ -31,8 +33,8 @@ export interface ItemAdminRow {
   requiredLevel: number | null
   isDrop: boolean
   isEquipment: boolean
-  /** 사냥 전리품이면 그 분류. 분류는 못 바꾸고 NPC 가격 · 기간은 사냥 전리품 화면이 고친다. */
-  huntLootType: HuntLootType | null
+  /** 사냥 전리품이면 그 분류. 분류는 못 바꾸고 NPC 가격 · 기간은 사냥 전리품 화면이 고친다. `core` 는 지역의 코어다. */
+  huntLootType: HuntLootType | 'core' | null
   icon: { id: string; fileName: string; extension: string; file: string } | null
   /** 원래 아이템을 따라 바뀌는 줄(반지 레벨 줄 · 같은 물건의 따로 둔 줄)이면 그 원래 아이템의 key. 직접 고치지 않는다. */
   followsKey: string | null
@@ -47,6 +49,12 @@ export interface ItemInput {
   requiredLevel: number | null
   isDrop: boolean
   isEquipment: boolean
+}
+
+/** 아이템을 지역의 어센틱코어로 붙이는 칸. region 은 지역 key 다. */
+export interface RegionCoreRole {
+  type: 'core'
+  region: string
 }
 
 /** 게임 데이터 items 칸의 아이템 한 줄. 칸 이름은 표의 칸 이름을 따르고, 기록은 id 로 가리킨다. */
@@ -94,6 +102,8 @@ export class InvalidItemGroup extends Error {}
 export class ItemRoleRemoved extends Error {}
 /** 원래 아이템을 따라 바뀌는 줄을 직접 고치려 했다. message 가 그 원래 아이템의 key 다. */
 export class FollowingItem extends Error {}
+/** 그림이 없는 아이템을 코어로 붙이려 했다. 사냥 폼의 코어 칸이 이름 없이 그림만 보인다. message 가 그 아이템의 key 다. */
+export class CoreIconMissing extends Error {}
 
 const ringItem = alias(items, 'ring_item')
 const originalItem = alias(items, 'original_item')
@@ -170,6 +180,7 @@ export class ItemsRepository {
         isDrop: items.isDrop,
         isEquipment: items.isEquipment,
         huntLootType: huntLootItems.type,
+        isCore: sql<boolean>`EXISTS (SELECT 1 FROM ${huntingRegions} WHERE ${huntingRegions.coreItemId} = ${items.id})`,
         icon: {
           id: assets.id,
           fileName: assets.fileName,
@@ -188,8 +199,9 @@ export class ItemsRepository {
       .leftJoin(sameItemLinks, eq(sameItemLinks.itemId, items.id))
       .leftJoin(originalItem, eq(originalItem.id, sameItemLinks.originalItemId))
       .orderBy(asc(items.key))
-    return rows.map(({ icon, ringKey, originalKey, ...r }) => ({
+    return rows.map(({ icon, isCore, ringKey, originalKey, ...r }) => ({
       ...r,
+      huntLootType: r.huntLootType ?? (isCore ? 'core' : null),
       icon:
         icon === null
           ? null
@@ -203,13 +215,26 @@ export class ItemsRepository {
     }))
   }
 
+  /** 코어가 아직 없는 사냥 지역. 관리 화면에서 코어를 붙일 지역을 고른다. 새로 더한 지역이 앞이다. */
+  regionsWithoutCore(): Promise<{ key: string; name: string }[]> {
+    return this.db
+      .select({ key: huntingRegions.key, name: huntingRegions.name })
+      .from(huntingRegions)
+      .where(isNull(huntingRegions.coreItemId))
+      .orderBy(desc(huntingRegions.sortOrder), asc(huntingRegions.key))
+  }
+
   /**
    * 같은 key 는 ItemExists, 이름이 같은 다른 key 는 ItemNameTaken, 모르는 묶음은 InvalidItemGroup, 없는 그림은 AssetNotFound
-   * 다. 전리품 줄을 못 넣으면 아이템 줄도 남지 않는다.
+   * 다. 전리품 줄을 못 넣거나 지역에 코어를 못 붙이면 아이템 줄도 남지 않는다.
    *
-   * @param huntLoot 사냥 전리품으로 더할 때의 전리품 칸
+   * @param huntLoot 사냥 전리품으로 더할 때의 전리품 칸. 코어면 붙일 지역이다
    */
-  async create(key: string, input: ItemInput, huntLoot: HuntLootRole | null = null): Promise<void> {
+  async create(
+    key: string,
+    input: ItemInput,
+    huntLoot: HuntLootRole | RegionCoreRole | null = null,
+  ): Promise<void> {
     await this.db.transaction(async (tx) => {
       const [same] = await tx.select({ id: items.id }).from(items).where(eq(items.key, key))
       if (same !== undefined) throw new ItemExists(key)
@@ -219,7 +244,27 @@ export class ItemsRepository {
         .returning({ id: items.id })
       if (row === undefined) throw new Error('insert 가 행을 안 돌려줬다')
       await touchSection(tx, 'items')
-      if (huntLoot !== null) await insertHuntLoot(tx, row.id, key, huntLoot)
+      if (huntLoot?.type === 'core') {
+        if (input.iconAssetId === null) throw new CoreIconMissing(key)
+        await attachRegionCore(tx, huntLoot.region, row.id)
+      } else if (huntLoot !== null) await insertHuntLoot(tx, row.id, key, huntLoot)
+    })
+  }
+
+  /**
+   * 이미 있는 아이템을 지역의 코어로 붙인다. 모르는 아이템은 false 다. 그림이 없으면 CoreIconMissing 이고 나머지 실패는
+   * attachRegionCore 와 같다.
+   */
+  async attachCore(key: string, region: string): Promise<boolean> {
+    return this.db.transaction(async (tx) => {
+      const [item] = await tx
+        .select({ id: items.id, iconAssetId: items.iconAssetId })
+        .from(items)
+        .where(eq(items.key, key))
+      if (item === undefined) return false
+      if (item.iconAssetId === null) throw new CoreIconMissing(key)
+      await attachRegionCore(tx, region, item.id)
+      return true
     })
   }
 

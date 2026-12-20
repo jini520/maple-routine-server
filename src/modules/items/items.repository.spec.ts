@@ -3,6 +3,7 @@ import { eq } from 'drizzle-orm'
 import { isCheckViolation } from '../../common/pg-errors'
 import {
   gameDataSectionUpdates,
+  huntingRegions,
   huntLootItems,
   items,
   ringLevelItems,
@@ -16,7 +17,9 @@ import {
   type TestDb,
 } from '../../database/test-db'
 import { AssetNotFound } from '../assets/asset-refs'
+import { NoRegion, RegionHasCore } from '../hunting-grounds/hunting-grounds.repository'
 import {
+  CoreIconMissing,
   FollowingItem,
   InvalidItemGroup,
   type ItemInput,
@@ -315,5 +318,83 @@ describeDb('ItemsRepository', () => {
       isEquipment: false,
     })
     expect(await touched()).toEqual(['huntLoot', 'items'])
+  })
+
+  describe('지역의 코어', () => {
+    const core = (over: Partial<ItemInput> = {}): ItemInput => ({
+      ...ring,
+      name: '어센틱코어 : 울티마 폴리스',
+      groupKey: null,
+      iconAssetId: assetIds['items/giant_terror.png'] ?? '',
+      isDrop: false,
+      ...over,
+    })
+    const regionCores = async () =>
+      Object.fromEntries(
+        (
+          await db
+            .select({ key: huntingRegions.key, coreItemId: huntingRegions.coreItemId })
+            .from(huntingRegions)
+        ).map((r) => [r.key, r.coreItemId]),
+      )
+
+    beforeEach(async () => {
+      await db.insert(huntingRegions).values([
+        { key: 'geardrak', name: '기어드락', forceType: 'authentic', sortOrder: 0 },
+        { key: 'ultima_polis', name: '울티마 폴리스', forceType: 'authentic', sortOrder: 1 },
+      ])
+    })
+
+    // 앱은 바뀐 칸의 시각으로만 새 게임 데이터를 받는다. 한쪽만 밀리면 코어가 이름 없이 서거나 서지 않는다.
+    it('코어로 더하면 아이템 줄과 지역의 칸이 함께 들어가고 두 칸의 시각을 민다. 고를 지역에서는 빠진다', async () => {
+      expect(await repo.regionsWithoutCore()).toEqual([
+        { key: 'ultima_polis', name: '울티마 폴리스' },
+        { key: 'geardrak', name: '기어드락' },
+      ])
+
+      await repo.create('core_ultima', core(), { type: 'core', region: 'ultima_polis' })
+
+      expect(await regionCores()).toEqual({
+        geardrak: null,
+        ultima_polis: await idOf('core_ultima'),
+      })
+      expect(await touched()).toEqual(['huntingGrounds', 'items'])
+      expect((await repo.adminRows()).map((r) => [r.key, r.huntLootType])).toEqual([
+        ['core_ultima', 'core'],
+      ])
+      expect(await repo.regionsWithoutCore()).toEqual([{ key: 'geardrak', name: '기어드락' }])
+    })
+
+    it('이미 코어가 있는 지역이나 모르는 지역이면 아이템 줄도 남지 않는다', async () => {
+      await repo.create('core_ultima', core(), { type: 'core', region: 'ultima_polis' })
+      const before = await regionCores()
+
+      const other = core({ name: '다른 코어' })
+      await expect(
+        repo.create('core_other', other, { type: 'core', region: 'ultima_polis' }),
+      ).rejects.toBeInstanceOf(RegionHasCore)
+      await expect(
+        repo.create('core_other', other, { type: 'core', region: 'nowhere' }),
+      ).rejects.toBeInstanceOf(NoRegion)
+
+      expect(await idOf('core_other')).toBe('')
+      expect(await regionCores()).toEqual(before)
+    })
+
+    // 사냥 폼의 코어 칸은 이름 없이 그림만 보인다.
+    it('이미 있는 아이템도 코어로 붙인다. 그림이 없으면 CoreIconMissing, 모르는 key 는 false 다', async () => {
+      await repo.create('core_ultima', core())
+      await repo.create('core_blank', core({ name: '그림 없는 코어', iconAssetId: null }))
+      await db.delete(gameDataSectionUpdates)
+
+      expect(await repo.attachCore('core_ultima', 'ultima_polis')).toBe(true)
+      expect((await regionCores()).ultima_polis).toBe(await idOf('core_ultima'))
+      expect(await touched()).toEqual(['huntingGrounds'])
+      await expect(repo.attachCore('core_blank', 'geardrak')).rejects.toBeInstanceOf(
+        CoreIconMissing,
+      )
+      expect((await regionCores()).geardrak).toBeNull()
+      expect(await repo.attachCore('nobody', 'geardrak')).toBe(false)
+    })
   })
 })

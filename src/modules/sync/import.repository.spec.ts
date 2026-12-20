@@ -335,7 +335,14 @@ describeDb('SyncImportRepository', () => {
       if (table !== 'cashbookEntries') {
         return read(table.replace(/[A-Z]/g, (letter) => `_${letter.toLowerCase()}`))
       }
-      const names = ['', '_items', '_hunt_inputs', '_exchange_inputs', '_fragment_uses']
+      const names = [
+        '',
+        '_items',
+        '_hunt_inputs',
+        '_exchange_inputs',
+        '_fragment_uses',
+        '_hunt_cores',
+      ]
       return [
         await read('cashbook_entries'),
         ...(await Promise.all(names.slice(1).map((name) => read(`cashbook_entry${name}`)))),
@@ -413,6 +420,10 @@ describeDb('SyncImportRepository', () => {
           fragmentUses: [
             { fragmentSource: 'hunt', ocid: O_ALT, fragmentQuantity: 3 },
             { fragmentSource: 'hunt', ocid: O_ME, fragmentQuantity: 1 },
+          ],
+          huntCores: [
+            { itemId: ref.otherItemId, quantity: 4 },
+            { itemId: ref.itemId, quantity: 2, priceMeso: 0 },
           ],
         })),
       }

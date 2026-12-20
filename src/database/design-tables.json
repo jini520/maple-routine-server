@@ -1394,6 +1394,50 @@
    "was": null
   },
   {
+   "name": "cashbook_entry_hunt_cores",
+   "source": "card",
+   "kind": "new",
+   "group": "가계부",
+   "unique": [
+    "entry_id · item_id"
+   ],
+   "columns": [
+    {
+     "name": "id · entry_id",
+     "type": "uuid",
+     "references": null,
+     "nullable": null,
+     "was": null,
+     "key": "key"
+    },
+    {
+     "name": "item_id",
+     "type": "uuid",
+     "references": "items",
+     "nullable": null,
+     "was": null,
+     "key": null
+    },
+    {
+     "name": "quantity",
+     "type": "integer",
+     "references": null,
+     "nullable": null,
+     "was": null,
+     "key": null
+    },
+    {
+     "name": "price_meso",
+     "type": "bigint",
+     "references": null,
+     "nullable": null,
+     "was": null,
+     "key": null
+    }
+   ],
+   "was": null
+  },
+  {
    "name": "cashbook_entry_hunt_inputs",
    "source": "card",
    "kind": "new",
@@ -3104,6 +3148,13 @@
      "references": "assets",
      "nullable": true,
      "was": "icon_map_asset_id"
+    },
+    {
+     "name": "core_item_id",
+     "type": "uuid",
+     "references": "items",
+     "nullable": true,
+     "was": null
     }
    ]
   },

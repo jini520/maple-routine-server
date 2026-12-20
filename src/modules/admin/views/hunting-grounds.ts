@@ -6,7 +6,8 @@ import { layout } from './layout'
  * 칸에서 바로 고친다.
  *
  * 지역 key 와 사냥터 key 는 기록이 들어 못 바꾸고 지우지 않는다. 사냥터 key 는 지역 key 를 접두로 받고, 레벨은 `217, 219` 처럼
- * 적는다. 지역의 차례는 파일의 차례이고 앱은 역순으로 세운다. 계산 상수(분당 8젠 · 레벨 × 7.5 · 페널티 표)는 앱 코드에 있다.
+ * 적는다. 지역의 차례는 파일의 차례이고 앱은 역순으로 세운다. 지역의 코어는 보이기만 하고
+ * 아이템 화면에서 붙인다. 계산 상수(분당 8젠 · 레벨 × 7.5 · 페널티 표)는 앱 코드에 있다.
  */
 export const HUNTING_GROUNDS_HTML = layout(
   '/hunting-grounds',
@@ -14,6 +15,9 @@ export const HUNTING_GROUNDS_HTML = layout(
   `<div class="top"><h1>사냥터</h1><span class="grow"></span><span class="updated" id="updated"></span><button id="add-region" class="btn ghost sm" type="button">지역 추가</button></div>
 <div id="message" class="msg" role="status" hidden></div>
 <div class="split"><nav class="picklist" id="list" aria-label="지역"></nav><section class="panel" id="detail"></section></div>
+<style>
+  .core-icon { width: 20px; height: 20px; object-fit: contain; vertical-align: middle; margin-right: 4px }
+</style>
 ${ASSET_PICKER}
 <script>
   var FORCES = [['arcane', '아케인'], ['authentic', '어센틱']];
@@ -34,6 +38,10 @@ ${ASSET_PICKER}
     name = textCell(batch, r.key, r.name, sendRegion, 'w-name'); force = selectCell(batch, r.key, r.forceType, sendRegion, FORCES);
     head.appendChild(icon.input); head.appendChild(span(r.key, 'mono dim'));
     var w1 = el('span', '이름 ', 'rule'); w1.appendChild(name.input); var w2 = el('span', '힘 ', 'rule'); w2.appendChild(force.input); head.appendChild(w1); head.appendChild(w2);
+    if (r.core) {
+      var w3 = el('span', '코어 ', 'rule'); var a = assets[r.core.iconAssetId]; if (a) { var img = el('img', undefined, 'core-icon'); img.src = '/assets/' + a.file; img.alt = ''; w3.appendChild(img); }
+      w3.appendChild(document.createTextNode(r.core.name)); head.appendChild(w3);
+    }
     head.appendChild(span('', 'grow'));
     var up = button('↑', 'btn ghost sm'), down = button('↓', 'btn ghost sm'); up.title = '지역을 앞으로'; down.title = '지역을 뒤로';
     up.addEventListener('click', function () { post('/hunting-grounds/regions/' + r.key + '/move', { direction: 'up' }); });

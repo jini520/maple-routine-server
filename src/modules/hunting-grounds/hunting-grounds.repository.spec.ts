@@ -1,3 +1,6 @@
+import { eq } from 'drizzle-orm'
+
+import { huntingRegions, items } from '../../database/schema'
 import { describeDb, insertAssets, openTestDb, type TestDb } from '../../database/test-db'
 import { AssetNotFound } from '../assets/asset-refs'
 import {
@@ -74,8 +77,8 @@ describeDb('HuntingGroundsRepository', () => {
     const section = await repo.section()
     expect(section.updatedAt).not.toBeNull()
     expect(section.huntingRegions).toEqual([
-      { id: regionId, ...vanishing() },
-      { id: cerniumId, ...cernium },
+      { id: regionId, ...vanishing(), coreItemId: null },
+      { id: cerniumId, ...cernium, coreItemId: null },
     ])
     expect(section.huntingGrounds).toEqual([
       {
@@ -105,7 +108,10 @@ describeDb('HuntingGroundsRepository', () => {
 
     // 관리 화면은 같은 줄을 key 로 잇는다.
     const admin = await repo.adminRows()
-    expect(admin.regions).toEqual([vanishing(), cernium])
+    expect(admin.regions).toEqual([
+      { ...vanishing(), core: null },
+      { ...cernium, core: null },
+    ])
     expect(admin.grounds[1]).toEqual({
       key: joyAndAnger.key,
       region: 'road_of_vanishing',
@@ -118,6 +124,26 @@ describeDb('HuntingGroundsRepository', () => {
       { ground: joy.key, mobLevel: 200 },
       { ground: joyAndAnger.key, mobLevel: 200 },
       { ground: joyAndAnger.key, mobLevel: 201 },
+    ])
+  })
+
+  it('지역의 코어는 응답에 아이템 줄 id 로, 관리 줄에 이름 · 그림으로 나간다', async () => {
+    const { id: regionId } = await repo.createRegion(cernium)
+    const iconAssetId = assetIds['maps/icons/cernium.png'] ?? ''
+    const [core] = await db
+      .insert(items)
+      .values({ key: 'core_cernium', name: '어센틱코어 : 세르니움', iconAssetId })
+      .returning({ id: items.id })
+    await db
+      .update(huntingRegions)
+      .set({ coreItemId: core?.id })
+      .where(eq(huntingRegions.id, regionId))
+
+    expect((await repo.section()).huntingRegions).toEqual([
+      { id: regionId, ...cernium, coreItemId: core?.id },
+    ])
+    expect((await repo.adminRows()).regions).toEqual([
+      { ...cernium, core: { name: '어센틱코어 : 세르니움', iconAssetId } },
     ])
   })
 

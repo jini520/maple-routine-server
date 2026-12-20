@@ -517,6 +517,37 @@ describeDb('SyncPullRepository', () => {
     ]).toEqual([id, '파티원에게 나눔', '2026-11-20T03:04:05.678Z'])
   })
 
+  it('사냥에서 얻은 코어는 올린 값 그대로 받기의 응답에 실리고, 코어가 없는 기록은 빈 배열이다', async () => {
+    const record = (id: string, over: object) => ({
+      id,
+      mapleId: M_ME,
+      categoryId: ref.categoryId,
+      date: '2026-12-20',
+      recordedAt: '2026-12-20T03:00:00Z',
+      items: [{ itemName: '재획', amountMeso: 100 }],
+      ...over,
+    })
+    const [withCores, without] = [randomUUID(), randomUUID()]
+    const huntCores = [{ itemId: ref.itemId, quantity: 4, priceMeso: 12_000_000 }]
+    await push(
+      me,
+      upsert('cashbookEntries', record(withCores, { huntCores })),
+      upsert('cashbookEntries', record(without, {})),
+    )
+
+    const response = await pull(me)
+
+    const coresOf = new Map(
+      (response.records.cashbookEntries ?? []).map((row) => [row.id, row.huntCores]),
+    )
+    expect(coresOf).toEqual(
+      new Map<unknown, unknown>([
+        [withCores, huntCores],
+        [without, []],
+      ]),
+    )
+  })
+
   // 사람의 기록이 가리키는 캐릭터는 여러 메이플 ID 의 것이라 메이플 ID 해시와 ocid 해시를 함께 싣는다.
   it('사람의 기록은 넥슨 계정 줄에서 읽고, 딸린 줄과 캐릭터를 해시로 싣는다', async () => {
     const appointmentId = randomUUID()

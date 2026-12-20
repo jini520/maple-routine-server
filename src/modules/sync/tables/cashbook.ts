@@ -5,6 +5,7 @@ import {
   cashbookEntries,
   cashbookEntryExchangeInputs,
   cashbookEntryFragmentUses,
+  cashbookEntryHuntCores,
   cashbookEntryHuntInputs,
   cashbookEntryItems,
   cashbookEntryTransferInputs,
@@ -71,6 +72,7 @@ const CHILD_TABLES = [
   cashbookEntryTransferInputs,
   cashbookEntryExchangeInputs,
   cashbookEntryFragmentUses,
+  cashbookEntryHuntCores,
 ] as const
 
 /** 메이플 ID 기록 한 줄에 삭제 표식을 적는다. 이미 지운 줄은 건드리지 않는다. 번호가 다시 오르면 받은 기기에 같은 표식이 또 간다. */
@@ -93,7 +95,7 @@ async function markMapleRowDeleted(
   return gone?.id ?? null
 }
 
-/** 가계부 기록의 딸린 줄 다섯. 품목 · 조각 사용은 차례 칸이 없어 줄의 값으로 차례를 정한다. */
+/** 가계부 기록의 딸린 줄 여섯. 품목 · 조각 사용 · 코어는 차례 칸이 없어 줄의 값으로 차례를 정한다. */
 const entryChildren = (id: string) =>
   sql`jsonb_build_array(${sql.join(
     CHILD_TABLES.map(
@@ -105,12 +107,13 @@ const entryChildren = (id: string) =>
   )})`
 
 /**
- * 딸린 줄(품목 · 입력 · 조각 사용)을 받은 값으로 갈아 끼운다. 조각을 가져온 캐릭터는 기록과 같은 메이플 ID 다. 받는 캐릭터는 다른
+ * 딸린 줄(품목 · 입력 · 조각 사용 · 코어)을 받은 값으로 갈아 끼운다. 조각을 가져온 캐릭터는 기록과 같은 메이플 ID 다. 받는 캐릭터는 다른
  * 계정의 캐릭터일 수 있어 몸에 실은 메이플 ID 아래에서 찾는다.
  */
 async function replaceEntryChildren(ctx: WriteContext, row: CashbookEntryRow): Promise<void> {
   const { tx, identity } = ctx
-  const { id, mapleId, items, huntInput, transferInput, exchangeInput, fragmentUses } = row
+  const { id, mapleId, items, huntInput, transferInput, exchangeInput, fragmentUses, huntCores } =
+    row
   for (const table of CHILD_TABLES) await tx.delete(table).where(eq(table.entryId, id))
   await tx.insert(cashbookEntryItems).values(items.map((item) => ({ ...item, entryId: id })))
   if (huntInput !== null)
@@ -134,6 +137,11 @@ async function replaceEntryChildren(ctx: WriteContext, row: CashbookEntryRow): P
       ocid === null ? null : await characterIdFor(tx, identity.nexonAccountId, mapleId, ocid)
     await tx.insert(cashbookEntryFragmentUses).values({ ...fragment, characterId, entryId: id })
   }
+  if (huntCores.length > 0) {
+    await tx
+      .insert(cashbookEntryHuntCores)
+      .values(huntCores.map((core) => ({ ...core, entryId: id })))
+  }
 }
 
 /**
@@ -152,12 +160,14 @@ export const cashbookEntriesTable = defineTable<CashbookEntryRow, DeleteById>({
       if (item.targetType === null || item.targetId === null) continue
       await assertTarget(tx, ITEM_TARGET_TABLES[item.targetType], item.targetId)
     }
+    for (const core of row.huntCores) await assertTarget(tx, itemRows, core.itemId)
     const values = omit(rest, [
       'items',
       'huntInput',
       'transferInput',
       'exchangeInput',
       'fragmentUses',
+      'huntCores',
     ])
     const mapleId = await mapleIdRowFor(tx, identity.nexonAccountId, mapleIdHash)
     const characterId =
@@ -314,6 +324,10 @@ export const readCashbookEntries: MapleIdReader = async (tx, owner, after, limit
     .from(cashbookEntryFragmentUses)
     .leftJoin(characters, eq(characters.id, cashbookEntryFragmentUses.characterId))
     .where(inArray(cashbookEntryFragmentUses.entryId, ids))
+  const cores = await tx
+    .select()
+    .from(cashbookEntryHuntCores)
+    .where(inArray(cashbookEntryHuntCores.entryId, ids))
   return entries.map(({ row, ocid }) => {
     const child = <T extends { id: string; entryId: string }>(rows: T[]) =>
       rows.filter((r) => r.entryId === row.id).map((r) => omit(r, ['id', 'entryId']))
@@ -337,6 +351,7 @@ export const readCashbookEntries: MapleIdReader = async (tx, owner, after, limit
         fragmentUses: uses
           .filter((u) => u.row.entryId === row.id)
           .map((u) => ({ ...omit(u.row, ['id', 'entryId', 'characterId']), ocid: u.ocid })),
+        huntCores: child(cores),
       },
     }
   })

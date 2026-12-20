@@ -40,7 +40,8 @@ ${script}
  *
  * 드롭 아이템 · 강화 장비 · 사냥 전리품이 한 줄을 나눠 쓴다. 역할은 붙이기만 하고 빼지 않는다. 드롭 표 · 드롭 가격 기록 · 사냥
  * 전리품 판매 기록이 key 로 가리켜 빼면 앱에서 모르는 아이템이 되기 때문이다. 사냥 전리품은 종류 · NPC 가격 · 기간을 정해 붙이고,
- * 붙인 뒤의 NPC 가격 · 기간 · 차례는 사냥 전리품 화면이 고친다. 묶음 `사냥 전리품` 만 골라서는 전리품이 되지 않는다.
+ * 붙인 뒤의 NPC 가격 · 기간 · 차례는 사냥 전리품 화면이 고친다. 코어는 떨어지는 지역을 골라 붙이고, 어느 지역의 코어인지는
+ * 사냥터 화면이 보인다. 묶음 `사냥 전리품` 만 골라서는 전리품이 되지 않는다.
  * 반지 레벨 줄과 같은 물건의 따로 둔 줄은 원래 아이템을 고치면 따라 바뀌어 여기서 못 고친다.
  */
 export const ITEMS_HTML = page(
@@ -55,7 +56,7 @@ export const ITEMS_HTML = page(
 </style>`,
   `
   var ROLES = [['all', '전체'], ['drop', '드롭'], ['equipment', '강화'], ['loot', '사냥 전리품'], ['noicon', '그림 없음']];
-  var LOOT_TYPES = [['event', '이벤트'], ['consumable', '소비'], ['fragment', '조각']];
+  var LOOT_TYPES = [['event', '이벤트'], ['consumable', '소비'], ['fragment', '조각'], ['core', '코어']];
   var PAGE = 20, group = 'all', role = 'all', pageAt = 0, known = {};
   function lookup(id) { return known[id]; }
   function roleOk(it) {
@@ -117,15 +118,17 @@ export const ITEMS_HTML = page(
     pg.appendChild(pager(pages, pageAt, function (v) { if (!discardOk(batch)) return; pageAt = v; render(); }));
   }
 
-  /** 사냥 전리품의 종류 · NPC 가격 · 기간 칸. 아이템 더하기 창과 붙이기 창이 함께 쓴다. */
+  /** 사냥 전리품의 종류와 그 종류의 칸. 코어는 떨어지는 지역, 나머지는 NPC 가격 · 기간이다. 아이템 더하기 창과 붙이기 창이 함께 쓴다. */
   function lootFields() {
     var grid = el('div', undefined, 'grid2'); var type = select(LOOT_TYPES, 'event');
     var price = input('number'); price.min = '1'; price.disabled = true;
     var from = input('text', 'mono'); from.placeholder = '2026-12-17'; var until = input('text', 'mono'); until.placeholder = '2027-01-21';
-    type.addEventListener('change', function () { price.disabled = type.value !== 'consumable'; });
-    grid.appendChild(field('전리품 종류', '못 바꾼다', type)); grid.appendChild(field('NPC 가격', '소비만', price));
-    grid.appendChild(field('시작', '비우면 처음부터', from)); grid.appendChild(field('끝', '그날부터 아님 · 비우면 끝없이', until));
-    return { grid: grid, value: function () { return { type: type.value, npcPriceMeso: type.value === 'consumable' && price.value.trim() !== '' ? Number(price.value) : null, validFrom: orNull(from.value), validUntil: orNull(until.value) }; } };
+    var region = select(D.coreRegions.length ? D.coreRegions.map(function (r) { return [r.key, r.name]; }) : [['', '코어가 없는 지역이 없다']]);
+    var regionField = field('지역', '코어가 떨어지는 지역. 못 바꾼다', region); regionField.hidden = true;
+    var others = [field('NPC 가격', '소비만', price), field('시작', '비우면 처음부터', from), field('끝', '그날부터 아님 · 비우면 끝없이', until)];
+    type.addEventListener('change', function () { var core = type.value === 'core'; price.disabled = type.value !== 'consumable'; regionField.hidden = !core; others.forEach(function (f) { f.hidden = core; }); });
+    grid.appendChild(field('전리품 종류', '못 바꾼다', type)); grid.appendChild(regionField); others.forEach(function (f) { grid.appendChild(f); });
+    return { grid: grid, value: function () { if (type.value === 'core') return { type: 'core', region: region.value }; return { type: type.value, npcPriceMeso: type.value === 'consumable' && price.value.trim() !== '' ? Number(price.value) : null, validFrom: orNull(from.value), validUntil: orNull(until.value) }; } };
   }
 
   /** 이미 있는 아이템에 사냥 전리품을 붙인다. 이름 · 그림은 그 아이템의 것이다. */
@@ -135,8 +138,8 @@ export const ITEMS_HTML = page(
     var go = button('사냥 전리품 붙이기', 'btn'); form.appendChild(go);
     var d = openForm(it.name + ' 사냥 전리품 붙이기', form); d.classList.add('mid');
     go.addEventListener('click', async function () {
-      var body = Object.assign({ key: it.key, name: it.name, iconAssetId: it.icon.id }, loot.value());
-      var r = await call('POST', '/hunt-loot', body);
+      var v = loot.value();
+      var r = v.type === 'core' ? await call('POST', '/items/' + it.key + '/core', { region: v.region }) : await call('POST', '/hunt-loot', Object.assign({ key: it.key, name: it.name, iconAssetId: it.icon.id }, v));
       show(r.ok ? '사냥 전리품으로 붙였다: ' + it.name : fail('붙이지 못했다', r), !r.ok); if (r.ok) { d.close(); load(); }
     });
   }

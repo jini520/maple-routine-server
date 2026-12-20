@@ -17,6 +17,7 @@ import { z } from 'zod'
 import { ZodValidationPipe } from '../../common/zod-validation.pipe'
 import { AssetNotFound } from '../assets/asset-refs'
 import { HuntLootPriceShape } from '../hunt-loot/hunt-loot.repository'
+import { NoRegion, RegionHasCore } from '../hunting-grounds/hunting-grounds.repository'
 import {
   ItemGroupExists,
   ItemGroupInUse,
@@ -25,6 +26,7 @@ import {
 } from '../items/item-groups.repository'
 import { ITEM_KIND_KEYS } from '../items/items'
 import {
+  CoreIconMissing,
   FollowingItem,
   InvalidItemGroup,
   type ItemInput,
@@ -45,9 +47,12 @@ const itemBody = z.object({
   isDrop: z.boolean(),
   isEquipment: z.boolean(),
 })
+/** 지역의 코어로 붙이는 칸. 코어는 사냥 전리품 표가 아니라 사냥 지역이 든다. */
+const coreBody = z.object({ region: snakeKey })
+const coreRoleBody = coreBody.extend({ type: z.literal('core') })
 /** 사냥 전리품으로 더하면 그림이 있어야 한다. 가계부 폼이 전리품마다 그림을 세운다. */
 const itemCreateBody = itemBody
-  .extend({ key: snakeKey.max(80), huntLoot: huntLootRoleBody.nullish() })
+  .extend({ key: snakeKey.max(80), huntLoot: z.union([coreRoleBody, huntLootRoleBody]).nullish() })
   .refine((b) => b.huntLoot == null || b.iconAssetId !== null, {
     message: '사냥 전리품은 그림이 있어야 한다',
     path: ['iconAssetId'],
@@ -83,8 +88,12 @@ export class AdminItemsController {
   @Get('items/rows')
   @Header('cache-control', 'no-store')
   async rows() {
-    const [categories, rows] = await Promise.all([this.groups.tree(), this.items.adminRows()])
-    return { categories, items: rows }
+    const [categories, rows, coreRegions] = await Promise.all([
+      this.groups.tree(),
+      this.items.adminRows(),
+      this.items.regionsWithoutCore(),
+    ])
+    return { categories, items: rows, coreRegions }
   }
 
   @Post('items')
@@ -99,16 +108,34 @@ export class AdminItemsController {
         input satisfies ItemInput,
         huntLoot == null
           ? null
-          : {
-              type: huntLoot.type,
-              npcPriceMeso: huntLoot.npcPriceMeso ?? null,
-              validFrom: huntLoot.validFrom ?? null,
-              validUntil: huntLoot.validUntil ?? null,
-            },
+          : huntLoot.type === 'core'
+            ? huntLoot
+            : {
+                type: huntLoot.type,
+                npcPriceMeso: huntLoot.npcPriceMeso ?? null,
+                validFrom: huntLoot.validFrom ?? null,
+                validUntil: huntLoot.validUntil ?? null,
+              },
       )
     } catch (error) {
       throw httpError(error)
     }
+  }
+
+  /** 이미 있는 아이템을 지역의 코어로 붙인다. 모르는 아이템 · 지역은 404, 이미 코어가 있는 지역은 409 다. */
+  @Post('items/:key/core')
+  @HttpCode(204)
+  async attachCore(
+    @Param('key', new ZodValidationPipe(snakeKey)) key: string,
+    @Body(new ZodValidationPipe(coreBody)) body: z.infer<typeof coreBody>,
+  ): Promise<void> {
+    let found: boolean
+    try {
+      found = await this.items.attachCore(key, body.region)
+    } catch (error) {
+      throw httpError(error)
+    }
+    if (!found) throw new NotFoundException(`모르는 아이템이다: ${key}`)
   }
 
   @Put('items/:key')
@@ -202,5 +229,10 @@ function httpError(error: unknown): unknown {
     return new BadRequestException(`그림 표에 없는 그림이다: ${error.message}`)
   if (error instanceof HuntLootPriceShape)
     return new BadRequestException('NPC 가격은 소비에만 있고 소비에는 반드시 있다')
+  if (error instanceof NoRegion) return new NotFoundException(`모르는 지역이다: ${error.message}`)
+  if (error instanceof RegionHasCore)
+    return new ConflictException(`이미 코어가 있는 지역이다: ${error.message}`)
+  if (error instanceof CoreIconMissing)
+    return new BadRequestException(`코어는 그림이 있어야 한다: ${error.message}`)
   return error
 }

@@ -12,6 +12,7 @@ import {
   bossProfitEntries,
   cashbookEntries,
   cashbookEntryFragmentUses,
+  cashbookEntryHuntCores,
   cashbookEntryTransferInputs,
   characters,
   characterWorldLeaps,
@@ -366,7 +367,9 @@ describeDb('SyncPushRepository', () => {
           huntInput: { characterLevel: 260 },
           exchangeInput: { soldMeso: 100 },
           fragmentUses: [{ fragmentSource: 'hunt', ocid, fragmentQuantity: 3 }],
+          huntCores: [{ itemId: ref.itemId, quantity: 4 }],
         }),
+        plain(mapleId, ocid, { huntCores: [{ itemId: randomUUID(), quantity: 4 }] }),
         plain(mapleId, ocid, {
           items: [
             { targetType: 'item', targetId: randomUUID(), itemName: '없는 아이템', amountMeso: 1 },
@@ -411,6 +414,7 @@ describeDb('SyncPushRepository', () => {
       const hunts = await db.select().from(schema.cashbookEntryHuntInputs)
       const exchanges = await db.select().from(schema.cashbookEntryExchangeInputs)
       const fragments = await db.select().from(cashbookEntryFragmentUses)
+      const cores = await db.select().from(cashbookEntryHuntCores)
       return entries
         .map((r) => [
           indexOf(rows, r.id),
@@ -420,7 +424,7 @@ describeDb('SyncPushRepository', () => {
             .filter((item) => item.entryId === r.id)
             .map((item) => `${item.itemName}:${item.amountMeso}`)
             .sort(),
-          [transfers, hunts, exchanges, fragments].map(
+          [transfers, hunts, exchanges, fragments, cores].map(
             (children) => children.filter((child) => child.entryId === r.id).length,
           ),
           fragments.filter((use) => use.entryId === r.id).every((use) => use.characterId !== null),
@@ -429,7 +433,7 @@ describeDb('SyncPushRepository', () => {
     }
     expect(await saved(run)).toEqual(await saved(one))
     expect((await saved(run)).length).toBe(34)
-    // 같은 id 둘째 줄은 한 건씩 적고 없는 품목 대상 하나는 검사에서 거절한다. 처음 보는 34건은 질의 몇 번에 든다.
+    // 같은 id 둘째 줄은 한 건씩 적고 없는 품목 대상 · 없는 코어 하나씩은 검사에서 거절한다. 처음 보는 34건은 질의 몇 번에 든다.
     expect(queries).toBeLessThan(60)
   })
 
@@ -775,6 +779,64 @@ describeDb('SyncPushRepository', () => {
       .where(eq(cashbookEntries.id, record.id))
     const [character] = await db.select().from(characters).where(eq(characters.ocid, O_ME))
     expect(entryRow?.characterId).toBe(character?.id)
+  })
+
+  // 직접 입력 사냥은 한 기록에 코어를 여럿 적는다. 1.1.0 앱은 이 배열을 모르고 올린다.
+  it('사냥에서 얻은 코어를 코어마다 한 줄로 적고 다시 보내면 갈아 끼운다. 배열이 빠진 기록은 코어가 없는 기록이다', async () => {
+    const record = {
+      id: randomUUID(),
+      mapleId: M_ME,
+      ocid: O_ME,
+      categoryId: ref.categoryId,
+      date: '2026-12-20',
+      recordedAt: '2026-12-20T03:00:00Z',
+      items: [{ itemName: '재획', quantity: 1, amountMeso: 100 }],
+      huntInput: { typedMeso: 100 },
+    }
+    const cores = async () =>
+      (await db.select().from(cashbookEntryHuntCores))
+        .map((c) => [c.entryId, c.itemId, c.quantity, c.priceMeso])
+        .sort()
+    const kept = { itemId: ref.itemId, quantity: 4 }
+    const sold = { itemId: ref.otherItemId, quantity: 2, priceMeso: 0 }
+
+    const first = await push(
+      me,
+      upsert('cashbookEntries', { ...record, huntCores: [kept, sold] }),
+      upsert('cashbookEntries', { ...record, id: randomUUID() }),
+    )
+    expect(first.map((r) => r.ok)).toEqual([true, true])
+    expect(await cores()).toEqual(
+      [
+        [record.id, ref.itemId, 4, null],
+        [record.id, ref.otherItemId, 2, 0],
+      ].sort(),
+    )
+
+    await push(me, upsert('cashbookEntries', { ...record, huntCores: [{ ...kept, quantity: 5 }] }))
+    expect(await cores()).toEqual([[record.id, ref.itemId, 5, null]])
+  })
+
+  it('코어가 아이템 표에 없거나, 같은 코어가 두 번 오거나, 개수가 1 보다 작으면 그 기록을 적지 않는다', async () => {
+    const record = (huntCores: object[]) => ({
+      id: randomUUID(),
+      mapleId: M_ME,
+      ocid: O_ME,
+      categoryId: ref.categoryId,
+      date: '2026-12-20',
+      recordedAt: '2026-12-20T03:00:00Z',
+      items: [{ itemName: '재획', amountMeso: 100 }],
+      huntCores,
+    })
+    const one = { itemId: ref.itemId, quantity: 1 }
+    const results = await push(
+      me,
+      upsert('cashbookEntries', record([{ itemId: randomUUID(), quantity: 1 }])),
+      upsert('cashbookEntries', record([one, one])),
+      upsert('cashbookEntries', record([{ ...one, quantity: 0 }])),
+    )
+    expect(results.map((r) => r.ok)).toEqual([false, false, false])
+    expect(await db.select().from(cashbookEntries)).toEqual([])
   })
 
   // 받는 캐릭터는 보통 다른 계정의 캐릭터다. 기록의 메이플 ID 로 찾으면 다른 메이플 ID 아래의 받는 캐릭터는 거절되고, 처음 보는

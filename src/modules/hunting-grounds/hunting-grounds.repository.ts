@@ -3,7 +3,13 @@ import { asc, eq, sql } from 'drizzle-orm'
 
 import { isUniqueViolation } from '../../common/pg-errors'
 import { DB, type Db } from '../../database/database.module'
-import { assets, huntingGroundLevels, huntingGrounds, huntingRegions } from '../../database/schema'
+import {
+  assets,
+  huntingGroundLevels,
+  huntingGrounds,
+  huntingRegions,
+  items,
+} from '../../database/schema'
 import { AssetNotFound } from '../assets/asset-refs'
 import { type DbOrTx, sectionUpdatedAt, touchSection } from '../game-data/sections'
 
@@ -18,6 +24,8 @@ export interface HuntingRegionView {
   forceType: ForceType
   /** 지역 아이콘. 없으면 null 이다. */
   iconAssetId: string | null
+  /** 그 지역에서 떨어지는 어센틱코어의 아이템 줄. 코어가 안 나오는 지역은 null 이다. */
+  coreItemId: string | null
 }
 
 export interface HuntingGroundView {
@@ -63,13 +71,17 @@ export interface HuntingGroundInput {
 /** 관리 화면의 줄. 다른 표의 줄은 key 로 가리킨다. 쓰기 경로가 key 로 받아서다. */
 export interface HuntingGroundsAdminRows {
   updatedAt: string | null
-  regions: Omit<HuntingRegionView, 'id'>[]
+  regions: (Omit<HuntingRegionView, 'id' | 'coreItemId'> & {
+    core: { name: string; iconAssetId: string | null } | null
+  })[]
   grounds: (Omit<HuntingGroundView, 'id' | 'regionId'> & { region: string })[]
   groundLevels: { ground: string; mobLevel: number }[]
 }
 
 export class RegionExists extends Error {}
 export class NoRegion extends Error {}
+/** 지역에 이미 코어가 있다. 기록이 그 아이템을 가리켜 바꾸지 않는다. message 가 그 지역의 key 다. */
+export class RegionHasCore extends Error {}
 export class GroundExists extends Error {}
 /** 같은 이름의 사냥터가 이미 있다. message 가 그 줄의 key 다. */
 export class GroundNameTaken extends Error {}
@@ -85,7 +97,14 @@ export class HuntingGroundsRepository {
     const [regions, grounds, levels, updatedAt] = await this.rows()
     return {
       updatedAt,
-      huntingRegions: regions,
+      huntingRegions: regions.map((r) => ({
+        id: r.id,
+        key: r.key,
+        name: r.name,
+        forceType: r.forceType,
+        iconAssetId: r.iconAssetId,
+        coreItemId: r.coreItemId,
+      })),
       huntingGrounds: grounds.map((g) => ({
         id: g.id,
         key: g.key,
@@ -109,6 +128,7 @@ export class HuntingGroundsRepository {
         name: r.name,
         forceType: r.forceType,
         iconAssetId: r.iconAssetId,
+        core: r.core,
       })),
       grounds: grounds.map((g) => ({
         key: g.key,
@@ -294,8 +314,11 @@ export class HuntingGroundsRepository {
           name: huntingRegions.name,
           forceType: huntingRegions.forceType,
           iconAssetId: huntingRegions.iconAssetId,
+          coreItemId: huntingRegions.coreItemId,
+          core: { name: items.name, iconAssetId: items.iconAssetId },
         })
         .from(huntingRegions)
+        .leftJoin(items, eq(items.id, huntingRegions.coreItemId))
         .orderBy(asc(huntingRegions.sortOrder), asc(huntingRegions.key)),
       this.db
         .select({
@@ -377,6 +400,26 @@ export class HuntingGroundsRepository {
     await touchSection(tx, 'huntingGrounds')
     return true
   }
+}
+
+/**
+ * 지역에 어센틱코어를 붙인다. 모르는 지역은 NoRegion, 이미 코어가 있는 지역은 RegionHasCore 다. 아이템 줄을 넣는 트랜잭션에서
+ * 불러야 못 붙일 때 아이템 줄도 남지 않는다.
+ */
+export async function attachRegionCore(
+  tx: DbOrTx,
+  region: string,
+  coreItemId: string,
+): Promise<void> {
+  const [row] = await tx
+    .select({ coreItemId: huntingRegions.coreItemId })
+    .from(huntingRegions)
+    .where(eq(huntingRegions.key, region))
+    .for('update')
+  if (row === undefined) throw new NoRegion(region)
+  if (row.coreItemId !== null) throw new RegionHasCore(region)
+  await tx.update(huntingRegions).set({ coreItemId }).where(eq(huntingRegions.key, region))
+  await touchSection(tx, 'huntingGrounds')
 }
 
 /** 그림 표에 없는 그림 id 는 AssetNotFound 다. 비어 있으면 보지 않는다. FK 오류로 두면 관리 화면에 500 이 난다. */

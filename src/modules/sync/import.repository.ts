@@ -15,6 +15,7 @@ import {
   cashbookEntries,
   cashbookEntryExchangeInputs,
   cashbookEntryFragmentUses,
+  cashbookEntryHuntCores,
   cashbookEntryHuntInputs,
   cashbookEntryItems,
   cashbookEntryTransferInputs,
@@ -763,6 +764,7 @@ const entryValuesOf = ({ row, mapleId, characterId }: CheckedCashbookEntry) => (
     'transferInput',
     'exchangeInput',
     'fragmentUses',
+    'huntCores',
   ]),
   mapleId,
   characterId,
@@ -792,23 +794,25 @@ const childValuesOf = ({
     characterId: fragmentCharacterIds[at] ?? null,
     entryId: row.id,
   })),
+  huntCores: row.huntCores.map((core) => ({ ...core, entryId: row.id })),
 })
 
 type ChildTable = keyof ReturnType<typeof childValuesOf>
 
-/** 딸린 줄 묶음을 견주는 글자. 품목 · 조각 사용은 차례 칸이 없어 줄의 값으로 차례를 정하고, 줄 id 와 빈 칸은 뺀다. */
+/** 딸린 줄 묶음을 견주는 글자. 품목 · 조각 사용 · 코어는 차례 칸이 없어 줄의 값으로 차례를 정하고, 줄 id 와 빈 칸은 뺀다. */
 const childrenText = (children: Record<ChildTable, readonly object[]>): string =>
   JSON.stringify(
-    (['items', 'hunts', 'exchanges', 'transfers', 'fragmentUses'] as const).map((name) =>
-      children[name]
-        .map((child) =>
-          JSON.stringify(
-            Object.entries(child)
-              .filter(([key, value]) => key !== 'id' && value !== null)
-              .sort(([a], [b]) => (a < b ? -1 : 1)),
-          ),
-        )
-        .sort(),
+    (['items', 'hunts', 'exchanges', 'transfers', 'fragmentUses', 'huntCores'] as const).map(
+      (name) =>
+        children[name]
+          .map((child) =>
+            JSON.stringify(
+              Object.entries(child)
+                .filter(([key, value]) => key !== 'id' && value !== null)
+                .sort(([a], [b]) => (a < b ? -1 : 1)),
+            ),
+          )
+          .sort(),
     ),
   )
 
@@ -837,6 +841,10 @@ async function storedChildrenTexts(tx: Tx, ids: readonly string[]): Promise<Map<
     .select()
     .from(cashbookEntryFragmentUses)
     .where(inArray(cashbookEntryFragmentUses.entryId, entryIds))
+  const huntCores = await tx
+    .select()
+    .from(cashbookEntryHuntCores)
+    .where(inArray(cashbookEntryHuntCores.entryId, entryIds))
   const byEntry = (rows: readonly { entryId: string }[]) => {
     const groups = new Map<string, object[]>()
     for (const row of rows) groups.set(row.entryId, [...(groups.get(row.entryId) ?? []), row])
@@ -848,6 +856,7 @@ async function storedChildrenTexts(tx: Tx, ids: readonly string[]): Promise<Map<
     exchanges: byEntry(exchanges),
     transfers: byEntry(transfers),
     fragmentUses: byEntry(fragmentUses),
+    huntCores: byEntry(huntCores),
   }
   return new Map(
     ids.map((id) => [
@@ -858,16 +867,17 @@ async function storedChildrenTexts(tx: Tx, ids: readonly string[]): Promise<Map<
         exchanges: grouped.exchanges.get(id) ?? [],
         transfers: grouped.transfers.get(id) ?? [],
         fragmentUses: grouped.fragmentUses.get(id) ?? [],
+        huntCores: grouped.huntCores.get(id) ?? [],
       }),
     ]),
   )
 }
 
 /**
- * 가계부 기록의 처음 올리기. 처음 보는 기록은 기록과 딸린 줄(품목 · 사냥 · 이전 · 환전 · 조각 사용)을 표마다 여러 줄 넣기로 넣는다.
+ * 가계부 기록의 처음 올리기. 처음 보는 기록은 기록과 딸린 줄(품목 · 사냥 · 이전 · 환전 · 조각 사용 · 코어)을 표마다 여러 줄 넣기로 넣는다.
  *
  * 가계부 기록은 내용으로 가리지 않아 같은 기준의 줄이 없다. 이미 있고 딸린 줄까지 값이 같은 기록은 다시 적지 않는다. 같은 id 의 줄이
- * 다른 값으로 있거나 한 요청에 같은 id 가 두 번 오면 올리기의 쓰기로 한 건씩 적는다. 검사는 올리기와 같은 차례(품목 대상 ·
+ * 다른 값으로 있거나 한 요청에 같은 id 가 두 번 오면 올리기의 쓰기로 한 건씩 적는다. 검사는 올리기와 같은 차례(품목 대상 · 코어 ·
  * 메이플 ID · 캐릭터 · 받는 캐릭터 · 조각을 가져온 캐릭터)로 하고 거절 이유도 같다. 새로 넣은 기록은 넣을 때 변경 번호를 받고 딸린
  * 줄은 같은 트랜잭션에 들어가, 올리기처럼 번호를 다시 올리지 않는다.
  */
@@ -884,11 +894,12 @@ export async function importCashbookEntries(
   const foundTargets = new Set<string>()
   for (const [type, table] of Object.entries(ITEM_TARGET_TABLES)) {
     const ids = distinct(
-      parsed.flatMap(({ row }) =>
-        row.items.flatMap((item) =>
+      parsed.flatMap(({ row }) => [
+        ...row.items.flatMap((item) =>
           item.targetType === type && item.targetId !== null ? [item.targetId] : [],
         ),
-      ),
+        ...(type === 'item' ? row.huntCores.map((core) => core.itemId) : []),
+      ]),
     )
     if (ids.length === 0) continue
     for (const found of await tx
@@ -925,16 +936,18 @@ export async function importCashbookEntries(
 
   const checked = parsed.flatMap((one): CheckedCashbookEntry[] => {
     const { row } = one
-    const missing = row.items.find(
-      (item) =>
-        item.targetType !== null &&
-        item.targetId !== null &&
-        !foundTargets.has(targetKey(item.targetType, item.targetId)),
-    )
+    const missing =
+      row.items.find(
+        (item) =>
+          item.targetType !== null &&
+          item.targetId !== null &&
+          !foundTargets.has(targetKey(item.targetType, item.targetId)),
+      )?.targetId ??
+      row.huntCores.find((core) => !foundTargets.has(targetKey('item', core.itemId)))?.itemId
     if (missing !== undefined) {
       results.reject(one.index, {
         code: null,
-        reason: `종류가 말하는 표에 없는 대상이다: ${missing.targetId}`,
+        reason: `종류가 말하는 표에 없는 대상이다: ${missing}`,
       })
       return []
     }
@@ -1028,6 +1041,11 @@ export async function importCashbookEntries(
           savepoint,
           cashbookEntryFragmentUses,
           children.flatMap((child) => child.fragmentUses),
+        )
+        await insertChunks(
+          savepoint,
+          cashbookEntryHuntCores,
+          children.flatMap((child) => child.huntCores),
         )
       })
       for (const one of inserts) results.ok(one.index, one.row.id)

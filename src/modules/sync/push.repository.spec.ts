@@ -13,6 +13,7 @@ import {
   cashbookEntries,
   cashbookEntryFragmentUses,
   cashbookEntryHuntCores,
+  cashbookEntryHuntInputs,
   cashbookEntryTransferInputs,
   characters,
   characterWorldLeaps,
@@ -815,6 +816,45 @@ describeDb('SyncPushRepository', () => {
 
     await push(me, upsert('cashbookEntries', { ...record, huntCores: [{ ...kept, quantity: 5 }] }))
     expect(await cores()).toEqual([[record.id, ref.itemId, 5, null]])
+  })
+
+  // 핸즈를 모르는 1.1.0 앱은 사냥 입력에 시간 칸 없이 올린다. 시간이 0 인 핸즈는 메소가 0 이라 앱이 저장하지 않는다.
+  it('핸즈 사냥의 시간을 사냥 입력에 적고, 시간이 빠진 사냥 입력은 시간 없이 적으며, 1 보다 작은 시간은 적지 않는다', async () => {
+    const record = (huntInput: object) => ({
+      id: randomUUID(),
+      mapleId: M_ME,
+      ocid: O_ME,
+      categoryId: ref.categoryId,
+      date: '2026-12-21',
+      recordedAt: '2026-12-21T03:00:00Z',
+      items: [{ itemName: '재획', amountMeso: 100 }],
+      huntInput,
+    })
+    const hands = record({
+      characterLevel: 299,
+      mesoAcquisitionPercent: 149,
+      fragmentQuantity: 52,
+      handsHours: 2,
+    })
+    const typed = record({ typedMeso: 100 })
+
+    const results = await push(
+      me,
+      upsert('cashbookEntries', hands),
+      upsert('cashbookEntries', typed),
+      upsert('cashbookEntries', record({ characterLevel: 299, handsHours: 0 })),
+    )
+
+    expect(results.map((r) => r.ok)).toEqual([true, true, false])
+    const hoursOf = new Map(
+      (await db.select().from(cashbookEntryHuntInputs)).map((h) => [h.entryId, h.handsHours]),
+    )
+    expect(hoursOf).toEqual(
+      new Map([
+        [hands.id, 2],
+        [typed.id, null],
+      ]),
+    )
   })
 
   it('코어가 아이템 표에 없거나, 같은 코어가 두 번 오거나, 개수가 1 보다 작으면 그 기록을 적지 않는다', async () => {

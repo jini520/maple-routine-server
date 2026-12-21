@@ -1,0 +1,1 @@
+ALTER TABLE "cashbook_entry_hunt_inputs" ADD COLUMN "hands_hours" integer;

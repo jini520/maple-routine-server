@@ -1509,6 +1509,14 @@
      "nullable": null,
      "was": null,
      "key": null
+    },
+    {
+     "name": "hands_hours",
+     "type": "integer",
+     "references": null,
+     "nullable": null,
+     "was": null,
+     "key": null
     }
    ],
    "was": null

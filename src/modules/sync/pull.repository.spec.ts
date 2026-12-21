@@ -548,6 +548,43 @@ describeDb('SyncPullRepository', () => {
     )
   })
 
+  // 핸즈 사냥은 시간으로 메소를 다시 센다. 시간이 빠지면 앱이 그 기록을 계산기 전 기록으로 읽는다.
+  it('핸즈 사냥의 시간은 올린 값 그대로 받기의 응답에 실리고, 시간 없이 올린 사냥 입력은 빈 값이다', async () => {
+    const record = (id: string, huntInput: object) => ({
+      id,
+      mapleId: M_ME,
+      categoryId: ref.categoryId,
+      date: '2026-12-21',
+      recordedAt: '2026-12-21T03:00:00Z',
+      items: [{ itemName: '재획', amountMeso: 100 }],
+      huntInput,
+    })
+    const [hands, typed] = [randomUUID(), randomUUID()]
+    await push(
+      me,
+      upsert(
+        'cashbookEntries',
+        record(hands, { characterLevel: 299, mesoAcquisitionPercent: 149, handsHours: 2 }),
+      ),
+      upsert('cashbookEntries', record(typed, { typedMeso: 100 })),
+    )
+
+    const response = await pull(me)
+
+    const hoursOf = new Map(
+      (response.records.cashbookEntries ?? []).map((row) => [
+        row.id,
+        (row.huntInput as { handsHours: number | null }).handsHours,
+      ]),
+    )
+    expect(hoursOf).toEqual(
+      new Map<unknown, unknown>([
+        [hands, 2],
+        [typed, null],
+      ]),
+    )
+  })
+
   // 사람의 기록이 가리키는 캐릭터는 여러 메이플 ID 의 것이라 메이플 ID 해시와 ocid 해시를 함께 싣는다.
   it('사람의 기록은 넥슨 계정 줄에서 읽고, 딸린 줄과 캐릭터를 해시로 싣는다', async () => {
     const appointmentId = randomUUID()

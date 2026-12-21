@@ -2446,6 +2446,8 @@ export const cashbookEntryHuntInputs = pgTable('cashbook_entry_hunt_inputs', {
   mesoAcquisitionPercent: integer('meso_acquisition_percent'),
   /** 직접 입력 사냥에 친 메소. 차 있으면 직접 입력이다. */
   typedMeso: bigint('typed_meso', { mode: 'number' }),
+  /** 몬스터파크 핸즈로 사냥한 시간. 차 있으면 핸즈이고, 그때 계산기 칸과 typed_meso 는 빈다. */
+  handsHours: integer('hands_hours'),
 })
 
 /** 메소 이전 기록의 입력. 이전 시트를 다시 열 때 쓴다. */

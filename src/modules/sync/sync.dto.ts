@@ -121,7 +121,7 @@ const cashbookEntryItemRow = z.object({
   inventoryItemId: empty(recordId),
 })
 
-/** 계산기 사냥의 입력. 직접 입력 사냥은 친 메소만 있다. */
+/** 사냥의 입력. 직접 입력 사냥은 친 메소만, 핸즈 사냥은 레벨 · 메소 획득량 · 시간 · 조각만 있다. */
 const huntInputRow = z.object({
   characterLevel: empty(count),
   missedMobQuantity: empty(count),
@@ -132,6 +132,7 @@ const huntInputRow = z.object({
   fragmentPriceMeso: empty(meso),
   mesoAcquisitionPercent: empty(count),
   typedMeso: empty(meso),
+  handsHours: empty(fragments.min(1)),
 })
 
 /**

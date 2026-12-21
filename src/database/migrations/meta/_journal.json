@@ -540,6 +540,13 @@
       "when": 1797742730839,
       "tag": "0076_hunt_cores",
       "breakpoints": true
+    },
+    {
+      "idx": 77,
+      "version": "7",
+      "when": 1797852318625,
+      "tag": "0077_hunt_hands_hours",
+      "breakpoints": true
     }
   ]
 }

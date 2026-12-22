@@ -1862,6 +1862,8 @@ export const accountSettings = pgTable('account_settings', {
   barGroupKeys: text('bar_group_keys').array(),
   /** 통계 누적 순수익의 시작 날짜 `YYYY-MM-DD` */
   statsCumulativeStartDate: text('stats_cumulative_start_date'),
+  /** 넥슨 Open API 의 기록을 불러오기 시작하는 날 `YYYY-MM-DD`. 비어 있으면 아직 고르지 않음 */
+  dataStartDate: text('data_start_date'),
   isMvpWeeklyCheckOff: boolean('is_mvp_weekly_check_off').notNull().default(false),
   /** 마지막으로 등급을 확인한 주 `W202647` */
   mvpLastCheckedWeekCode: text('mvp_last_checked_week_code'),

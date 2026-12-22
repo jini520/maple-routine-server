@@ -318,6 +318,7 @@ export const accountSettingsRow = z.object({
   quickLinkKeys: screenKeys.nullable().optional(),
   barGroupKeys: screenKeys.nullable().optional(),
   statsCumulativeStartDate: day.nullable().optional(),
+  dataStartDate: day.nullable().optional(),
   isMvpWeeklyCheckOff: z.boolean().optional(),
   mvpLastCheckedWeekCode: weekCode.nullable().optional(),
   isMvpBulkApplyAsked: z.boolean().optional(),

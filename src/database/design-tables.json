@@ -66,6 +66,14 @@
      "key": null
     },
     {
+     "name": "data_start_date",
+     "type": "text",
+     "references": null,
+     "nullable": null,
+     "was": null,
+     "key": null
+    },
+    {
      "name": "is_mvp_weekly_check_off",
      "type": "boolean",
      "references": null,

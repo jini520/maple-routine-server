@@ -1153,10 +1153,11 @@ describeDb('SyncPushRepository', () => {
   it('설정은 실은 칸만 고친다', async () => {
     await push(me, upsert('accountSettings', { trackingType: 'manual', isMvpWeeklyCheckOff: true }))
     await push(me, upsert('accountSettings', { quickLinkRowCount: 2 }))
+    await push(me, upsert('accountSettings', { dataStartDate: '2026-11-24' }))
 
     const rows = await db.select().from(accountSettings)
-    expect(rows.map((r) => [r.trackingType, r.isMvpWeeklyCheckOff, r.quickLinkRowCount])).toEqual([
-      ['manual', true, 2],
+    expect(rows.map((r) => [r.trackingType, r.isMvpWeeklyCheckOff, r.quickLinkRowCount, r.dataStartDate])).toEqual([
+      ['manual', true, 2, '2026-11-24'],
     ])
   })
 

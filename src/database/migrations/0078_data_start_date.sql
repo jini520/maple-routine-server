@@ -1,0 +1,1 @@
+ALTER TABLE "account_settings" ADD COLUMN "data_start_date" text;

@@ -11,6 +11,7 @@ import {
   items,
   mapleIds,
   nexonAccounts,
+  parties,
   partyAppointments,
   subAccountRegistrations,
   trackedCharacters,
@@ -351,6 +352,10 @@ describeDb('NexonAccountsRepository', () => {
       })
       const alive = appointment(null)
       await db.insert(partyAppointments).values([alive, appointment(longAgo)])
+      await db.insert(parties).values([
+        { id: crypto.randomUUID(), nexonAccountId: from },
+        { id: crypto.randomUUID(), nexonAccountId: from, deletedAt: longAgo },
+      ])
       await db.insert(bossProfitCalculatorRecords).values({
         id: crypto.randomUUID(),
         nexonAccountId: from,
@@ -367,6 +372,7 @@ describeDb('NexonAccountsRepository', () => {
       const rowsOf = async (
         table:
           | typeof trackedCharacters
+          | typeof parties
           | typeof partyAppointments
           | typeof bossProfitCalculatorRecords
           | typeof enhancementSettledDays,
@@ -375,6 +381,7 @@ describeDb('NexonAccountsRepository', () => {
           await db.select({ account: table.nexonAccountId, deletedAt: table.deletedAt }).from(table)
         ).map((r) => [r.account, r.deletedAt])
       expect(await rowsOf(trackedCharacters)).toEqual([[old.nexonAccountId, null]])
+      expect(await rowsOf(parties)).toEqual([[old.nexonAccountId, null]])
       expect(await rowsOf(partyAppointments)).toEqual([[old.nexonAccountId, null]])
       expect(await rowsOf(bossProfitCalculatorRecords)).toEqual([])
       expect(await rowsOf(enhancementSettledDays)).toEqual([[old.nexonAccountId, null]])

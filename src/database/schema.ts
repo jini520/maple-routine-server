@@ -1920,6 +1920,48 @@ export const trackedCharacters = pgTable(
 )
 
 /**
+ * 매주 가지만 요일과 시각을 주마다 정하는 파티. 요일과 시각이 없다. 정한 주마다 한 번인 약속이 하나 생겨 이 줄을 가리킨다. 줄 id 는
+ * 기기의 기록 id 다.
+ */
+export const parties = pgTable(
+  'parties',
+  {
+    id: uuid('id').primaryKey(),
+    nexonAccountId: uuid('nexon_account_id')
+      .notNull()
+      .references(() => nexonAccounts.id, { onDelete: 'cascade' }),
+    /** 비어 있으면 알림 없음 */
+    alarmMinutesBefore: integer('alarm_minutes_before'),
+    memo: text('memo'),
+    ...syncColumns(),
+  },
+  (t) => [
+    index('parties_nexon_account_id_idx').on(t.nexonAccountId),
+    deletedChangeSeqIndex('parties', t),
+  ],
+)
+
+/** 파티에서 도는 보스 한 판 */
+export const partyBosses = pgTable(
+  'party_bosses',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    partyId: uuid('party_id')
+      .notNull()
+      .references(() => parties.id, { onDelete: 'cascade' }),
+    /** 도는 차례 */
+    sortOrder: integer('sort_order').notNull(),
+    bossDifficultyId: uuid('boss_difficulty_id')
+      .notNull()
+      .references(() => bossDifficulties.id),
+    characterId: uuid('character_id')
+      .notNull()
+      .references(() => characters.id, { onDelete: 'cascade' }),
+  },
+  (t) => [unique('party_bosses_party_order_unique').on(t.partyId, t.sortOrder)],
+)
+
+/**
  * 파티 약속. 한 약속이 다른 메이플 ID 의 캐릭터로 도는 보스를 함께 담을 수 있어 넥슨 계정 줄에 붙인다. 손으로 적는 기록이라 줄
  * id 는 기기의 약속 id 이고, 두 기기가 같은 약속을 따로 적으면 둘 다 남는다.
  */
@@ -1945,10 +1987,13 @@ export const partyAppointments = pgTable(
     /** 매주일 때의 끝 주. 비어 있으면 끝이 없다. */
     untilWeekCode: text('until_week_code'),
     memo: text('memo'),
+    /** 매주 시간을 정하는 파티에서 정한 주면 그 파티 */
+    partyId: uuid('party_id').references(() => parties.id, { onDelete: 'set null' }),
     ...syncColumns(),
   },
   (t) => [
     index('party_appointments_nexon_account_id_idx').on(t.nexonAccountId),
+    index('party_appointments_party_id_idx').on(t.partyId),
     check(
       'party_appointments_schedule_check',
       sql`(${t.scheduleType} = 'once' AND ${t.date} IS NOT NULL AND ${t.weekday} IS NULL

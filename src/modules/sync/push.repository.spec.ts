@@ -24,6 +24,9 @@ import {
   mapleIds,
   partyAppointmentBosses,
   partyAppointmentExceptions,
+  partyAppointments,
+  parties,
+  partyBosses,
   sharedContentProgress,
   trackedCharacters,
   users,
@@ -1156,9 +1159,14 @@ describeDb('SyncPushRepository', () => {
     await push(me, upsert('accountSettings', { dataStartDate: '2026-11-24' }))
 
     const rows = await db.select().from(accountSettings)
-    expect(rows.map((r) => [r.trackingType, r.isMvpWeeklyCheckOff, r.quickLinkRowCount, r.dataStartDate])).toEqual([
-      ['manual', true, 2, '2026-11-24'],
-    ])
+    expect(
+      rows.map((r) => [
+        r.trackingType,
+        r.isMvpWeeklyCheckOff,
+        r.quickLinkRowCount,
+        r.dataStartDate,
+      ]),
+    ).toEqual([['manual', true, 2, '2026-11-24']])
   })
 
   // 넥슨 계정마다 대표는 하나다. 앞 대표가 키가 없는 부계정의 캐릭터면 대표를 바꾼 기기는 그 줄을 몰라 거짓으로 올리지 못한다.
@@ -1302,6 +1310,92 @@ describeDb('SyncPushRepository', () => {
         r.exceptionId,
       ]),
     ).toEqual([[ref.hard, null]])
+  })
+
+  describe('매주 시간을 정하는 파티', () => {
+    const party = (bossDifficultyId = ref.hard) => ({
+      id: randomUUID(),
+      alarmMinutesBefore: 10,
+      memo: '세렌 연습',
+      bosses: [{ sortOrder: 0, bossDifficultyId, mapleId: M_ME, ocid: O_ME }],
+    })
+    const once = (extra: Record<string, unknown> = {}) => ({
+      id: randomUUID(),
+      time: '21:00',
+      durationMinutes: 60,
+      scheduleType: 'once',
+      date: '2026-11-20',
+      bosses: [{ sortOrder: 0, bossDifficultyId: ref.hard, mapleId: M_ME, ocid: O_ME }],
+      ...extra,
+    })
+    const linkOf = async () => (await db.select().from(partyAppointments)).map((r) => r.partyId)
+
+    it('파티와 보스를 적고, 고쳐 올리면 보스를 갈아 끼운다', async () => {
+      const row = party()
+      await push(me, upsert('parties', row))
+
+      const [result] = await push(
+        me,
+        upsert('parties', { ...row, memo: null, bosses: party(ref.normal).bosses }),
+      )
+
+      expect(result?.ok).toBe(true)
+      expect(
+        (await db.select().from(parties)).map((r) => [r.id, r.alarmMinutesBefore, r.memo]),
+      ).toEqual([[row.id, 10, null]])
+      expect((await db.select().from(partyBosses)).map((r) => r.bossDifficultyId)).toEqual([
+        ref.normal,
+      ])
+    })
+
+    // 1.1.0+5 까지의 앱은 partyId 를 몰라 이어진 약속을 고칠 때 그 칸을 빼고 올린다. 빈 값으로 읽으면 파티와의 이음이 끊긴다.
+    it('partyId 가 빠진 약속은 있던 값을 남기고, null 이면 비운다', async () => {
+      const row = party()
+      const appointment = once()
+      await push(
+        me,
+        upsert('parties', row),
+        upsert('partyAppointments', { ...appointment, partyId: row.id }),
+      )
+      expect(await linkOf()).toEqual([row.id])
+
+      await push(me, upsert('partyAppointments', { ...appointment, memo: '옛 앱의 메모' }))
+      expect(await linkOf()).toEqual([row.id])
+
+      await push(me, upsert('partyAppointments', { ...appointment, partyId: null }))
+      expect(await linkOf()).toEqual([null])
+    })
+
+    it('서버에 없거나 남의 파티를 가리키는 약속은 이음 없이 받는다', async () => {
+      const others = party()
+      await db.insert(schema.users).values({ id: randomUUID() }).returning()
+      const [owner] = await db.select().from(schema.users)
+      const [account] = await db
+        .insert(schema.nexonAccounts)
+        .values({ userId: owner.id })
+        .returning({ id: schema.nexonAccounts.id })
+      await db.insert(parties).values({ id: others.id, nexonAccountId: account.id })
+
+      const results = await push(
+        me,
+        upsert('partyAppointments', once({ partyId: randomUUID() })),
+        upsert('partyAppointments', once({ partyId: others.id })),
+      )
+
+      expect(results.map((r) => r.ok)).toEqual([true, true])
+      expect(await linkOf()).toEqual([null, null])
+    })
+
+    it('지우면 표식만 서고 정해 둔 약속은 남는다', async () => {
+      const row = party()
+      await push(me, upsert('parties', row), upsert('partyAppointments', once({ partyId: row.id })))
+
+      const [result] = await push(me, remove('parties', { id: row.id }))
+
+      expect(result?.ok).toBe(true)
+      expect((await db.select().from(parties)).map((r) => r.deletedAt !== null)).toEqual([true])
+      expect((await db.select().from(partyAppointments)).map((r) => r.deletedAt)).toEqual([null])
+    })
   })
 
   // 순번은 번호를 받은 차례와 커밋 차례가 다를 수 있다. 한 주인의 쓰기를 한 줄로 세워야 받기가 작은 번호를 놓치지 않는다.
@@ -1817,6 +1911,18 @@ describeDb('SyncPushRepository', () => {
         row: appointment('22:00'),
         changed: appointment('23:00'),
       }),
+      파티보스: () => {
+        const row = (bossDifficultyId: string) => ({
+          id: '7d0a3a7e-1111-4222-8333-444455556666',
+          bosses: [{ sortOrder: 0, bossDifficultyId, mapleId: M_ME, ocid: O_ME }],
+        })
+        return {
+          table: 'parties',
+          dbTable: 'parties',
+          row: row(ref.hard),
+          changed: row(ref.normal),
+        }
+      },
       계산기보스: () => ({
         table: 'bossProfitCalculatorRecords',
         dbTable: 'boss_profit_calculator_records',

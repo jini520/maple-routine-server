@@ -9,6 +9,7 @@ import {
   enhancementSettledDays,
   mapleIds,
   nexonAccounts,
+  parties,
   partyAppointments,
   subAccountRegistrations,
   trackedCharacters,
@@ -151,13 +152,14 @@ export async function mergeNexonAccounts(tx: Tx, from: string, into: string): Pr
  * 넥슨 계정에 붙는 기록을 옮긴다. from 의 삭제 표식이 선 줄은 옮기지 않고 지운다. 한 계정에 하나인 줄(설정 · 하위 페이지 차례 ·
  * 추적 캐릭터)이 양쪽에 있으면 늦게 고친 줄을 남기고, 시각이 같으면 from 쪽을 버린다. 대표 캐릭터는 into 에 있으면 into 의 것을
  * 남긴다. 대표는 계정에 하나다. 굳은 날은 같은 날이 양쪽에 있어도 같은 사실이라 한 줄만 남긴다. into 에서 지운 날보다 from 의 살아
- * 있는 날을 남긴다. 손으로 적은 약속과 계산기 기록은 둘 다 남긴다.
+ * 있는 날을 남긴다. 손으로 적은 파티 · 약속 · 계산기 기록은 둘 다 남긴다.
  */
 async function moveAccountRecords(tx: Tx, from: string, into: string): Promise<void> {
   // 옮기면 변경 번호가 새로 붙어, 180일 뒤 지우기가 그 줄을 지울 때 받기의 지운 번호가 그 번호까지 올라 모든 기기가 한 번 비우고
   // 다시 받는다. from 을 보던 기기는 0 부터 받아 표식이 필요 없고, into 를 보던 기기에는 가진 적 없는 줄의 지우기다.
   for (const table of [
     trackedCharacters,
+    parties,
     partyAppointments,
     bossProfitCalculatorRecords,
     enhancementSettledDays,
@@ -194,6 +196,7 @@ async function moveAccountRecords(tx: Tx, from: string, into: string): Promise<v
     accountSettings,
     bottomBarSubPageOrders,
     trackedCharacters,
+    parties,
     partyAppointments,
     bossProfitCalculatorRecords,
     enhancementSettledDays,

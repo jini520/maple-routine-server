@@ -5,6 +5,7 @@ import {
   bossProfitCalculatorRecordsTable,
   bottomBarSubPageOrdersTable,
   enhancementSettledDaysTable,
+  partiesTable,
   partyAppointmentsTable,
   countAccountSettings,
   readAccountSettings,
@@ -14,6 +15,8 @@ import {
   readBottomBarSubPageOrders,
   countEnhancementSettledDays,
   readEnhancementSettledDays,
+  countParties,
+  readParties,
   countPartyAppointments,
   readPartyAppointments,
   countTrackedCharacters,
@@ -85,6 +88,7 @@ export const TABLE_WRITERS: Record<SyncTableName, TableWriter> = {
   representativeCharacterMotions: representativeCharacterMotionsTable,
   accountSettings: accountSettingsTable,
   bottomBarSubPageOrders: bottomBarSubPageOrdersTable,
+  parties: partiesTable,
   partyAppointments: partyAppointmentsTable,
   bossProfitCalculatorRecords: bossProfitCalculatorRecordsTable,
 }
@@ -132,6 +136,7 @@ export const NEXON_ACCOUNT_READERS: readonly NexonAccountTableReader[] = [
     count: countBottomBarSubPageOrders,
   },
   { table: 'trackedCharacters', read: readTrackedCharacters, count: countTrackedCharacters },
+  { table: 'parties', read: readParties, count: countParties },
   { table: 'partyAppointments', read: readPartyAppointments, count: countPartyAppointments },
   {
     table: 'bossProfitCalculatorRecords',

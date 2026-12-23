@@ -588,8 +588,14 @@ describeDb('SyncPullRepository', () => {
   // 사람의 기록이 가리키는 캐릭터는 여러 메이플 ID 의 것이라 메이플 ID 해시와 ocid 해시를 함께 싣는다.
   it('사람의 기록은 넥슨 계정 줄에서 읽고, 딸린 줄과 캐릭터를 해시로 싣는다', async () => {
     const appointmentId = randomUUID()
+    const partyId = randomUUID()
     await push(
       me,
+      upsert('parties', {
+        id: partyId,
+        alarmMinutesBefore: 10,
+        bosses: [{ sortOrder: 0, bossDifficultyId: ref.hard, mapleId: M_ME, ocid: O_ME }],
+      }),
       upsert('trackedCharacters', {
         mapleId: M_ME,
         ocid: O_ME,
@@ -602,12 +608,21 @@ describeDb('SyncPullRepository', () => {
         durationMinutes: 60,
         scheduleType: 'once',
         date: '2026-11-20',
+        partyId,
         bosses: [{ sortOrder: 0, bossDifficultyId: ref.hard, mapleId: M_ME, ocid: O_ME }],
       }),
     )
 
     const response = await pull(me)
 
+    expect(response.records.parties).toEqual([
+      expect.objectContaining({
+        id: partyId,
+        alarmMinutesBefore: 10,
+        bosses: [{ sortOrder: 0, bossDifficultyId: ref.hard, mapleId: M_ME, ocid: O_ME }],
+      }),
+    ])
+    expect(response.records.partyAppointments?.[0]?.partyId).toBe(partyId)
     expect(response.records.trackedCharacters?.map((row) => [row.mapleId, row.ocid])).toEqual([
       [M_ME, O_ME],
     ])

@@ -16,6 +16,7 @@ import {
   manualTrackedItems,
   mapleIdNames,
   mvpGradeHistory,
+  parties,
   partyAppointments,
   rememberedLevels,
   representativeCharacterMotions,
@@ -41,6 +42,7 @@ const TABLES_WITH_DELETED_AT = [
   mapleIdNames,
   trackedCharacters,
   representativeCharacterMotions,
+  parties,
   partyAppointments,
   bossProfitCalculatorRecords,
 ] as const

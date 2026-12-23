@@ -332,7 +332,7 @@ export const bottomBarSubPageOrderRow = z.object({
 })
 export type BottomBarSubPageOrderRow = z.infer<typeof bottomBarSubPageOrderRow>
 
-/** 약속이나 그 주의 예외에서 도는 보스 한 판. 캐릭터는 다른 메이플 ID 의 것일 수 있어 메이플 ID 도 싣는다. */
+/** 약속 · 그 주의 예외 · 파티에서 도는 보스 한 판. 캐릭터는 다른 메이플 ID 의 것일 수 있어 메이플 ID 도 싣는다. */
 const appointmentBossRow = z.object({
   sortOrder: z.number().int().min(0),
   bossDifficultyId: rowId,
@@ -361,10 +361,21 @@ export const partyAppointmentRow = z.object({
   fromWeekCode: empty(weekCode),
   untilWeekCode: empty(weekCode),
   memo: empty(z.string().max(1000)),
+  /** 빠지면 있던 값을 남기고 null 이면 비운다. 이 칸을 모르는 앱이 이어진 약속을 고쳐 올릴 때 이음이 끊기지 않게 하려는 것이다. */
+  partyId: recordId.nullable().optional(),
   bosses: z.array(appointmentBossRow).max(100),
   exceptions: z.array(appointmentExceptionRow).max(100).default([]),
 })
 export type PartyAppointmentRow = z.infer<typeof partyAppointmentRow>
+
+/** 매주 시간을 정하는 파티와 딸린 보스 */
+export const partyRow = z.object({
+  id: recordId,
+  alarmMinutesBefore: empty(z.number().int().min(0)),
+  memo: empty(z.string().max(1000)),
+  bosses: z.array(appointmentBossRow).max(100),
+})
+export type PartyRow = z.infer<typeof partyRow>
 
 /** 계산기 기록의 캐릭터가 넣은 보스. 계산기는 제외를 받지 않는다. */
 const calculatorBossRow = z.object({
@@ -410,7 +421,7 @@ export type DeleteMapleIdName = z.infer<typeof deleteMapleIdName>
 /**
  * 올리기와 받기가 쓰는 표 이름. 서버 스키마의 표 이름을 낙타 표기로 쓴 것이다. 받기 응답의 칸도 이 차례로 싣는다. 기기는 이
  * 차례로 넣어야 가리키는 줄이 먼저 선다. 리프는 옛 ocid 의 기기 줄을 먼저 옮기고, 인벤토리는 가계부 품목보다, 수익 건은 드롭보다
- * 앞이다.
+ * 앞이다. 파티는 그 파티를 가리키는 약속보다 앞이다.
  */
 export const SYNC_TABLE_NAMES = [
   'characterWorldLeaps',
@@ -430,6 +441,7 @@ export const SYNC_TABLE_NAMES = [
   'representativeCharacterMotions',
   'accountSettings',
   'bottomBarSubPageOrders',
+  'parties',
   'partyAppointments',
   'bossProfitCalculatorRecords',
 ] as const

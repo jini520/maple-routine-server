@@ -9,9 +9,11 @@ import {
   characters,
   enhancementSettledDays,
   mapleIds,
+  parties,
   partyAppointmentBosses,
   partyAppointmentExceptions,
   partyAppointments,
+  partyBosses,
   trackedCharacters,
 } from '../../../database/schema'
 import { characterIdFor, mapleIdRowFor } from '../../users/characters'
@@ -32,6 +34,8 @@ import {
   enhancementSettledDayRow,
   type PartyAppointmentRow,
   partyAppointmentRow,
+  type PartyRow,
+  partyRow,
   type TrackedCharacterRow,
   trackedCharacterRow,
 } from '../sync.dto'
@@ -150,7 +154,7 @@ export const trackedCharactersTable = defineTable<TrackedCharacterRow, DeleteByC
 /** 넥슨 계정이 주인인 기록 한 줄에 삭제 표식을 적는다. 딸린 줄은 주인 줄과 함께 남는다. */
 async function markAccountRowDeleted(
   ctx: WriteContext,
-  table: typeof partyAppointments | typeof bossProfitCalculatorRecords,
+  table: typeof parties | typeof partyAppointments | typeof bossProfitCalculatorRecords,
   id: string,
 ): Promise<string | null> {
   const [gone] = await ctx.tx
@@ -191,6 +195,69 @@ const appointmentChildren = (id: string) => sql`jsonb_build_array(
      FROM ${partyAppointmentBosses} b LEFT JOIN ${partyAppointmentExceptions} e ON e.id = b.exception_id
     WHERE b.appointment_id = ${id}))`
 
+const partyChildren = (id: string) => sql`(
+  SELECT coalesce(jsonb_agg(to_jsonb(b) - 'id' ORDER BY b.sort_order), '[]'::jsonb)
+    FROM ${partyBosses} b WHERE b.party_id = ${id})`
+
+/** 매주 시간을 정하는 파티. 손으로 적는 기록이라 기록 id 로만 가리고, 보스는 받을 때마다 갈아 끼운다. */
+export const partiesTable = defineTable<PartyRow, DeleteById>({
+  upsertRow: partyRow,
+  deleteRow: deleteById,
+  upsertOwners: async (ctx) => [nexonAccountOwner(ctx)],
+  async upsert(ctx, row) {
+    const { tx, identity } = ctx
+    const { id, bosses, ...values } = row
+    const incoming = { ...values, nexonAccountId: identity.nexonAccountId }
+    const [existing] = await tx
+      .select({
+        row: getTableColumns(parties),
+        owned: sql<boolean>`${parties.nexonAccountId} = ${identity.nexonAccountId}`,
+      })
+      .from(parties)
+      .where(eq(parties.id, id))
+    const kept = await writeDeviceRow({
+      id,
+      existing,
+      sameKey: undefined,
+      isSameContent: () => false,
+      insert: async () => {
+        await tx.insert(parties).values({ id, ...incoming })
+      },
+      update: async () => {
+        await tx
+          .update(parties)
+          .set({ ...incoming, updatedAt: sql`now()` })
+          .where(eq(parties.id, id))
+      },
+      revive: () => Promise.reject(new Error('파티는 내용으로 가리지 않는다')),
+      discard: () => Promise.reject(new Error('파티는 내용으로 가리지 않는다')),
+    })
+    await replaceChildRows(tx, { table: parties, id }, partyChildren(id), async () => {
+      await tx.delete(partyBosses).where(eq(partyBosses.partyId, id))
+      for (const { mapleId, ocid, ...boss } of bosses) {
+        const characterId = await characterIdFor(tx, identity.nexonAccountId, mapleId, ocid)
+        await tx.insert(partyBosses).values({ ...boss, characterId, partyId: id })
+      }
+    })
+    return kept
+  },
+  deleteOwners: async (ctx) => [nexonAccountOwner(ctx)],
+  remove: (ctx, row) => markAccountRowDeleted(ctx, parties, row.id),
+})
+
+/** 약속이 가리키는 파티. 빠진 칸은 그대로 두고, 이 사람의 파티 줄에 없으면 비운다. */
+async function linkedPartyId(
+  ctx: WriteContext,
+  partyId: string | null | undefined,
+): Promise<string | null | undefined> {
+  if (partyId == null) return partyId
+  const [party] = await ctx.tx
+    .select({ id: parties.id })
+    .from(parties)
+    .where(and(eq(parties.id, partyId), eq(parties.nexonAccountId, ctx.identity.nexonAccountId)))
+  return party?.id ?? null
+}
+
 /** 계산기 기록의 캐릭터와 보스. 캐릭터의 줄 id 는 갈아 끼울 때마다 새로 붙어, 보스가 가리키는 캐릭터를 그 차례로 적는다. */
 const calculatorChildren = (id: string) => sql`jsonb_build_array(
   (SELECT coalesce(jsonb_agg(to_jsonb(c) - 'id' ORDER BY c.sort_order), '[]'::jsonb)
@@ -209,7 +276,11 @@ export const partyAppointmentsTable = defineTable<PartyAppointmentRow, DeleteByI
   async upsert(ctx, row) {
     const { tx, identity } = ctx
     const { id, bosses, exceptions, ...values } = row
-    const incoming = { ...values, nexonAccountId: identity.nexonAccountId }
+    const incoming = {
+      ...values,
+      partyId: await linkedPartyId(ctx, values.partyId),
+      nexonAccountId: identity.nexonAccountId,
+    }
     const [existing] = await tx
       .select({
         row: getTableColumns(partyAppointments),
@@ -593,6 +664,55 @@ export const readPartyAppointments: NexonAccountReader = async (
         .map((exception) => ({
           ...omit(exception, ['id', 'appointmentId']),
           bosses: bossesOf(row.id, exception.id),
+        })),
+    },
+  }))
+}
+
+const changedParties = (tx: Tx, nexonAccountId: string, after: number) =>
+  tx
+    .select()
+    .from(parties)
+    .where(
+      and(
+        eq(parties.nexonAccountId, nexonAccountId),
+        changedAfter(parties.changeSeq, parties.deletedAt, after),
+      ),
+    )
+
+export const countParties: NexonAccountCounter = (tx, nexonAccountId, after) =>
+  countRows(tx, changedParties(tx, nexonAccountId, after))
+
+/** 파티를 보스와 함께 읽는다. 올리기의 몸과 같은 꼴이다. */
+export const readParties: NexonAccountReader = async (tx, nexonAccountId, after, limit) => {
+  const rows = await changedParties(tx, nexonAccountId, after)
+    .orderBy(asc(parties.changeSeq))
+    .limit(limit)
+  if (rows.length === 0) return []
+  const bosses = await tx
+    .select({ row: getTableColumns(partyBosses), ...characterHashes })
+    .from(partyBosses)
+    .innerJoin(characters, eq(characters.id, partyBosses.characterId))
+    .innerJoin(mapleIds, eq(mapleIds.id, characters.mapleId))
+    .where(
+      inArray(
+        partyBosses.partyId,
+        rows.map((row) => row.id),
+      ),
+    )
+    .orderBy(asc(partyBosses.sortOrder))
+  return rows.map((row) => ({
+    table: 'parties' as const,
+    changeSeq: row.changeSeq,
+    row: {
+      ...omit(row, ['nexonAccountId']),
+      bosses: bosses
+        .filter((boss) => boss.row.partyId === row.id)
+        .map(({ row: boss, mapleId, ocid }) => ({
+          sortOrder: boss.sortOrder,
+          bossDifficultyId: boss.bossDifficultyId,
+          mapleId,
+          ocid,
         })),
     },
   }))

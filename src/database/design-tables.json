@@ -4497,6 +4497,126 @@
    ]
   },
   {
+   "name": "parties",
+   "source": "card",
+   "kind": "new",
+   "group": "넥슨 ID 묶음에 붙는 기록",
+   "unique": [
+    "id (손으로 적는 기록이라 내용으로 가리지 않습니다)"
+   ],
+   "columns": [
+    {
+     "name": "id",
+     "type": "uuid",
+     "references": null,
+     "nullable": null,
+     "was": null,
+     "key": "key"
+    },
+    {
+     "name": "nexon_account_id",
+     "type": "uuid → 넥슨 계정",
+     "references": null,
+     "nullable": null,
+     "was": null,
+     "key": null
+    },
+    {
+     "name": "alarm_minutes_before",
+     "type": "integer",
+     "references": null,
+     "nullable": null,
+     "was": null,
+     "key": null
+    },
+    {
+     "name": "memo",
+     "type": "text",
+     "references": null,
+     "nullable": null,
+     "was": null,
+     "key": null
+    },
+    {
+     "name": "change_seq",
+     "type": "bigint",
+     "references": null,
+     "nullable": null,
+     "was": null,
+     "key": "sync"
+    },
+    {
+     "name": "deleted_at",
+     "type": "timestamptz",
+     "references": null,
+     "nullable": null,
+     "was": null,
+     "key": "sync"
+    },
+    {
+     "name": "created_at · updated_at",
+     "type": "timestamptz",
+     "references": null,
+     "nullable": null,
+     "was": null,
+     "key": "sync"
+    }
+   ],
+   "was": null
+  },
+  {
+   "name": "party_bosses",
+   "source": "card",
+   "kind": "new",
+   "group": "넥슨 ID 묶음에 붙는 기록",
+   "unique": [
+    "party_id · sort_order"
+   ],
+   "columns": [
+    {
+     "name": "id",
+     "type": "uuid",
+     "references": null,
+     "nullable": null,
+     "was": null,
+     "key": "key"
+    },
+    {
+     "name": "party_id",
+     "type": "uuid",
+     "references": "parties",
+     "nullable": null,
+     "was": null,
+     "key": "key"
+    },
+    {
+     "name": "sort_order",
+     "type": "integer",
+     "references": null,
+     "nullable": null,
+     "was": null,
+     "key": "key"
+    },
+    {
+     "name": "boss_difficulty_id",
+     "type": "uuid",
+     "references": "boss_difficulties",
+     "nullable": null,
+     "was": null,
+     "key": null
+    },
+    {
+     "name": "character_id",
+     "type": "uuid",
+     "references": "characters",
+     "nullable": null,
+     "was": null,
+     "key": null
+    }
+   ],
+   "was": null
+  },
+  {
    "name": "party_appointment_bosses",
    "source": "card",
    "kind": "new",
@@ -4669,6 +4789,14 @@
      "name": "memo",
      "type": "text",
      "references": null,
+     "nullable": null,
+     "was": null,
+     "key": null
+    },
+    {
+     "name": "party_id",
+     "type": "uuid",
+     "references": "parties",
      "nullable": null,
      "was": null,
      "key": null

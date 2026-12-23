@@ -90,6 +90,8 @@ const CONVERTED = [
   'account_settings',
   'bottom_bar_sub_page_orders',
   'tracked_characters',
+  'parties',
+  'party_bosses',
   'party_appointments',
   'party_appointment_exceptions',
   'party_appointment_bosses',

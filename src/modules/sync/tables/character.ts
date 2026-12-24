@@ -23,6 +23,7 @@ import {
   ownedMapleIdRows,
 } from '../../users/characters'
 import type { Tx } from '../../users/nexon-account-store'
+import { dateInScope, type PullScope } from '../pull-scope'
 import {
   characterRowOwners,
   characterWire,
@@ -587,7 +588,12 @@ export const representativeCharacterMotionsTable = defineTable<
   },
 })
 
-const changedEnhancementTotals = (tx: Tx, owner: MapleIdOwner, after: number) =>
+const changedEnhancementTotals = (
+  tx: Tx,
+  owner: MapleIdOwner,
+  after: number,
+  scope: PullScope | undefined,
+) =>
   tx
     .select({ row: getTableColumns(enhancementTotals), ocid: characters.ocid })
     .from(enhancementTotals)
@@ -596,14 +602,15 @@ const changedEnhancementTotals = (tx: Tx, owner: MapleIdOwner, after: number) =>
       and(
         eq(characters.mapleId, owner.id),
         changedAfter(enhancementTotals.changeSeq, enhancementTotals.deletedAt, after),
+        dateInScope(enhancementTotals.historyDate, scope),
       ),
     )
 
-export const countEnhancementTotals: MapleIdCounter = (tx, owner, after) =>
-  countRows(tx, changedEnhancementTotals(tx, owner, after))
+export const countEnhancementTotals: MapleIdCounter = (tx, owner, after, scope) =>
+  countRows(tx, changedEnhancementTotals(tx, owner, after, scope))
 
-export const readEnhancementTotals: MapleIdReader = async (tx, owner, after, limit) => {
-  const rows = await changedEnhancementTotals(tx, owner, after)
+export const readEnhancementTotals: MapleIdReader = async (tx, owner, after, limit, scope) => {
+  const rows = await changedEnhancementTotals(tx, owner, after, scope)
     .orderBy(asc(enhancementTotals.changeSeq))
     .limit(limit)
   return rows.map(({ row, ocid }) => ({

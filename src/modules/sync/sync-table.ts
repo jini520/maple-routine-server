@@ -4,6 +4,7 @@ import type { z } from 'zod'
 
 import type { Tx } from '../users/nexon-account-store'
 import type { RecordOwner } from '../users/owner-locks'
+import type { PullScope } from './pull-scope'
 import type { SyncTableName } from './sync.dto'
 import type { WriteContext } from './sync-write'
 
@@ -20,12 +21,16 @@ export interface MapleIdOwner {
   hash: string
 }
 
-/** 한 주인의 바뀐 줄을 번호 차례로 limit 줄까지 읽는다. after 가 0 이면 지운 줄은 뺀다. 처음 받는 기기에는 지울 줄이 없다. */
+/**
+ * 한 주인의 바뀐 줄을 번호 차례로 limit 줄까지 읽는다. after 가 0 이면 지운 줄은 뺀다. 처음 받는 기기에는 지울 줄이 없다. 나눠
+ * 받는 표는 scope 밖의 줄도 뺀다.
+ */
 export type MapleIdReader = (
   tx: Tx,
   owner: MapleIdOwner,
   after: number,
   limit: number,
+  scope?: PullScope,
 ) => Promise<PulledRow[]>
 export type NexonAccountReader = (
   tx: Tx,
@@ -35,7 +40,12 @@ export type NexonAccountReader = (
 ) => Promise<PulledRow[]>
 
 /** read 가 상한 없이 실을 줄 수. 딸린 줄은 세지 않는다. */
-export type MapleIdCounter = (tx: Tx, owner: MapleIdOwner, after: number) => Promise<number>
+export type MapleIdCounter = (
+  tx: Tx,
+  owner: MapleIdOwner,
+  after: number,
+  scope?: PullScope,
+) => Promise<number>
 export type NexonAccountCounter = (tx: Tx, nexonAccountId: string, after: number) => Promise<number>
 
 /** 메이플 ID 가 주인인 표 하나의 받기. 남은 줄 수를 묻는 받기는 count 로 센다. */

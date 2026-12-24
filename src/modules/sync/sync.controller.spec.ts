@@ -10,6 +10,7 @@ import { SyncPullRepository } from './pull.repository'
 import { SyncPushRepository } from './push.repository'
 import { PUSH_RECORD_LIMIT } from './sync.dto'
 import { SyncController } from './sync.controller'
+import { SyncSummaryRepository } from './summary.repository'
 
 const IDENTITY = { userId: 'u1', source: 'login', nexonAccountId: 'a1' }
 
@@ -24,6 +25,7 @@ describe('SyncController', () => {
   const pulls = { pull: jest.fn() }
   const pushes = { push: jest.fn() }
   const clears = { clear: jest.fn() }
+  const summaries = { summary: jest.fn() }
   const bearer = { authorization: 'Bearer S' }
 
   beforeAll(async () => {
@@ -36,6 +38,7 @@ describe('SyncController', () => {
         { provide: SyncPullRepository, useValue: pulls },
         { provide: SyncPushRepository, useValue: pushes },
         { provide: SyncClearRepository, useValue: clears },
+        { provide: SyncSummaryRepository, useValue: summaries },
       ],
     }).compile()
     app = moduleRef.createNestApplication<NestFastifyApplication>(new FastifyAdapter())
@@ -148,5 +151,15 @@ describe('SyncController', () => {
 
     expect([ok.statusCode, cache.statusCode]).toEqual([204, 400])
     expect(clears.clear).toHaveBeenCalledWith(IDENTITY, ['boss', 'manual'])
+  })
+
+  it('요약은 신원의 기록만 답하고, 신원이 없으면 401 이다', async () => {
+    summaries.summary.mockResolvedValue({ periods: {} })
+
+    const ok = await app.inject({ method: 'GET', url: '/v1/sync/summary', headers: bearer })
+    const anonymous = await app.inject({ method: 'GET', url: '/v1/sync/summary' })
+
+    expect([ok.statusCode, anonymous.statusCode]).toEqual([200, 401])
+    expect(summaries.summary.mock.calls).toEqual([[IDENTITY]])
   })
 })

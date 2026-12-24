@@ -1,4 +1,4 @@
-import { Body, Controller, HttpCode, Post, UseGuards } from '@nestjs/common'
+import { Body, Controller, Get, HttpCode, Post, UseGuards } from '@nestjs/common'
 
 import { ZodValidationPipe } from '../../common/zod-validation.pipe'
 import { CurrentIdentity, type IdentityContext, IdentityGuard } from '../identity/identity.guard'
@@ -13,9 +13,10 @@ import {
   type PushBody,
   pushBody,
 } from './sync.dto'
+import { type SyncSummary, SyncSummaryRepository } from './summary.repository'
 
 /**
- * 기기 간 기록 동기화. 받기 · 올리기 · 데이터 삭제다. 신원은 세션 아니면 메이플 ID 해시이고, 계정 삭제를 예약한 사람은 403 이다.
+ * 기기 간 기록 동기화. 받기 · 올리기 · 데이터 삭제 · 기록의 요약이다. 신원은 세션 아니면 메이플 ID 해시이고, 계정 삭제를 예약한 사람은 403 이다.
  * 응답의 gzip 은 앱 박스의 nginx 가 한다. 받기는 POST 다. 주인마다 번호를 실어 쿼리로 담기 어렵다.
  */
 @Controller('v1/sync')
@@ -25,6 +26,7 @@ export class SyncController {
     private readonly pulls: SyncPullRepository,
     private readonly pushes: SyncPushRepository,
     private readonly clears: SyncClearRepository,
+    private readonly summaries: SyncSummaryRepository,
   ) {}
 
   @Post('pull')
@@ -53,5 +55,11 @@ export class SyncController {
     @Body(new ZodValidationPipe(clearBody)) body: ClearBody,
   ): Promise<void> {
     await this.clears.clear(identity, body.groups)
+  }
+
+  /** 기록의 일부만 받은 기기가 받지 않은 기록의 기간 · 건수 · 가장 이른 손입력을 묻는다. */
+  @Get('summary')
+  summary(@CurrentIdentity() identity: IdentityContext): Promise<SyncSummary> {
+    return this.summaries.summary(identity)
   }
 }

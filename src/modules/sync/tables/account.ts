@@ -18,6 +18,7 @@ import {
 } from '../../../database/schema'
 import { characterIdFor, mapleIdRowFor } from '../../users/characters'
 import type { Tx } from '../../users/nexon-account-store'
+import { dateInScope, type PullScope } from '../pull-scope'
 import { existingCharacterId, omit } from '../row-owners'
 import {
   type AccountSettingsRow,
@@ -457,7 +458,12 @@ export const enhancementSettledDaysTable = defineTable<EnhancementSettledDayRow,
  * 굳은 날을 그 메이플 ID 가 달린 넥슨 계정에서 API 종류마다 날짜가 이어진 구간으로 묶는다. 지운 날은 따로 묶는다. 구간은 묶인 날
  * 가운데 가장 작은 번호의 자리에 서서, 상한에 닿아 싣지 못했을 때 번호가 그 앞의 날을 넘어가지 않는다.
  */
-const changedSettledRanges = (tx: Tx, owner: MapleIdOwner, after: number) => {
+const changedSettledRanges = (
+  tx: Tx,
+  owner: MapleIdOwner,
+  after: number,
+  scope: PullScope | undefined,
+) => {
   const alive = sql`${enhancementSettledDays.deletedAt} IS NULL`
   const days = tx
     .select({
@@ -476,6 +482,8 @@ const changedSettledRanges = (tx: Tx, owner: MapleIdOwner, after: number) => {
       and(
         eq(mapleIds.id, owner.id),
         changedAfter(enhancementSettledDays.changeSeq, enhancementSettledDays.deletedAt, after),
+        // 구간으로 묶기 전에 걸러야 받지 않은 주의 날이 구간에 들지 않는다.
+        dateInScope(enhancementSettledDays.historyDate, scope),
       ),
     )
     .as('days')
@@ -491,12 +499,12 @@ const changedSettledRanges = (tx: Tx, owner: MapleIdOwner, after: number) => {
     .groupBy(days.apiType, sql`${days.deletedAt} IS NULL`, days.island)
 }
 
-export const countEnhancementSettledDays: MapleIdCounter = (tx, owner, after) =>
-  countRows(tx, changedSettledRanges(tx, owner, after))
+export const countEnhancementSettledDays: MapleIdCounter = (tx, owner, after, scope) =>
+  countRows(tx, changedSettledRanges(tx, owner, after, scope))
 
 /** 굳은 날 구간을 읽는다. 응답에는 그 메이플 ID 해시를 싣는다. 넥슨 계정의 것이라 그 계정의 메이플 ID 마다 같은 구간이 실린다. */
-export const readEnhancementSettledDays: MapleIdReader = async (tx, owner, after, limit) => {
-  const ranges = await changedSettledRanges(tx, owner, after)
+export const readEnhancementSettledDays: MapleIdReader = async (tx, owner, after, limit, scope) => {
+  const ranges = await changedSettledRanges(tx, owner, after, scope)
     .orderBy(({ changeSeq }) => asc(changeSeq))
     .limit(limit)
   return ranges.map((range) => ({

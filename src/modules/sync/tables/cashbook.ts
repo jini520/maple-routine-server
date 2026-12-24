@@ -22,6 +22,7 @@ import {
 } from '../../../database/schema'
 import { characterIdFor, mapleIdRowFor, ownedMapleIdRows } from '../../users/characters'
 import type { Tx } from '../../users/nexon-account-store'
+import { cashbookDateInScope, type PullScope } from '../pull-scope'
 import { mapleIdRowOwners, mapleIdWire, omit } from '../row-owners'
 import {
   type CashbookEntryRow,
@@ -275,7 +276,12 @@ export const inventoryItemsTable = defineTable<InventoryItemRow, DeleteById>({
   remove: (ctx, row) => markMapleRowDeleted(ctx, inventoryItems, row.id),
 })
 
-const changedCashbookEntries = (tx: Tx, owner: MapleIdOwner, after: number) =>
+const changedCashbookEntries = (
+  tx: Tx,
+  owner: MapleIdOwner,
+  after: number,
+  scope: PullScope | undefined,
+) =>
   tx
     .select({ row: getTableColumns(cashbookEntries), ocid: characters.ocid })
     .from(cashbookEntries)
@@ -284,18 +290,19 @@ const changedCashbookEntries = (tx: Tx, owner: MapleIdOwner, after: number) =>
       and(
         eq(cashbookEntries.mapleId, owner.id),
         changedAfter(cashbookEntries.changeSeq, cashbookEntries.deletedAt, after),
+        cashbookDateInScope(cashbookEntries.date, scope, after),
       ),
     )
 
-export const countCashbookEntries: MapleIdCounter = (tx, owner, after) =>
-  countRows(tx, changedCashbookEntries(tx, owner, after))
+export const countCashbookEntries: MapleIdCounter = (tx, owner, after, scope) =>
+  countRows(tx, changedCashbookEntries(tx, owner, after, scope))
 
 /**
  * 가계부 기록을 딸린 줄과 함께 읽는다. 받는 캐릭터 · 조각을 가져온 캐릭터는 ocid 해시로 싣는다. 받는 캐릭터의 메이플 ID 를 싣지
  * 않는 것 말고는 올리기의 몸과 같은 꼴이다. 기기는 받는 캐릭터를 ocid 로만 둔다.
  */
-export const readCashbookEntries: MapleIdReader = async (tx, owner, after, limit) => {
-  const entries = await changedCashbookEntries(tx, owner, after)
+export const readCashbookEntries: MapleIdReader = async (tx, owner, after, limit, scope) => {
+  const entries = await changedCashbookEntries(tx, owner, after, scope)
     .orderBy(asc(cashbookEntries.changeSeq))
     .limit(limit)
   if (entries.length === 0) return []

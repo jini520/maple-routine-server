@@ -17,6 +17,7 @@ import { MapleIdNotOwned } from '../../users/maple-id-ownership'
 import { characterIdFor, ownedCharacterIds } from '../../users/characters'
 import type { Tx } from '../../users/nexon-account-store'
 import type { RecordOwner } from '../../users/owner-locks'
+import { type PullScope, periodInScope } from '../pull-scope'
 import { characterRowOwners, characterWire, omit } from '../row-owners'
 import {
   type BossDropRow,
@@ -534,7 +535,23 @@ export const bossSplitSettingsTable = defineTable<BossSplitSettingRow, DeleteByI
   },
 })
 
-const changedBossProfitEntries = (tx: Tx, owner: MapleIdOwner, after: number) =>
+/** 수익 건이 범위에 드는 조건. 드롭을 다 받는 기기에는 지운 드롭까지 드롭이 있던 수익 건을 싣는다. */
+const entryInScope = (scope: PullScope | undefined): SQL | undefined => {
+  if (scope === undefined) return undefined
+  const byPeriod = periodInScope(bossProfitEntries.periodCode, scope)
+  if (!scope.whole.includes('drops')) return byPeriod
+  return or(
+    byPeriod,
+    sql`EXISTS (SELECT 1 FROM boss_drops AS any_drop WHERE any_drop.profit_entry_id = ${bossProfitEntries.id})`,
+  )
+}
+
+const changedBossProfitEntries = (
+  tx: Tx,
+  owner: MapleIdOwner,
+  after: number,
+  scope: PullScope | undefined,
+) =>
   tx
     .select({ row: getTableColumns(bossProfitEntries), ocid: characters.ocid })
     .from(bossProfitEntries)
@@ -543,15 +560,16 @@ const changedBossProfitEntries = (tx: Tx, owner: MapleIdOwner, after: number) =>
       and(
         eq(characters.mapleId, owner.id),
         changedAfter(bossProfitEntries.changeSeq, bossProfitEntries.deletedAt, after),
+        entryInScope(scope),
       ),
     )
 
-export const countBossProfitEntries: MapleIdCounter = (tx, owner, after) =>
-  countRows(tx, changedBossProfitEntries(tx, owner, after))
+export const countBossProfitEntries: MapleIdCounter = (tx, owner, after, scope) =>
+  countRows(tx, changedBossProfitEntries(tx, owner, after, scope))
 
 /** 수익 건 · 분배 설정을 그 메이플 ID 의 캐릭터에서 읽는다. 수익 건의 보스 줄 id 는 기기에 없어 싣지 않는다. */
-export const readBossProfitEntries: MapleIdReader = async (tx, owner, after, limit) => {
-  const rows = await changedBossProfitEntries(tx, owner, after)
+export const readBossProfitEntries: MapleIdReader = async (tx, owner, after, limit, scope) => {
+  const rows = await changedBossProfitEntries(tx, owner, after, scope)
     .orderBy(asc(bossProfitEntries.changeSeq))
     .limit(limit)
   return rows.map(({ row, ocid }): PulledRow => ({
@@ -587,7 +605,12 @@ export const readBossSplitSettings: MapleIdReader = async (tx, owner, after, lim
   }))
 }
 
-const changedBossDrops = (tx: Tx, owner: MapleIdOwner, after: number) =>
+const changedBossDrops = (
+  tx: Tx,
+  owner: MapleIdOwner,
+  after: number,
+  scope: PullScope | undefined,
+) =>
   tx
     .select({ row: getTableColumns(bossDrops) })
     .from(bossDrops)
@@ -597,15 +620,18 @@ const changedBossDrops = (tx: Tx, owner: MapleIdOwner, after: number) =>
       and(
         eq(characters.mapleId, owner.id),
         changedAfter(bossDrops.changeSeq, bossDrops.deletedAt, after),
+        scope === undefined || scope.whole.includes('drops')
+          ? undefined
+          : periodInScope(bossProfitEntries.periodCode, scope),
       ),
     )
 
-export const countBossDrops: MapleIdCounter = (tx, owner, after) =>
-  countRows(tx, changedBossDrops(tx, owner, after))
+export const countBossDrops: MapleIdCounter = (tx, owner, after, scope) =>
+  countRows(tx, changedBossDrops(tx, owner, after, scope))
 
 /** 드롭을 그 메이플 ID 의 캐릭터의 수익 건에서 읽는다. 주인은 수익 건이 말해 싣지 않는다. */
-export const readBossDrops: MapleIdReader = async (tx, owner, after, limit) => {
-  const rows = await changedBossDrops(tx, owner, after)
+export const readBossDrops: MapleIdReader = async (tx, owner, after, limit, scope) => {
+  const rows = await changedBossDrops(tx, owner, after, scope)
     .orderBy(asc(bossDrops.changeSeq))
     .limit(limit)
   return rows.map(({ row }): PulledRow => ({ table: 'bossDrops', changeSeq: row.changeSeq, row }))

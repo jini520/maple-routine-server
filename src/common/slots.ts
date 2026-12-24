@@ -4,16 +4,17 @@
  */
 export class Slots {
   private count = 0
-  /**
-   * 자리를 기다리는 요청. 나중에 온 요청이 먼저 받는다. 앱의 시간 제한까지 남은 시간이 가장 길어서다. 먼저 온 요청부터 넘기면 몰린 때
-   * 오래 기다린 요청이 처리 중에 앱의 시간 제한에 끊겨, 서버가 끊긴 요청의 일을 하느라 다른 요청까지 늦어진다.
-   */
+  /** 자리를 기다리는 요청. 먼저 온 요청이 먼저 받는다 */
   private readonly waiters: Array<(release: () => void) => void> = []
 
   constructor(private readonly max: number) {}
 
   get active(): number {
     return this.count
+  }
+
+  get waiting(): number {
+    return this.waiters.length
   }
 
   /** 자리가 있으면 돌려주는 함수를 준다. 두 번 불러도 한 번만 센다. 없으면 null 이다. */
@@ -50,7 +51,7 @@ export class Slots {
     return () => {
       if (released) return
       released = true
-      const next = this.waiters.pop()
+      const next = this.waiters.shift()
       if (next === undefined) this.count -= 1
       else next(this.releaser())
     }

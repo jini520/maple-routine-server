@@ -28,5 +28,6 @@ import { SyncSummaryRepository } from './summary.repository'
     DeletedRowsRepository,
     DeletedRowsPurgeJob,
   ],
+  exports: [SyncRunSlots],
 })
 export class SyncModule {}

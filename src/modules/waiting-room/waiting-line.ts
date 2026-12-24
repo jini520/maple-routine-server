@@ -57,12 +57,12 @@ export class WaitingLine {
   private admittedSinceReport = 0
 
   /**
-   * @param isDbBusy DB 연결을 기다리는 요청이 있는가. 그동안은 들일 수 있는 수를 더하지 않는다
+   * @param isBusy 서버가 바쁜가. 그동안은 들일 수 있는 수를 더하지 않는다
    * @param newTicket 번호를 짓는 함수. 테스트가 읽기 쉬운 번호를 넣는다
    */
   constructor(
     private readonly options: WaitingLineOptions,
-    private readonly isDbBusy: () => boolean,
+    private readonly isBusy: () => boolean,
     private readonly newTicket: () => string = randomTicket,
   ) {
     this.tokens = options.burst
@@ -122,7 +122,7 @@ export class WaitingLine {
 
   /** 들일 수 있는 수를 채우고, 떠난 번호를 빼고, 앞 번호부터 들인다 */
   private advance(now: number): void {
-    if (this.refilledAt !== null && !this.isDbBusy()) {
+    if (this.refilledAt !== null && !this.isBusy()) {
       const elapsed = Math.max(0, now - this.refilledAt) / 1000
       this.tokens = Math.min(this.options.burst, this.tokens + elapsed * this.options.admitPerSecond)
     }

@@ -44,8 +44,8 @@ describe('WaitingLine', () => {
     expect(secondLater).toEqual({ open: true })
   })
 
-  // 정한 속도가 그 몰림에 너무 빨라도 DB 가 바쁜 동안은 더 들이지 않는다.
-  it('DB 연결을 기다리는 요청이 있는 동안은 들일 수 있는 수를 더하지 않는다', () => {
+  // 정한 속도가 그 몰림에 너무 빨라도 서버가 바쁜 동안은 더 들이지 않는다.
+  it('서버가 바쁜 동안은 들일 수 있는 수를 더하지 않는다', () => {
     let busy = true
     const line = lineOf({ burst: 1 }, () => busy)
     line.ask(null, 0)

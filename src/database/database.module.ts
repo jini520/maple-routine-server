@@ -32,7 +32,8 @@ export const DB = Symbol('DB')
       useFactory: (pool: Pool): Db => drizzle(pool, { schema }),
     },
   ],
-  exports: [DB],
+  // 대기실이 서버가 바쁜지 볼 때 연결을 기다리는 요청 수를 풀에서 읽는다.
+  exports: [DB, Pool],
 })
 export class DatabaseModule implements OnModuleDestroy {
   constructor(private readonly pool: Pool) {}

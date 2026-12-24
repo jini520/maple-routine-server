@@ -28,6 +28,7 @@ import { SymbolCostsModule } from './modules/symbol-costs/symbol-costs.module'
 import { SyncModule } from './modules/sync/sync.module'
 import { UsageEventsModule } from './modules/usage-events/usage-events.module'
 import { UsersModule } from './modules/users/users.module'
+import { WaitingRoomModule } from './modules/waiting-room/waiting-room.module'
 import { WorldsModule } from './modules/worlds/worlds.module'
 
 /** 루트. 설정 · 로그 · 일정 · DB · 외부 클라이언트를 먼저 세우고 기능 모듈을 올린다. 모듈 수는 적지 않는다. 늘 때마다 낡는다. */
@@ -56,6 +57,7 @@ import { WorldsModule } from './modules/worlds/worlds.module'
     ManualCompletionModule,
     DropPricesModule,
     SyncModule,
+    WaitingRoomModule,
     EnhancementAnomaliesModule,
     UsageEventsModule,
     UsersModule,

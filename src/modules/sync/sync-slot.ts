@@ -15,15 +15,18 @@ const RETRY_AFTER_MAX_S = 10
 export type SlotRequest = IdentityRequest & { releaseSlot?: () => void }
 
 /**
- * 몫을 먼저 잡고 신원을 찾는다. 상한에 걸린 요청이 세션 조회로라도 DB 연결을 잡으면 몰릴 때 다른 경로까지 막힌다. 몫이 없으면
- * 503 과 `Retry-After` 로 답한다. 신원에서 거절하면 몫을 곧바로 돌려준다.
+ * 몫을 먼저 잡고 신원을 찾는다. 상한에 걸린 요청이 세션 조회로라도 DB 연결을 잡으면 몰릴 때 다른 경로까지 막힌다. 몫을 `waitMs`
+ * 동안 기다리고 그래도 없으면 503 과 `Retry-After` 로 답한다. 신원에서 거절하면 몫을 곧바로 돌려준다.
+ *
+ * @param waitMs 몫을 기다리는 밀리초. 0 이면 바로 503 이다
  */
 export async function takeSyncSlot(
   slots: Slots,
   identity: IdentityGuard,
   context: ExecutionContext,
+  waitMs: number,
 ): Promise<true> {
-  const release = slots.tryAcquire()
+  const release = await slots.acquire(waitMs)
   if (release === null) {
     const retryAfter = RETRY_AFTER_MIN_S + Math.floor(Math.random() * (RETRY_AFTER_MAX_S - RETRY_AFTER_MIN_S + 1))
     context

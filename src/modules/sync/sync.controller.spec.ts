@@ -15,6 +15,8 @@ import { SyncRunSlots } from './sync-run-slots'
 import { SyncRunsGuard } from './sync-runs.guard'
 
 const IDENTITY = { userId: 'u1', source: 'login', nexonAccountId: 'a1' }
+/** 자리가 찬 올리기 · 받기가 거절 전에 기다리는 시간. 테스트가 기다림 안에 자리를 돌려줄 만큼은 길다 */
+const WAIT_MS = 300
 
 describe('SyncController', () => {
   let app: NestFastifyApplication
@@ -36,7 +38,7 @@ describe('SyncController', () => {
         IdentityGuard,
         SyncRunsGuard,
         SyncRunSlots,
-        { provide: ConfigService, useValue: { get: () => 1 } },
+        { provide: ConfigService, useValue: { get: (key: string) => (key === 'SYNC_PUSH_PULL_WAIT_MS' ? WAIT_MS : 1) } },
         { provide: SessionsRepository, useValue: sessions },
         { provide: UsersRepository, useValue: users },
         { provide: SyncPullRepository, useValue: pulls },
@@ -158,7 +160,7 @@ describe('SyncController', () => {
 
   // 대기실을 모르는 옛 앱은 켜자마자 올리고 받는다. 상한에 걸린 요청이 세션 조회로라도 DB 연결을 잡으면 몰릴 때 다른 경로까지
   // 막힌다. 무작위로 흩어야 함께 밀린 기기가 함께 다시 몰리지 않는다. 몫을 돌려주지 않으면 서버를 다시 켤 때까지 두 경로가 막힌다.
-  it('올리기와 받기는 합쳐 상한이 차면 신원을 찾지 않고 503 과 2~10초의 Retry-After 로 답하고, 끝난 요청 · 401 · 400 의 몫은 다시 쓴다', async () => {
+  it('올리기와 받기는 합쳐 상한이 차고 기다리는 동안 몫이 나지 않으면 신원을 찾지 않고 503 과 2~10초의 Retry-After 로 답하고, 끝난 요청 · 401 · 400 의 몫은 다시 쓴다', async () => {
     let finish: () => void = () => undefined
     let started: () => void = () => undefined
     const running = new Promise<void>((resolve) => (started = resolve))
@@ -191,5 +193,29 @@ describe('SyncController', () => {
     expect([firstDone, unauthorized, invalid, after].map((res) => res.statusCode)).toEqual([
       200, 401, 400, 200,
     ])
+  })
+
+  // 한 요청이 1초 안팎에 끝나 몫이 곧 난다. 대기실로 들인 새 앱도 받기가 겹치면 상한에 닿고, 바로 거절하면 처음 동기화 중인
+  // 기기에 실패 화면이 뜬다.
+  it('올리기와 받기는 상한이 차도 기다리는 동안 몫이 나면 503 없이 돈다', async () => {
+    let finish: () => void = () => undefined
+    let started: () => void = () => undefined
+    const running = new Promise<void>((resolve) => (started = resolve))
+    pulls.pull.mockImplementationOnce(async () => {
+      started()
+      await new Promise<void>((resolve) => (finish = resolve))
+      return { records: {} }
+    })
+    const first = app.inject({
+      method: 'POST',
+      url: '/v1/sync/pull',
+      headers: bearer,
+      payload: { cursors: { nexonAccount: null, mapleIds: {} } },
+    })
+    await running
+    const queued = app.inject({ method: 'POST', url: '/v1/sync/push', headers: bearer, payload: { records: [{}] } })
+    setTimeout(() => finish(), WAIT_MS / 3)
+
+    expect([(await first).statusCode, (await queued).statusCode]).toEqual([200, 200])
   })
 })

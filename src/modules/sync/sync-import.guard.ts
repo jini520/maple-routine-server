@@ -13,6 +13,7 @@ export class SyncImportGuard implements CanActivate {
   ) {}
 
   canActivate(context: ExecutionContext): Promise<boolean> {
-    return takeSyncSlot(this.slots, this.identity, context)
+    // 한 요청이 몇 초씩 걸려 잠깐 기다려도 몫이 나지 않는다. 앱이 `Retry-After` 를 세며 기다린다.
+    return takeSyncSlot(this.slots, this.identity, context, 0)
   }
 }

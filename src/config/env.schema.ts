@@ -90,11 +90,16 @@ export const envSchema = z.object({
    * 올리기(`POST /v1/sync/push`)와 받기(`POST /v1/sync/pull`)를 합쳐 동시에 도는 요청 수. 대기실을 모르는 옛 앱이 켜자마자 몰려도
    * 풀을 다 잡지 않게 한다. 처음 올리기의 상한과 합쳐 DB 연결 풀보다 작아야 한다(`validateEnv`).
    */
-  SYNC_PUSH_PULL_MAX_RUNS: z.coerce.number().int().positive().default(5),
+  SYNC_PUSH_PULL_MAX_RUNS: z.coerce.number().int().positive().default(7),
+  /**
+   * 올리기 · 받기가 상한에 걸렸을 때 503 을 주기 전에 몫을 기다리는 밀리초. 한 요청이 1초 안팎에 끝나 대부분 이 안에 몫이 난다.
+   * 기다린 시간과 처리 시간을 합쳐 앱의 시간 제한(10초) 안에 끝나야 한다.
+   */
+  SYNC_PUSH_PULL_WAIT_MS: z.coerce.number().int().min(0).default(5_000),
   /** 대기실이 초마다 들일 수 있는 기기 수. 들인 기기가 켜자마자 보내는 요청이 시간 제한 안에 끝나는 속도다 */
   WAITING_ROOM_ADMIT_PER_S: z.coerce.number().positive().default(3),
   /** 대기실이 한 번에 들일 수 있는 기기 수의 상한. 평소의 짧은 몰림은 대기열 없이 받는다 */
-  WAITING_ROOM_BURST: z.coerce.number().int().positive().default(20),
+  WAITING_ROOM_BURST: z.coerce.number().int().positive().default(10),
   /** 기다리는 기기가 다음에 물을 초. 이 세 배 동안 묻지 않은 번호는 대기열에서 뺀다 */
   WAITING_ROOM_POLL_S: z.coerce.number().int().positive().default(3),
   /** 대기열에서 뺀 번호를 기억하는 초. 그 안에 돌아오면 원래 차례로 돌아간다 */

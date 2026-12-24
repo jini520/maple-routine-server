@@ -8,6 +8,7 @@ import { ownedMapleIds } from '../users/maple-id-ownership'
 import type { Tx } from '../users/nexon-account-store'
 import { lockOwners } from '../users/owner-locks'
 import { DeletedRowsRepository } from './deleted-rows.repository'
+import { type PullScope, readsTable } from './pull-scope'
 import { characterWire, mapleIdWire, omit } from './row-owners'
 import { type PullBody, SYNC_TABLE_NAMES, type SyncTableName } from './sync.dto'
 import { type MapleIdOwner, mapleIdOwner, type PulledRow } from './sync-table'
@@ -47,7 +48,7 @@ async function currentChangeSeq(tx: Tx): Promise<number> {
 }
 
 /** 이 신원이 쓸 수 있는 메이플 ID 줄. 해시 차례로 읽어 응답이 늘 같은 차례다. */
-function ownedMapleIdRows(tx: Tx, nexonAccountId: string): Promise<MapleIdOwner[]> {
+export function ownedMapleIdRows(tx: Db | Tx, nexonAccountId: string): Promise<MapleIdOwner[]> {
   return tx
     .select({ id: mapleIds.id, hash: mapleIds.hash })
     .from(mapleIds)
@@ -59,12 +60,16 @@ function ownedMapleIdRows(tx: Tx, nexonAccountId: string): Promise<MapleIdOwner[
  * 이 쪽에 실은 줄이 가리키는데 싣지 않은 줄을 더한다. 드롭의 수익 건과 가계부 품목의 인벤토리 줄이다. 가리키는 줄이 나중에
  * 고쳐져 번호가 이 쪽 뒤에 있으면, 기기는 가리키는 줄 없이 받은 줄을 넣지 못한다. 더한 줄은 그 번호의 쪽에서 한 번 더 온다.
  * 지운 줄을 가리키는 살아 있는 줄은 없어 살아 있는 줄만 본다.
+ *
+ * 범위를 나눠 받는 기기는 가리키는 줄의 번호가 앞에 있어도 그 줄이 없을 수 있다. 범위 밖이라 받지 않았기 때문이다. 그래서 번호와
+ * 상관없이 싣는다.
  */
 async function attachReferenced(
   tx: Tx,
   owner: MapleIdOwner,
   after: number,
   rows: PulledRow[],
+  scope: PullScope | undefined,
 ): Promise<PulledRow[]> {
   const delivered = (table: SyncTableName) =>
     new Set(rows.filter((row) => row.table === table).map((row) => row.row.id as string))
@@ -98,7 +103,7 @@ async function attachReferenced(
         and(
           inArray(bossProfitEntries.id, entryIds),
           eq(characters.mapleId, owner.id),
-          gt(bossProfitEntries.changeSeq, after),
+          scope === undefined ? gt(bossProfitEntries.changeSeq, after) : undefined,
         ),
       )
     for (const { row, ocid } of found) {
@@ -117,7 +122,7 @@ async function attachReferenced(
         and(
           inArray(inventoryItems.id, inventoryIds),
           eq(inventoryItems.mapleId, owner.id),
-          gt(inventoryItems.changeSeq, after),
+          scope === undefined ? gt(inventoryItems.changeSeq, after) : undefined,
         ),
       )
     for (const row of found) {
@@ -142,11 +147,15 @@ async function countRemaining(
   const counts = new Map<SyncTableName, number>()
   const add = (table: SyncTableName, n: number) => counts.set(table, (counts.get(table) ?? 0) + n)
   for (const reader of NEXON_ACCOUNT_READERS) {
+    if (!readsTable(reader.table, body.scope, accountAfter)) continue
     add(reader.table, await reader.count(tx, nexonAccountId, accountAfter))
   }
   for (const owner of owned) {
     const after = body.cursors.mapleIds[owner.hash] ?? 0
-    for (const reader of MAPLE_ID_READERS) add(reader.table, await reader.count(tx, owner, after))
+    for (const reader of MAPLE_ID_READERS) {
+      if (!readsTable(reader.table, body.scope, after)) continue
+      add(reader.table, await reader.count(tx, owner, after, body.scope))
+    }
   }
   const remaining: NonNullable<PullResponse['remaining']> = {}
   for (const table of SYNC_TABLE_NAMES) {
@@ -162,6 +171,8 @@ async function countRemaining(
  *
  * 주인들의 잠금을 함께 쥐고 읽는다. 도는 쓰기가 끝난 뒤에 읽고 읽는 동안 새 쓰기를 세우므로, 다 읽은 주인에게 순번의 지금
  * 값을 돌려줄 수 있다. 바뀐 것이 없는 주인도 번호가 올라 지운 번호보다 뒤에 선다.
+ *
+ * 범위(`scope`)를 주면 그 밖의 줄을 빼고 번호는 똑같이 올린다. 기기가 받아서 버리면 받는 양이 줄지 않는다.
  */
 @Injectable()
 export class SyncPullRepository {
@@ -207,6 +218,7 @@ export class SyncPullRepository {
       const accountNext = await take(accountAfter, async (limit) => {
         const rows: PulledRow[] = []
         for (const reader of NEXON_ACCOUNT_READERS) {
+          if (!readsTable(reader.table, body.scope, accountAfter)) continue
           rows.push(...(await reader.read(tx, identity.nexonAccountId, accountAfter, limit)))
         }
         return rows
@@ -219,11 +231,12 @@ export class SyncPullRepository {
         mapleIdCursors[owner.hash] = await take(after, async (limit) => {
           const rows: PulledRow[] = []
           for (const reader of MAPLE_ID_READERS) {
-            rows.push(...(await reader.read(tx, owner, after, limit)))
+            if (!readsTable(reader.table, body.scope, after)) continue
+            rows.push(...(await reader.read(tx, owner, after, limit, body.scope)))
           }
           return rows
         })
-        pulled.push(...(await attachReferenced(tx, owner, after, pulled.slice(start))))
+        pulled.push(...(await attachReferenced(tx, owner, after, pulled.slice(start), body.scope)))
       }
 
       const records: PullResponse['records'] = {}

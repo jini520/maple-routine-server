@@ -13,6 +13,7 @@ import { PUSH_RECORD_LIMIT } from './sync.dto'
 import { SyncController } from './sync.controller'
 import { SyncRunSlots } from './sync-run-slots'
 import { SyncRunsGuard } from './sync-runs.guard'
+import { SyncSummaryRepository } from './summary.repository'
 
 const IDENTITY = { userId: 'u1', source: 'login', nexonAccountId: 'a1' }
 /** 자리가 찬 올리기 · 받기가 거절 전에 기다리는 시간. 테스트가 기다림 안에 자리를 돌려줄 만큼은 길다 */
@@ -29,6 +30,7 @@ describe('SyncController', () => {
   const pulls = { pull: jest.fn() }
   const pushes = { push: jest.fn() }
   const clears = { clear: jest.fn() }
+  const summaries = { summary: jest.fn() }
   const bearer = { authorization: 'Bearer S' }
 
   beforeAll(async () => {
@@ -44,6 +46,7 @@ describe('SyncController', () => {
         { provide: SyncPullRepository, useValue: pulls },
         { provide: SyncPushRepository, useValue: pushes },
         { provide: SyncClearRepository, useValue: clears },
+        { provide: SyncSummaryRepository, useValue: summaries },
       ],
     }).compile()
     app = moduleRef.createNestApplication<NestFastifyApplication>(new FastifyAdapter())
@@ -217,5 +220,15 @@ describe('SyncController', () => {
     setTimeout(() => finish(), WAIT_MS / 3)
 
     expect([(await first).statusCode, (await queued).statusCode]).toEqual([200, 200])
+  })
+
+  it('요약은 신원의 기록만 답하고, 신원이 없으면 401 이다', async () => {
+    summaries.summary.mockResolvedValue({ periods: {} })
+
+    const ok = await app.inject({ method: 'GET', url: '/v1/sync/summary', headers: bearer })
+    const anonymous = await app.inject({ method: 'GET', url: '/v1/sync/summary' })
+
+    expect([ok.statusCode, anonymous.statusCode]).toEqual([200, 401])
+    expect(summaries.summary.mock.calls).toEqual([[IDENTITY]])
   })
 })

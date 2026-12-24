@@ -1,5 +1,6 @@
 import { z } from 'zod'
 
+import { weekCodeOf } from '../../common/period-code'
 import { uuidLike } from '../../common/uuid-like'
 import {
   appointmentScheduleTypeEnum,
@@ -481,6 +482,24 @@ export type ImportBody = z.infer<typeof importBody>
 
 const changeSeq = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER)
 
+/** 주의 목요일. 주간 초기화가 목요일이라 다른 요일은 앱이 잘못 센 것이다. */
+const week = day.refine((value) => weekCodeOf(value) !== null, { message: '목요일이 아니다' })
+
+/**
+ * 받을 범위. 새로 로그인한 기기는 이번 주의 기록만 받고, 지난 기록은 그 페이지를 열 때 받는다. 평소의 받기는 기기가 받은 범위를
+ * 싣고, 페이지를 열 때의 받기(채우기)는 새로 받을 주와 묶음만 싣는다.
+ */
+const pullScope = z.object({
+  /** 나누지 않는 표(설정 · 추적 캐릭터 · 분배 설정 등)를 싣는다. 채우기는 이미 받아 싣지 않는다. */
+  base: z.boolean(),
+  /** 이 주부터는 앞으로 오는 주까지 싣는다. */
+  from: week.nullable(),
+  /** 더 싣는 주. 10년 치면 넉넉하다. */
+  weeks: z.array(week).max(520),
+  /** 주와 상관없이 전부 싣는 묶음. `cashbook` 은 가계부 기록 · 인벤토리 · 기억한 레벨, `drops` 는 드롭과 그 수익 건이다. */
+  whole: z.array(z.enum(['cashbook', 'drops'])).max(2),
+})
+
 /**
  * 받기 본문. 주인마다 마지막으로 받은 변경 번호다. 사람의 번호는 그 번호를 받을 때의 넥슨 계정 줄 id 와 함께 보낸다. 줄이
  * 합쳐지거나 다른 사람으로 로그인해 신원의 넥슨 계정이 바뀌면 서버가 그 번호를 0 으로 본다.
@@ -492,8 +511,10 @@ export const pullBody = z.object({
       mapleIds: z.record(mapleId, changeSeq).default({}),
     })
     .default({ mapleIds: {} }),
-  /** 응답에 표마다 남은 줄 수를 싣는다. 로그인 뒤 받기가 진행을 보이려고 묻는다. */
+  /** 응답에 표마다 남은 줄 수를 싣는다. 가계부 · 통계를 처음 열 때의 받기가 진행을 보이려고 묻는다. */
   count: z.boolean().optional(),
+  /** 실을 범위. 없으면 전부 싣는다. */
+  scope: pullScope.optional(),
 })
 export type PullBody = z.infer<typeof pullBody>
 

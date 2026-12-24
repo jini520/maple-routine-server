@@ -246,6 +246,38 @@ describeDb('SyncPullRepository 의 받는 범위', () => {
     expect(idsOf(response, 'bossProfitEntries')).toEqual([old.id])
   })
 
+  // 옮긴 뒤에는 그 수익 건을 가리키는 드롭이 없다. 지운 표시를 안 실으면 옛 수익 건이 기기에 남는다.
+  it('드롭이 다른 수익 건으로 옮겨져 지워진 수익 건은 범위 밖이어도 지운 표시를 싣는다', async () => {
+    const before = entry('W202640', {
+      bossDifficultyId: ref.normal,
+      crystalPriceMeso: null,
+      crystalReceivedMeso: null,
+      clearRecordedBy: null,
+      splitType: null,
+      partySize: null,
+      splitFeeFollowsMvpGrade: true,
+    })
+    const moved = drop(before.id)
+    await push(upsert('bossProfitEntries', before), upsert('bossDrops', moved))
+    const first = await pull({ scope: scopeOf({ whole: ['drops'] }) })
+    expect(idsOf(first, 'bossProfitEntries')).toEqual([before.id])
+    const cleared = entry('W202640', { clearRecordedBy: 'manual' })
+    await push(upsert('bossProfitEntries', cleared))
+
+    const response = await pull({ cursors: first.cursors, scope: scopeOf({ whole: ['drops'] }) })
+
+    const deletedOf = (response.records.bossProfitEntries ?? []).map((row) => [
+      row.id,
+      row.deletedAt !== null,
+    ])
+    expect(new Map(deletedOf as [string, boolean][])).toEqual(
+      new Map([
+        [before.id, true],
+        [cleared.id, false],
+      ]),
+    )
+  })
+
   // 다른 기기가 이번 주의 기록을 지난달로 옮겼을 때 범위 밖이라고 빼면 이 기기에는 이번 주의 옛 기록이 남는다.
   it('가계부 묶음은 번호가 있으면 날짜와 상관없이 싣고, 품목이 가리키는 인벤토리 줄은 번호가 앞에 있어도 싣는다', async () => {
     const item = stock()

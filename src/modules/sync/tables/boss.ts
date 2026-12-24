@@ -1,4 +1,16 @@
-import { and, asc, between, eq, getTableColumns, isNull, ne, or, type SQL, sql } from 'drizzle-orm'
+import {
+  and,
+  asc,
+  between,
+  eq,
+  getTableColumns,
+  isNotNull,
+  isNull,
+  ne,
+  or,
+  type SQL,
+  sql,
+} from 'drizzle-orm'
 
 import {
   bossDifficulties,
@@ -535,14 +547,18 @@ export const bossSplitSettingsTable = defineTable<BossSplitSettingRow, DeleteByI
   },
 })
 
-/** 수익 건이 범위에 드는 조건. 드롭을 다 받는 기기에는 지운 드롭까지 드롭이 있던 수익 건을 싣는다. */
-const entryInScope = (scope: PullScope | undefined): SQL | undefined => {
+/**
+ * 수익 건이 범위에 드는 조건. 드롭을 다 받는 기기에는 지운 드롭까지 드롭이 있던 수익 건을 싣는다. 번호 뒤에 지운 수익 건은 범위와
+ * 상관없이 싣는다. 드롭이 다른 수익 건으로 옮겨지면 옛 수익 건을 가리키는 드롭이 없어, 빼면 기기에 옛 수익 건이 남는다.
+ */
+const entryInScope = (scope: PullScope | undefined, after: number): SQL | undefined => {
   if (scope === undefined) return undefined
   const byPeriod = periodInScope(bossProfitEntries.periodCode, scope)
   if (!scope.whole.includes('drops')) return byPeriod
   return or(
     byPeriod,
     sql`EXISTS (SELECT 1 FROM boss_drops AS any_drop WHERE any_drop.profit_entry_id = ${bossProfitEntries.id})`,
+    after > 0 ? isNotNull(bossProfitEntries.deletedAt) : undefined,
   )
 }
 
@@ -560,7 +576,7 @@ const changedBossProfitEntries = (
       and(
         eq(characters.mapleId, owner.id),
         changedAfter(bossProfitEntries.changeSeq, bossProfitEntries.deletedAt, after),
-        entryInScope(scope),
+        entryInScope(scope, after),
       ),
     )
 

@@ -48,7 +48,7 @@ async function currentChangeSeq(tx: Tx): Promise<number> {
 }
 
 /** 이 신원이 쓸 수 있는 메이플 ID 줄. 해시 차례로 읽어 응답이 늘 같은 차례다. */
-function ownedMapleIdRows(tx: Tx, nexonAccountId: string): Promise<MapleIdOwner[]> {
+export function ownedMapleIdRows(tx: Db | Tx, nexonAccountId: string): Promise<MapleIdOwner[]> {
   return tx
     .select({ id: mapleIds.id, hash: mapleIds.hash })
     .from(mapleIds)

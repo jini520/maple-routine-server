@@ -1,3 +1,4 @@
+import { ConfigService } from '@nestjs/config'
 import { FastifyAdapter, type NestFastifyApplication } from '@nestjs/platform-fastify'
 import { Test } from '@nestjs/testing'
 
@@ -10,6 +11,8 @@ import { SyncPullRepository } from './pull.repository'
 import { SyncPushRepository } from './push.repository'
 import { PUSH_RECORD_LIMIT } from './sync.dto'
 import { SyncController } from './sync.controller'
+import { SyncRunSlots } from './sync-run-slots'
+import { SyncRunsGuard } from './sync-runs.guard'
 
 const IDENTITY = { userId: 'u1', source: 'login', nexonAccountId: 'a1' }
 
@@ -31,6 +34,9 @@ describe('SyncController', () => {
       controllers: [SyncController],
       providers: [
         IdentityGuard,
+        SyncRunsGuard,
+        SyncRunSlots,
+        { provide: ConfigService, useValue: { get: () => 1 } },
         { provide: SessionsRepository, useValue: sessions },
         { provide: UsersRepository, useValue: users },
         { provide: SyncPullRepository, useValue: pulls },
@@ -148,5 +154,42 @@ describe('SyncController', () => {
 
     expect([ok.statusCode, cache.statusCode]).toEqual([204, 400])
     expect(clears.clear).toHaveBeenCalledWith(IDENTITY, ['boss', 'manual'])
+  })
+
+  // 대기실을 모르는 옛 앱은 켜자마자 올리고 받는다. 상한에 걸린 요청이 세션 조회로라도 DB 연결을 잡으면 몰릴 때 다른 경로까지
+  // 막힌다. 무작위로 흩어야 함께 밀린 기기가 함께 다시 몰리지 않는다. 몫을 돌려주지 않으면 서버를 다시 켤 때까지 두 경로가 막힌다.
+  it('올리기와 받기는 합쳐 상한이 차면 신원을 찾지 않고 503 과 2~10초의 Retry-After 로 답하고, 끝난 요청 · 401 · 400 의 몫은 다시 쓴다', async () => {
+    let finish: () => void = () => undefined
+    let started: () => void = () => undefined
+    const running = new Promise<void>((resolve) => (started = resolve))
+    pulls.pull.mockImplementationOnce(async () => {
+      started()
+      await new Promise<void>((resolve) => (finish = resolve))
+      return { records: {} }
+    })
+    const send = (path: string, payload: unknown, headers: Record<string, string> = bearer) =>
+      app.inject({ method: 'POST', url: `/v1/sync/${path}`, headers, payload: payload as object })
+    const first = send('pull', { cursors: { nexonAccount: null, mapleIds: {} } })
+    await running
+    const random = jest.spyOn(Math, 'random')
+
+    random.mockReturnValue(0)
+    const push = await send('push', { records: [{}] })
+    random.mockReturnValue(0.9999)
+    const pull = await send('pull', { cursors: { nexonAccount: null, mapleIds: {} } })
+    const lookupsWhileFull = sessions.findByHash.mock.calls.length
+    random.mockRestore()
+    finish()
+    const firstDone = await first
+    const unauthorized = await send('push', { records: [{}] }, {})
+    const invalid = await send('push', { records: [] })
+    const after = await send('push', { records: [{}] })
+
+    expect([push.statusCode, pull.statusCode]).toEqual([503, 503])
+    expect([push.headers['retry-after'], pull.headers['retry-after']]).toEqual(['2', '10'])
+    expect(lookupsWhileFull).toBe(1)
+    expect([firstDone, unauthorized, invalid, after].map((res) => res.statusCode)).toEqual([
+      200, 401, 400, 200,
+    ])
   })
 })

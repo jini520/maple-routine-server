@@ -10,6 +10,7 @@ import { SyncPullRepository } from './pull.repository'
 import { SyncPushRepository } from './push.repository'
 import { SyncController } from './sync.controller'
 import { SyncImportController } from './sync-import.controller'
+import { SyncRunSlots } from './sync-run-slots'
 
 /** 기기 간 기록 동기화의 받기 · 올리기 · 처음 올리기 · 데이터 삭제와 오래된 삭제 표식 지우기. 신원은 identity 의 가드가 가린다. */
 @Module({
@@ -20,6 +21,7 @@ import { SyncImportController } from './sync-import.controller'
     SyncPushRepository,
     SyncImportRepository,
     SyncImportSlots,
+    SyncRunSlots,
     SyncClearRepository,
     DeletedRowsRepository,
     DeletedRowsPurgeJob,

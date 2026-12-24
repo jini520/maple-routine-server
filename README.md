@@ -99,7 +99,9 @@ sudo -u postgres psql maple_routine
   박스에서는 빌드하지 않는다.
 - **env 의 값**(`/etc/maple-routine-server/env`). 1.1.0 전환 때 옛 운영 `.env` 의 값에 `HOST=127.0.0.1` · `ASSETS_DIR` · `OTA_DIR` ·
   `WEB_ORIGINS` 를 더하고, `PUBLIC_BASE_URL` 을 api 주소로, `FCM_KEY` 를 `/etc` 의 키로 바꿨다. `DATABASE_POOL_MAX` 는 기본 10 이고
-  처음 올리기의 동시 상한 `SYNC_IMPORT_MAX_RUNS`(기본 2)보다 커야 서버가 뜬다. 값을 고치면 `sudo systemctl restart maple-routine-server` 다.
+  처음 올리기의 동시 상한 `SYNC_IMPORT_MAX_RUNS`(기본 2)와 받기 · 올리기의 동시 상한 `SYNC_PUSH_PULL_MAX_RUNS`(기본 5)를 더한 수보다 커야
+  서버가 뜬다. 세션 조회와 다른 경로에 연결이 남아야 하기 때문이다. 2026-12-24 운영 env 에는 셋 다 없어 기본값을 쓴다. 값을 고치면
+  `sudo systemctl restart maple-routine-server` 다.
   - **`TOKEN_ENC_KEY_V1` 은 바꾸지 않는다**(앱 저장소 `ADR-099` 결정 43). 서버는 세션마다 넥슨 토큰을 이 키로 봉해 DB 에 두고 넥슨을
     부를 때마다 연다. 키가 바뀌면 모든 세션의 토큰을 열지 못해 넥슨 로그인 사용자 모두가 다시 로그인해야 한다. 1.1.0 전환에서도
     옛 운영 값을 그대로 옮겼다. 2026-11-24 키가 다른 서버에서 운영 DB 사본의 세션으로 재현했다.
@@ -219,6 +221,21 @@ sudo -u postgres psql maple_routine
   - `location /v1/ota/` 블록에는 `gzip off;` 를 넣는다. 매니페스트는 9KB 라 얻을 것이 적고, 잘못되면 모든 사용자가 업데이트를 못 받는다.
   - 프렌즈 스트림 블록은 이미 `gzip off;` 다. 서버가 NDJSON 을 줄여 보낸다.
   - nginx 는 줄이며 ETag 앞에 `W/` 를 붙인다. `game-data` · 시세의 `If-None-Match` 비교는 `W/` 를 떼고 본다. 이 비교를 바꾸면 304 가 사라진다.
+
+- **서버 대기실은 몰림을 앱을 여는 때에 펼친다**(앱 저장소 `ADR-548`). 앱과 웹은 켤 때와 30분 넘게 나갔다 돌아올 때
+  `GET /v1/waiting-room` 으로 묻고, 기다리라는 답이면 쓰던 화면 위에 대기실을 덮고 우리 서버로 가는 요청을 멈춘다. 서버는 초당
+  `WAITING_ROOM_ADMIT_PER_S`(기본 3)대를 들이고, 쌓인 몫으로 한꺼번에 `WAITING_ROOM_BURST`(기본 20)대까지 바로 들인다. 그보다 빨리
+  오면 줄을 세운다. DB 연결을 기다리는 요청이 있는 동안(`pool.waitingCount > 0`)에는 몫을 채우지 않는다.
+  - 기다리는 기기는 `WAITING_ROOM_POLL_S`(기본 3)초마다 다시 묻는다. 그 세 배 동안 묻지 않으면 줄에서 빼고, 번호는
+    `WAITING_ROOM_REMEMBER_S`(기본 1800)초 기억한다. 그 안에 다시 물으면 차례가 지났으면 바로 들이고, 아니면 원래 차례로 넣는다.
+  - 대기열은 서버 메모리에 있다. DB 를 쓰지 않아 몰린 때도 바로 답한다. 재시작하면 비고, 기다리던 기기는 다음 물음에 새로 줄을 선다.
+  - 줄이 있는 동안 10초마다 `대기열` 로그가 한 줄 남는다. `waiting` 은 지금 기다리는 수, `admitted` 는 지난 줄 뒤에 들인 수다.
+    `sudo journalctl -u maple-routine-server --since -30min --no-pager -o cat | grep 대기열` 로 본다.
+  - 대기실을 모르는 옛 앱은 켜자마자 받기 · 올리기를 부른다. 그 둘이 연결 풀을 다 잡지 않게 합친 동시 상한
+    (`SYNC_PUSH_PULL_MAX_RUNS`)을 두고, 넘치면 503 과 `Retry-After`(2~10초)로 답한다. 처음 올리기의 상한과 같은 방식이다.
+  - nginx 의 속도 제한(`notice_api`, IP 마다 초당 10건 · 몰아서 20건)도 이 경로에 걸린다. 걸리면 503 이고 앱은 모름으로 읽어, 기다리던
+    기기는 두 번 잇달아 모르면 연다. 3초마다 묻는 기기가 한 IP 뒤에 30대 넘게 있어야 닿는다. 2026-12-20 ~ 22 에 걸린 요청 321건 가운데
+    274건이 한 IP 였고, 걸린 IP 는 모두 9개였다.
 
 - **점검 잠금은 맥에서 `npm run maintenance` 로 켜고 끈다**(앱 저장소 `ADR-261`). 앱 전체를 점검 화면으로 막는다. 서버의 표를 옮길
   때처럼 앱이 서버에 쓰면 안 되는 작업에만 쓴다. 재시작만 하는 배포에는 켜지 않는다.

@@ -16,7 +16,7 @@ export const USAGE_HTML = layout(
     <section class="card dash-main">
       <div class="tabs" role="tablist" aria-label="지표" id="tabs"></div>
       <div class="body" id="daily"></div>
-      <p class="hint">앱이 묶어 보낸 사용 사건이다. 방문은 앱을 열거나 30분 넘게 비웠다 돌아온 횟수고, 동작 이름은 앱이 보낸 그대로다. 날짜는 한국 시각으로 자르고, 오늘은 지금까지 받은 사건으로 센다.</p>
+      <p class="hint">앱과 웹이 묶어 보낸 사용 사건이다. 방문은 앱을 열거나 30분 넘게 비웠다 돌아온 횟수고, 웹은 이 사이트의 탭을 모두 30분 넘게 가렸다 다시 본 횟수다. 웹의 화면은 앱의 같은 화면 이름으로 센다. 동작 이름은 앱과 웹이 보낸 그대로다. 날짜는 한국 시각으로 자르고, 오늘은 지금까지 받은 사건으로 센다.</p>
     </section>
     <aside class="card dash-rail">
       <header><h2>기간 방문자 구성</h2><p id="comp-note"></p></header>
@@ -43,7 +43,7 @@ ${DASHBOARD_SCRIPT}
     clear(document.getElementById('views')).appendChild(segButtons(VIEWS, state.view, function (v) { state.view = v; setHashKey(v === 'metrics' ? null : v); showView(); }));
     document.querySelectorAll('[data-view]').forEach(function (node) { node.hidden = node.getAttribute('data-view') !== state.view; });
   }
-  var PLATFORM_NAMES = { ios: 'iOS', android: 'Android' };
+  var PLATFORM_NAMES = { ios: 'iOS', android: 'Android', web: '웹' };
   var VERSION_COLORS = ['var(--ramp-5)', 'var(--ramp-4)', 'var(--ramp-3)', 'var(--ramp-2)', 'var(--ramp-gray)'];
   var TOP_SCREENS = 10;
 
@@ -63,6 +63,14 @@ ${DASHBOARD_SCRIPT}
     if (sorted.length <= 5) return sorted;
     var rest = sorted.slice(4).reduce(function (a, p) { return a + p.value; }, 0);
     return sorted.slice(0, 4).concat([{ name: '그 밖 ' + (sorted.length - 4) + '개', value: rest }]);
+  }
+  /** 모바일을 쓴 적이 없는 사람은 버전 칸들 뒤의 웹 칸 하나로 센다. 플랫폼 막대의 웹과 같은 색이다. */
+  function versionSplit(parts) {
+    var web = parts.filter(function (p) { return p.name === 'web'; })[0];
+    var versions = versionParts(parts.filter(function (p) { return p.name !== 'web'; }));
+    var colors = VERSION_COLORS.slice(0, versions.length);
+    if (!web) return { parts: versions, colors: colors };
+    return { parts: versions.concat([{ name: PLATFORM_NAMES.web, value: web.value }]), colors: colors.concat([PARTS[2]]) };
   }
 
   function metricValue(key, day) {
@@ -178,10 +186,11 @@ ${DASHBOARD_SCRIPT}
     renderTabs(d);
     renderDaily(d);
     var visitors = d.composition.platform.reduce(function (a, p) { return a + p.value; }, 0);
-    document.getElementById('comp-note').textContent = num(visitors) + '명. 마지막으로 보낸 사건으로 한 번씩 센다';
+    document.getElementById('comp-note').textContent = num(visitors) + '명. 한 사람을 한 번씩 센다. 앱 버전과 플랫폼은 마지막으로 쓴 모바일의 것이고, 모바일을 쓴 적이 없으면 웹이다';
     var comp = clear(document.getElementById('composition'));
-    comp.appendChild(splitPart('앱 버전', versionParts(d.composition.version), VERSION_COLORS, '명'));
-    comp.appendChild(splitPart('플랫폼', inOrder(d.composition.platform, ['ios', 'android'], PLATFORM_NAMES), PARTS, '명'));
+    var versions = versionSplit(d.composition.version);
+    comp.appendChild(splitPart('앱 버전', versions.parts, versions.colors, '명'));
+    comp.appendChild(splitPart('플랫폼', inOrder(d.composition.platform, ['ios', 'android', 'web'], PLATFORM_NAMES), PARTS, '명'));
     if (!d.screens.some(function (s) { return s.name === state.screen; })) state.screen = d.screens.length ? d.screens[0].name : null;
     renderScreens(d);
     if (state.screen) pickScreen(state.screen);

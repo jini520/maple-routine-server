@@ -1,5 +1,6 @@
 import { z } from 'zod'
 
+import { platformEnum } from '../../database/schema'
 import { BOSS_CYCLES, BOSS_DIFFICULTIES } from '../bosses/bosses.dto'
 import {
   CONTENT_CATEGORIES,
@@ -96,8 +97,7 @@ export type UsageQuery = z.infer<typeof usageQuery>
 /** 사용자 화면. 플랫폼을 고르면 사건으로 세는 값만 그 플랫폼으로 센다. */
 export const usersQuery = z.object({
   days: dashboardDays(USERS_DAYS),
-  // 사용 기록은 아직 iOS · Android 만 온다(usage-events.dto).
-  platform: z.enum(['ios', 'android']).optional(),
+  platform: z.enum(platformEnum.enumValues).optional(),
 })
 export type UsersQuery = z.infer<typeof usersQuery>
 

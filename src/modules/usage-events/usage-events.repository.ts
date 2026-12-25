@@ -135,6 +135,9 @@ export class UsageEventsRepository {
    *
    * 마지막 모바일 사건은 방문자와 그 부계정마다 `(user_id, occurred_at)` 색인으로 하나씩 집는다. 표 전체를 사람마다 줄 세우면 운영
    * DB 의 작업 메모리를 넘어 디스크로 정렬한다.
+   *
+   * 방문자는 `user_id` 로 먼저 줄인 뒤 사람으로 바꾼다. 사람 식으로 바로 distinct 하면 PostgreSQL 이 거른 사건 수를 사람 수로 보아
+   * 비용을 수십 배로 잡고, 운영에서 JIT 컴파일에 2초를 쓴다.
    */
   async composition(
     range: UsageRange,
@@ -143,10 +146,13 @@ export class UsageEventsRepository {
     const platform = filter.platform ? sql`and platform = ${filter.platform}` : sql``
     const result = await this.db.execute<{ dim: string; name: string; value: number }>(sql`
       with visitors as (
-        select distinct ${person} as person
-          from ${usageEvents}
-          left join ${SUB_OWNERS} on ${subOwnerOf(usageEvents.userId)}
-         where user_id is not null and occurred_at >= ${range.since} and occurred_at < ${range.until} ${platform}
+        select distinct ${personOf(sql`u.user_id`)} as person
+          from (
+            select distinct user_id
+              from ${usageEvents}
+             where user_id is not null and occurred_at >= ${range.since} and occurred_at < ${range.until} ${platform}
+          ) u
+          left join ${SUB_OWNERS} on ${subOwnerOf(sql`u.user_id`)}
       ),
       members as (
         select person, person as user_id from visitors

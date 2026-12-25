@@ -10,7 +10,7 @@ import { layout } from './layout'
 export const USERS_HTML = layout(
   '/users',
   '사용자',
-  `<div class="top"><h1>사용자</h1><span id="views"></span><span class="grow"></span><div class="btns" role="group" aria-label="기간" id="presets"></div><select id="platform" class="on-bg" aria-label="플랫폼"><option value="">모든 플랫폼</option><option value="ios">iOS</option><option value="android">Android</option></select><span class="mono dim" id="range"></span></div>
+  `<div class="top"><h1>사용자</h1><span id="views"></span><span class="grow"></span><div class="btns" role="group" aria-label="기간" id="presets"></div><select id="platform" class="on-bg" aria-label="플랫폼"><option value="">모든 플랫폼</option><option value="ios">iOS</option><option value="android">Android</option><option value="web">웹</option></select><span class="mono dim" id="range"></span></div>
 <div id="message" class="msg" role="status" hidden></div>
 <div id="dash" style="display: grid; gap: 16px">
   <div class="kpis" id="kpis"></div>
@@ -48,7 +48,7 @@ ${DASHBOARD_SCRIPT}
     clear(document.getElementById('views')).appendChild(segButtons(VIEWS, state.view, function (v) { state.view = v; setHashKey(v === 'daily' ? null : v); showView(); }));
     document.querySelectorAll('[data-view]').forEach(function (node) { node.hidden = node.getAttribute('data-view') !== state.view; });
   }
-  var PLATFORM_NAMES = { ios: 'iOS', android: 'Android' };
+  var PLATFORM_NAMES = { ios: 'iOS', android: 'Android', web: '웹' };
   var IDENTITY_NAMES = { login: '넥슨 로그인', key: 'API 키' };
 
   function put(id, node) { clear(document.getElementById(id)).appendChild(node); }
@@ -77,9 +77,9 @@ ${DASHBOARD_SCRIPT}
       series: '새 사용자', unit: '명', height: 140,
       days: d.daily.map(function (x) { return { day: x.day, value: x.fresh }; }),
     }));
-    document.getElementById('comp-note').textContent = n + '일 방문자 ' + num(t.period.value) + '명. 마지막으로 보낸 사건으로 한 번씩 센다. 로그인 방식은 그 사람에게 로그인한 넥슨 계정이 있는지로 가른다';
+    document.getElementById('comp-note').textContent = n + '일 방문자 ' + num(t.period.value) + '명. 한 사람을 한 번씩 센다. 플랫폼은 마지막으로 쓴 모바일이고, 모바일을 쓴 적이 없으면 웹이다. 로그인 방식은 넥슨으로 한 번이라도 로그인했는지로 가른다';
     var comp = clear(document.getElementById('composition'));
-    comp.appendChild(splitPart('플랫폼', inOrder(d.composition.platform, ['ios', 'android'], PLATFORM_NAMES), PARTS, '명'));
+    comp.appendChild(splitPart('플랫폼', inOrder(d.composition.platform, ['ios', 'android', 'web'], PLATFORM_NAMES), PARTS, '명'));
     comp.appendChild(splitPart('로그인 방식', inOrder(d.composition.identity, ['login', 'key'], IDENTITY_NAMES), PARTS, '명'));
   }
 

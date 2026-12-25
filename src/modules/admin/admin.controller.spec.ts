@@ -827,8 +827,17 @@ describe('AdminController', () => {
       expect(dashboard.forUsers).toHaveBeenCalledWith(7, 'ios')
     })
 
+    it('웹 플랫폼 고르개를 넘긴다', async () => {
+      dashboard.forUsers.mockResolvedValue({ tiles: {} })
+
+      const res = await app.inject({ method: 'GET', url: '/users/stats?platform=web&days=30' })
+
+      expect(res.statusCode).toBe(200)
+      expect(dashboard.forUsers).toHaveBeenCalledWith(30, 'web')
+    })
+
     it('모르는 플랫폼이나 보관 기간을 넘는 기간은 400 이다', async () => {
-      const platform = await app.inject({ method: 'GET', url: '/users/stats?platform=web' })
+      const platform = await app.inject({ method: 'GET', url: '/users/stats?platform=windows' })
       const usage = await app.inject({ method: 'GET', url: '/usage/stats?days=181' })
 
       expect(platform.statusCode).toBe(400)

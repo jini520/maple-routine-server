@@ -69,6 +69,16 @@ describe('UsageEventsController', () => {
     expect(events.insert).not.toHaveBeenCalled()
   })
 
+  it('웹 묶음도 받는다', async () => {
+    const res = await post({ ...batch, platform: 'web', appVersion: '0.0.0' })
+
+    expect(res.statusCode).toBe(200)
+    expect(events.insert).toHaveBeenCalledWith(
+      { userId: 'u1', platform: 'web', appVersion: '0.0.0' },
+      expect.any(Array),
+    )
+  })
+
   // 앱이 화면을 더하거나 이름을 바꿀 때마다 서버를 먼저 배포하지 않아도 되게 이름은 목록으로 거르지 않는다.
   it('처음 보는 화면 이름도 받는다', async () => {
     const res = await post({ ...batch, events: [{ ...screen, name: 'BrandNewScreen' }] })

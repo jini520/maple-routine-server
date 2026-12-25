@@ -1458,7 +1458,7 @@ export const enhancementAnomalyReasonEnum = pgEnum('enhancement_anomaly_reason',
 export const usageEventTypeEnum = pgEnum('usage_event_type', ['visit', 'screen', 'action'])
 
 /**
- * 앱 사용 로그. 사건 하나에 줄 하나다. 일 방문자 · 방문 횟수 · 화면별 방문자가 모두 사건을 세는 질문이라 사람 표의 칸으로는
+ * 앱과 웹의 사용 로그. 사건 하나에 줄 하나다. 일 방문자 · 방문 횟수 · 화면별 방문자가 모두 사건을 세는 질문이라 사람 표의 칸으로는
  * 답할 수 없다. 180일이 지난 줄은 매일 밤 지운다.
  */
 export const usageEvents = pgTable(
@@ -1479,7 +1479,8 @@ export const usageEvents = pgTable(
   },
   (t) => [
     index('usage_events_occurred_at_idx').on(t.occurredAt),
-    index('usage_events_user_id_idx').on(t.userId),
+    // 관리 화면의 구성이 사람마다 마지막 모바일 사건을 이 색인으로 집는다. 사람의 줄을 지울 때도 앞 칸으로 찾는다.
+    index('usage_events_user_id_occurred_at_idx').on(t.userId, t.occurredAt),
   ],
 )
 

@@ -10,10 +10,10 @@ describeDb('UsageEventsRepository', () => {
   let me: string
   let other: string
 
-  const batchOf = (userId: string, platform: 'ios' | 'android' = 'ios') => ({
+  const batchOf = (userId: string, platform: 'ios' | 'android' | 'web' = 'ios') => ({
     userId,
     platform,
-    appVersion: '1.0.13',
+    appVersion: platform === 'web' ? '0.0.0' : '1.0.13',
   })
 
   beforeAll(async () => {
@@ -108,7 +108,7 @@ describeDb('UsageEventsRepository', () => {
   })
 
   // 둘 다 쓴 사람을 양쪽에 세면 나눈 합이 방문자보다 커진다.
-  it('구성은 그 사람의 기간 안 마지막 사건 하나로 한 번만 센다', async () => {
+  it('구성은 한 사람을 한 칸에만 센다', async () => {
     await repo.insert({ ...batchOf(me, 'ios'), appVersion: '1.0.13' }, [
       event('visit', '2026-11-03T01:00:00Z'),
     ])
@@ -139,6 +139,46 @@ describeDb('UsageEventsRepository', () => {
         { name: '1.0.13', value: 1 },
       ]),
     )
+  })
+
+  // 웹은 모바일 사용자가 곁들여 쓰는 경우가 많다. 기간 안의 마지막 사건으로 나누면 같은 사람이 기간마다 모바일과 웹을 오간다.
+  it('플랫폼과 앱 버전은 기간 끝까지의 마지막 모바일 사건으로 정하고, 모바일 사건이 없으면 웹이다', async () => {
+    await repo.insert({ ...batchOf(me, 'android'), appVersion: '1.0.12' }, [
+      event('visit', '2026-10-01T01:00:00Z'),
+    ])
+    await repo.insert(batchOf(me, 'ios'), [event('visit', '2026-10-20T01:00:00Z')])
+    await repo.insert(batchOf(me, 'web'), [event('visit', '2026-11-03T03:00:00Z')])
+    // 기간 끝 뒤의 모바일 사건은 그 기간의 구성에 들지 않는다.
+    await repo.insert({ ...batchOf(other, 'android'), appVersion: '1.1.0' }, [
+      event('visit', '2026-11-04T01:00:00Z'),
+    ])
+    await repo.insert(batchOf(other, 'web'), [event('visit', '2026-11-03T04:00:00Z')])
+
+    const parts = await repo.composition(nov3)
+
+    expect(parts.platform).toEqual([
+      { name: 'ios', value: 1 },
+      { name: 'web', value: 1 },
+    ])
+    expect(parts.version).toEqual([
+      { name: '1.0.13', value: 1 },
+      { name: 'web', value: 1 },
+    ])
+  })
+
+  // 플랫폼은 사건이 아니라 사람의 값이라, 웹을 고르면 웹을 쓴 방문자 가운데 몇 명이 모바일도 쓰는지 보인다.
+  it('플랫폼을 고르면 그 플랫폼의 사건을 보낸 방문자를 사람의 플랫폼으로 나눈다', async () => {
+    await repo.insert(batchOf(me, 'ios'), [event('visit', '2026-11-03T01:00:00Z')])
+    await repo.insert(batchOf(me, 'web'), [event('visit', '2026-11-03T03:00:00Z')])
+    await repo.insert(batchOf(other, 'web'), [event('visit', '2026-11-03T04:00:00Z')])
+
+    expect((await repo.composition(nov3, { platform: 'web' })).platform).toEqual([
+      { name: 'ios', value: 1 },
+      { name: 'web', value: 1 },
+    ])
+    expect((await repo.composition(nov3, { platform: 'ios' })).platform).toEqual([
+      { name: 'ios', value: 1 },
+    ])
   })
 
   // 폰은 로그인으로, 태블릿은 부계정의 키로 쓰는 사람이 둘로 잡히지 않게 한다.

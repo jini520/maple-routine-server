@@ -2,16 +2,18 @@ import { Inject, Injectable } from '@nestjs/common'
 import { and, eq, gte, lt, sql } from 'drizzle-orm'
 
 import { DB, type Db } from '../../database/database.module'
-import { usageEvents } from '../../database/schema'
+import { type platformEnum, usageEvents } from '../../database/schema'
 import { personOf, SUB_OWNERS, subOwnerOf } from '../users/sub-owners'
 
 /** 부계정을 메인과 한 명으로 세는 사람. */
 const person = personOf(usageEvents.userId)
 
+type Platform = (typeof platformEnum.enumValues)[number]
+
 /** 묶음이 함께 싣는 값. */
 export interface UsageBatch {
   userId: string
-  platform: 'ios' | 'android'
+  platform: Platform
   appVersion: string
 }
 
@@ -28,9 +30,9 @@ export interface UsageRange {
   until: Date
 }
 
-/** 사용자 화면의 플랫폼 고르개. 없으면 둘 다다. */
+/** 사용자 화면의 플랫폼 고르개. 없으면 모두다. */
 export interface UsageFilter {
-  platform?: 'ios' | 'android'
+  platform?: Platform
 }
 
 export interface UsageDayCounts {
@@ -122,9 +124,17 @@ export class UsageEventsRepository {
   }
 
   /**
-   * 기간 방문자를 플랫폼 · 신원 · 앱 버전으로 나눈다. 한 사람은 기간 안의 마지막 사건 하나로만 센다. 부계정은 메인과 한 사람이다.
-   * 신원은 사건의 값이 아니라 사람의 값이다. 로그인한 넥슨 계정 줄이 있으면 키만 넣은 기기를 쓰는 동안에도 로그인으로 센다.
-   * 둘 다 쓴 사람을 양쪽에 세면 나눈 합이 방문자보다 커진다.
+   * 기간 방문자를 플랫폼 · 신원 · 앱 버전으로 나눈다. 한 사람은 한 칸에만 센다. 부계정은 메인과 한 사람이다. 둘 다 쓴 사람을 양쪽에
+   * 세면 나눈 합이 방문자보다 커진다.
+   *
+   * 플랫폼과 앱 버전은 기간 끝까지 남은 사건 가운데 그 사람의 마지막 모바일 사건의 값이고, 모바일 사건이 없으면 웹이다. 웹은 모바일
+   * 사용자가 곁들여 쓰는 경우가 많아서, 기간 안의 마지막 사건으로 나누면 같은 사람이 기간마다 모바일과 웹을 오간다. 플랫폼을 고르면
+   * 그 플랫폼의 사건을 보낸 방문자를 이 사람의 플랫폼으로 나눈다.
+   *
+   * 신원도 사건의 값이 아니라 사람의 값이다. 로그인한 넥슨 계정 줄이 있으면 키만 넣은 기기를 쓰는 동안에도 로그인으로 센다.
+   *
+   * 마지막 모바일 사건은 방문자와 그 부계정마다 `(user_id, occurred_at)` 색인으로 하나씩 집는다. 표 전체를 사람마다 줄 세우면 운영
+   * DB 의 작업 메모리를 넘어 디스크로 정렬한다.
    */
   async composition(
     range: UsageRange,
@@ -132,15 +142,36 @@ export class UsageEventsRepository {
   ): Promise<{ platform: UsagePart[]; identity: UsagePart[]; version: UsagePart[] }> {
     const platform = filter.platform ? sql`and platform = ${filter.platform}` : sql``
     const result = await this.db.execute<{ dim: string; name: string; value: number }>(sql`
-      with last as (
-        select distinct on (${person}) platform::text as platform, app_version,
-               case when exists (select 1 from nexon_accounts a
-                                  where a.user_id = ${person} and a.uid_hash is not null)
-                    then 'login' else 'key' end as identity
+      with visitors as (
+        select distinct ${person} as person
           from ${usageEvents}
           left join ${SUB_OWNERS} on ${subOwnerOf(usageEvents.userId)}
          where user_id is not null and occurred_at >= ${range.since} and occurred_at < ${range.until} ${platform}
-         order by ${person}, occurred_at desc
+      ),
+      members as (
+        select person, person as user_id from visitors
+        union
+        select so.owner_user_id, so.sub_user_id from ${SUB_OWNERS} join visitors v on v.person = so.owner_user_id
+      ),
+      mobile as (
+        select distinct on (mb.person) mb.person, m.platform, m.app_version
+          from members mb
+          cross join lateral (
+            select e.platform::text as platform, e.app_version, e.occurred_at
+              from ${usageEvents} e
+             where e.user_id = mb.user_id and e.platform <> 'web' and e.occurred_at < ${range.until}
+             order by e.occurred_at desc
+             limit 1
+          ) m
+         order by mb.person, m.occurred_at desc
+      ),
+      last as (
+        select coalesce(m.platform, 'web') as platform, coalesce(m.app_version, 'web') as app_version,
+               case when exists (select 1 from nexon_accounts a
+                                  where a.user_id = v.person and a.uid_hash is not null)
+                    then 'login' else 'key' end as identity
+          from visitors v
+          left join mobile m on m.person = v.person
       )
       select 'platform' as dim, platform as name, count(*)::int as value from last group by platform
       union all

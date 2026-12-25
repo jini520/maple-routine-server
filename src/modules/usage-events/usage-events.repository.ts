@@ -137,7 +137,7 @@ export class UsageEventsRepository {
    * DB 의 작업 메모리를 넘어 디스크로 정렬한다.
    *
    * 방문자는 `user_id` 로 먼저 줄인 뒤 사람으로 바꾼다. 사람 식으로 바로 distinct 하면 PostgreSQL 이 거른 사건 수를 사람 수로 보아
-   * 비용을 수십 배로 잡고, 운영에서 JIT 컴파일에 2초를 쓴다.
+   * 그 수에 맞춰 계획을 짜서 느려진다.
    */
   async composition(
     range: UsageRange,

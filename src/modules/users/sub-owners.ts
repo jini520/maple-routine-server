@@ -14,7 +14,7 @@ export const SUB_OWNERS = sql`(
 ) so`
 
 /** `SUB_OWNERS` 를 붙이는 조건. */
-export const subOwnerOf = (userId: AnyColumn): SQL => sql`so.sub_user_id = ${userId}`
+export const subOwnerOf = (userId: AnyColumn | SQL): SQL => sql`so.sub_user_id = ${userId}`
 
 /** 부계정이면 메인의 사람, 아니면 그 사람. `SUB_OWNERS` 를 붙인 질의에서만 쓴다. */
-export const personOf = (userId: AnyColumn): SQL => sql`coalesce(so.owner_user_id, ${userId})`
+export const personOf = (userId: AnyColumn | SQL): SQL => sql`coalesce(so.owner_user_id, ${userId})`

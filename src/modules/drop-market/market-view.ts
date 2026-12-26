@@ -12,7 +12,7 @@ export interface FilledPoint {
 export type Grade = 'many' | 'normal' | 'few'
 
 /**
- * 고르면 장비가 나오는 상자의 key. 선택 상자와 에테르넬 방어구 상자다. 묶음은 소비지만 시세 목록에서는 장비에 보인다.
+ * 고르면 장비가 나오는 상자의 key. 선택 상자와 에테르넬 방어구 상자다. 묶음은 소비지만 시세는 장비로 재고 장비 목록에 보인다.
  * 묶음을 옮기면 앱의 인벤토리 분류까지 바뀌어 시세에서만 가른다.
  */
 export const EQUIPMENT_BOX_KEY = /_(selection|eternel_armor)_box$/

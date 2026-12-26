@@ -91,6 +91,13 @@ describeDb('MarketPublishService', () => {
     }
   }
 
+  /** 선택 상자가 12/17 앞의 엿새는 30억, 그 뒤로는 18억에 팔린다. */
+  async function boxMarket() {
+    const box = { itemKey: 'mitra_rage_selection_box', ringLevel: null }
+    await steadyMarket('2026-12-11', '2026-12-16', 30 * EOK, box)
+    await steadyMarket('2026-12-17', '2026-12-18', 18 * EOK, box)
+  }
+
   /** 기준가 줄 전부. 다시 낸 줄은 새 줄이라 줄 id 와 만든 시각은 뺀다. */
   async function allReferences() {
     return db
@@ -108,6 +115,16 @@ describeDb('MarketPublishService', () => {
       })
       .from(marketReferencePrices)
       .orderBy(marketReferencePrices.date, marketReferencePrices.itemId)
+  }
+
+  /** 그 아이템의 기준가 줄 id. 지웠다가 다시 낸 줄은 값이 같아도 id 가 다르다. */
+  async function referenceIds(itemKey: string) {
+    const rows = await db
+      .select({ id: marketReferencePrices.id })
+      .from(marketReferencePrices)
+      .where(eq(marketReferencePrices.itemId, item[itemKey]))
+      .orderBy(marketReferencePrices.date)
+    return rows.map((r) => r.id)
   }
 
   function basketRow(worldKey: string) {
@@ -133,7 +150,7 @@ describeDb('MarketPublishService', () => {
       .insert(items)
       .values([
         { key: 'ring', name: '반지', isDrop: true },
-        // 소비 묶음의 아이템은 2026-12-17 거래부터 센다.
+        // 소비 묶음의 아이템은 2026-12-17 거래부터 센다. 선택 상자는 묶음이 소비여도 모두 센다.
         {
           key: 'whetstone',
           name: '연마석',
@@ -210,10 +227,9 @@ describeDb('MarketPublishService', () => {
     expect(await repo.latestResponse('item:whetstone:general')).not.toBeNull()
   })
 
-  it('고르면 장비가 나오는 상자는 장비 목록에 서고, 시세는 소비처럼 2026-12-17 뒤의 줄만 센다', async () => {
-    const box = { itemKey: 'mitra_rage_selection_box', ringLevel: null }
-    await steadyMarket('2026-12-14', '2026-12-16', 30 * EOK, box)
-    await steadyMarket('2026-12-17', '2026-12-18', 18 * EOK, box)
+  // 상자는 묶음이 소비지만 소비처럼 월드마다 잰 적이 없다. 2026-12-17 앞을 빼면 석 달 치 시세가 그래프에서 사라진다.
+  it('고르면 장비가 나오는 상자는 장비 목록에 서고, 시세도 장비처럼 2026-12-17 앞의 줄부터 센다', async () => {
+    await boxMarket()
 
     await service.backfill('2026-12-18')
 
@@ -222,17 +238,23 @@ describeDb('MarketPublishService', () => {
       consumable: { items: unknown }
     }
     expect(list.equipment).toMatchObject([
-      { itemKey: 'mitra_rage_selection_box', price: 18 * EOK, spark: [18 * EOK, 18 * EOK] },
+      {
+        itemKey: 'mitra_rage_selection_box',
+        price: 18 * EOK,
+        spark: [...Array<number>(6).fill(30 * EOK), 18 * EOK, 18 * EOK],
+      },
     ])
     expect(list.consumable.items).toEqual([])
   })
 
-  it('소비만 다시 내면 월드마다 재던 줄이 사라지고, 장비 기준가 · 판정 · 이미 낸 MASPI 는 그대로다. 다시 돌려도 같다', async () => {
+  it('소비만 다시 내면 월드마다 재던 줄이 사라지고, 장비 · 상자의 기준가 · 판정 · 이미 낸 MASPI 는 그대로다. 다시 돌려도 같다', async () => {
     await steadyMarket('2026-10-22', '2026-10-28', 30 * EOK)
     await steadyMarket('2026-12-15', '2026-12-18', 30 * EOK)
     await whetstoneMarket()
+    await boxMarket()
     await service.backfill('2026-12-18')
     const refs = await allReferences()
+    const boxIds = await referenceIds('mitra_rage_selection_box')
     const judgements = await db.select().from(marketJudgements)
     const maspi = await db.select().from(maspiDailyCloses)
     const response = await repo.latestResponse('items')
@@ -261,6 +283,7 @@ describeDb('MarketPublishService', () => {
       await service.recomputeConsumables()
 
       expect(await allReferences()).toEqual(refs)
+      expect(await referenceIds('mitra_rage_selection_box')).toEqual(boxIds)
       expect(await db.select().from(marketJudgements)).toEqual(judgements)
       expect(await db.select().from(maspiDailyCloses)).toEqual(maspi)
       expect(await repo.latestResponse('items')).toEqual(response)

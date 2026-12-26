@@ -93,7 +93,8 @@ export class DropMarketRepository {
 
   /**
    * 범위 안에서 since 뒤에 거래된 판매가 줄. 반지는 레벨 줄이라 이름과 레벨은 원래 반지와 그 레벨로 보이고, 상자에서 나온
-   * 연마석처럼 따로 둔 줄은 같은 물건 연결을 따라 원래 아이템의 시세에 든다. 소비 아이템은 `CONSUMABLE_FROM` 부터의 줄만 있다.
+   * 연마석처럼 따로 둔 줄은 같은 물건 연결을 따라 원래 아이템의 시세에 든다. 소비 아이템은 `CONSUMABLE_FROM` 부터의 줄만 있고,
+   * 고르면 장비가 나오는 상자는 장비로 읽어 줄이 모두 있다.
    *
    * @param market 주면 그 시세 하나만 읽는다
    */
@@ -133,12 +134,11 @@ export class DropMarketRepository {
         and(
           equipment
             ? or(isNull(itemGroups.type), ne(itemGroups.type, CONSUMABLE_TYPE), isEquipmentBox)
-            : and(eq(itemGroups.type, CONSUMABLE_TYPE), not(isEquipmentBox)),
-          or(
-            isNull(itemGroups.type),
-            ne(itemGroups.type, CONSUMABLE_TYPE),
-            gte(dropSalePrices.pricedAt, CONSUMABLE_SINCE),
-          ),
+            : and(
+                eq(itemGroups.type, CONSUMABLE_TYPE),
+                not(isEquipmentBox),
+                gte(dropSalePrices.pricedAt, CONSUMABLE_SINCE),
+              ),
           eq(tradeGroups.key, scope.key),
           gte(dropSalePrices.pricedAt, since),
           market === undefined ? undefined : eq(shownItems.key, market.itemKey),

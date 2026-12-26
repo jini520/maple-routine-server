@@ -1,9 +1,17 @@
 import { type WaitingAnswer, WaitingLine, type WaitingLineOptions } from './waiting-line'
 
-const OPTIONS: WaitingLineOptions = { admitPerSecond: 1, burst: 2, pollSeconds: 3, rememberSeconds: 600 }
+const OPTIONS: WaitingLineOptions = {
+  admitPerSecond: 1,
+  burst: 2,
+  pollSeconds: 3,
+  rememberSeconds: 600,
+}
 
 /** 번호를 차례대로 짓는 줄. 무작위 번호로는 어느 기기의 답인지 읽기 어렵다. */
-function lineOf(options: Partial<WaitingLineOptions> = {}, busy: () => boolean = () => false): WaitingLine {
+function lineOf(
+  options: Partial<WaitingLineOptions> = {},
+  busy: () => boolean = () => false,
+): WaitingLine {
   let next = 0
   return new WaitingLine({ ...OPTIONS, ...options }, busy, () => `t${(next += 1)}`)
 }

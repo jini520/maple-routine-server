@@ -28,7 +28,8 @@ export async function takeSyncSlot(
 ): Promise<true> {
   const release = await slots.acquire(waitMs)
   if (release === null) {
-    const retryAfter = RETRY_AFTER_MIN_S + Math.floor(Math.random() * (RETRY_AFTER_MAX_S - RETRY_AFTER_MIN_S + 1))
+    const retryAfter =
+      RETRY_AFTER_MIN_S + Math.floor(Math.random() * (RETRY_AFTER_MAX_S - RETRY_AFTER_MIN_S + 1))
     context
       .switchToHttp()
       .getResponse<FastifyReply>()

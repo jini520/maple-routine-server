@@ -62,7 +62,7 @@ describeDb('DropMarketRepository', () => {
       .insert(items)
       .values([
         { key: 'ring', name: '반지', isDrop: true },
-        // 소비 묶음의 아이템은 2026-12-17 거래부터 센다.
+        // 소비 묶음의 아이템은 2026-12-17 거래부터 센다. 선택 상자는 묶음이 소비여도 모두 센다.
         {
           key: 'whetstone',
           name: '연마석',
@@ -176,7 +176,7 @@ describeDb('DropMarketRepository', () => {
     expect([dailyOf('general'), dailyOf('helios_eos')]).toEqual([[9, 20, 30], [5]])
   })
 
-  it('고르면 장비가 나오는 상자는 장비로 읽되 KST 2026-12-17 0시 앞의 줄은 안 센다', async () => {
+  it('고르면 장비가 나오는 상자는 화면과 하루 작업 모두 장비처럼 KST 2026-12-17 0시 앞의 줄도 센다', async () => {
     const box = { itemKey: 'mitra_rage_selection_box', ringLevel: null }
     await trade(18, box)
     await trade(30, { ...box, at: '2026-12-16T14:59:59Z' })
@@ -184,9 +184,14 @@ describeDb('DropMarketRepository', () => {
 
     const equipment = await repo.rows({ kind: 'equipment', key: 'general' }, since)
     const consumable = await repo.rows({ kind: 'consumable', key: 'general' }, since)
+    const daily = await new MarketDailyRepository(db).rowsBetween('2026-12-01', '2026-12-18')
 
-    expect(equipment.map((r) => r.priceMeso)).toEqual([100, 18])
+    expect(equipment.map((r) => r.priceMeso).sort((a, b) => a - b)).toEqual([18, 30, 100])
     expect(consumable).toEqual([])
+    const dailyBox = daily.filter(
+      (r) => r.market === marketKey(item.mitra_rage_selection_box, 'general'),
+    )
+    expect(dailyBox.map((r) => r.priceMeso).sort((a, b) => a - b)).toEqual([18, 30])
   })
 
   it('거래권이 없는 월드의 줄은 안 센다', async () => {

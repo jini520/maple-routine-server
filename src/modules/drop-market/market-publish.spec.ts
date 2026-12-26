@@ -227,7 +227,7 @@ describeDb('MarketPublishService', () => {
     expect(await repo.latestResponse('item:whetstone:general')).not.toBeNull()
   })
 
-  // 상자는 묶음이 소비지만 소비처럼 월드마다 잰 적이 없다. 2026-12-17 앞을 빼면 석 달 치 시세가 그래프에서 사라진다.
+  // 상자는 묶음이 소비지만 2026-12-17 앞에도 거래권으로 쟀다. 그 앞을 빼면 몇 달 치 시세가 그래프에서 사라진다.
   it('고르면 장비가 나오는 상자는 장비 목록에 서고, 시세도 장비처럼 2026-12-17 앞의 줄부터 센다', async () => {
     await boxMarket()
 

@@ -21,7 +21,6 @@ import {
 } from './market-daily.repository'
 import { RANGE_DAYS, rangeOf, type MarketRange, type RangeDay } from './market-range'
 import {
-  EQUIPMENT_BOX_KEY,
   fillSeries,
   gradeOf,
   isReliable,
@@ -237,8 +236,8 @@ export class MarketPublishService {
   }
 
   /**
-   * 소비 시세만 `CONSUMABLE_FROM` 부터 낸 날을 다시 내고, 월드마다 재던 지난 기준가와 바스켓 줄을 걷는다. 장비의 기준가와 판정,
-   * 이미 낸 MASPI 종가는 그대로다. 날 차례로 내야 유지할 값이 다시 낸 전날의 기준가에서 온다.
+   * 소비 시세만 `CONSUMABLE_FROM` 부터 낸 날을 다시 내고, 월드마다 재던 지난 기준가와 바스켓 줄을 걷는다. 장비와 상자의 기준가 ·
+   * 판정 · 이미 낸 MASPI 종가는 그대로다. 날 차례로 내야 유지할 값이 다시 낸 전날의 기준가에서 온다.
    *
    * @returns 다시 낸 날 수
    */
@@ -460,7 +459,7 @@ export class MarketPublishService {
       const prev = series[series.length - 2]
       built.push({
         scope: m.scope,
-        consumable: item.consumable && !EQUIPMENT_BOX_KEY.test(item.key),
+        consumable: item.consumable,
         series,
         persons: persons.get(market)?.size ?? 0,
         entry: {

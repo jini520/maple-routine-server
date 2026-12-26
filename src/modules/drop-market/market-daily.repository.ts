@@ -1,5 +1,5 @@
 import { Inject, Injectable } from '@nestjs/common'
-import { and, asc, eq, gte, inArray, lte, max, sql } from 'drizzle-orm'
+import { and, asc, eq, gte, inArray, lte, max, not, sql } from 'drizzle-orm'
 
 import { DB, type Db } from '../../database/database.module'
 import {
@@ -22,6 +22,7 @@ import {
   type MarketRow,
 } from './daily-reference'
 import type { MarketRange } from './market-range'
+import { EQUIPMENT_BOX_KEY } from './market-view'
 
 /** 시세 하나를 가르는 열쇠. 아이템 · 범위 key 다. 반지는 레벨마다 아이템 줄이 따로 있어 레벨 조각이 없다. */
 export function marketKey(itemId: string, scope: string): string {
@@ -73,7 +74,7 @@ export class MarketDailyRepository {
   /**
    * from ~ to(KST 날짜, 둘 다 포함)에 거래된 판매가 줄. 거래권이 없는 월드는 어느 시세에도 넣지 않는다. 반지는 그 레벨의 아이템
    * 줄로, 따로 둔 줄(상자에서 나온 연마석)은 같은 물건 연결을 따라 원래 아이템으로 센다. 사람은 사람 줄이고, 부계정의 사람은 그
-   * 계정을 등록한 로그인의 사람으로 센다. 소비 아이템은 `CONSUMABLE_FROM` 부터의 줄만 있다.
+   * 계정을 등록한 로그인의 사람으로 센다. 소비 아이템은 `CONSUMABLE_FROM` 부터의 줄만 있고, 고르면 장비가 나오는 상자는 줄이 모두 있다.
    */
   async rowsBetween(from: string, to: string): Promise<DailyRow[]> {
     const result = await this.db.execute<{
@@ -99,6 +100,7 @@ export class MarketDailyRepository {
         and sp.priced_at < ((${to}::date + 1)::timestamp at time zone 'Asia/Seoul')
         and (
           g.type is distinct from ${CONSUMABLE_TYPE}
+          or i.key ~ ${EQUIPMENT_BOX_KEY.source}
           or sp.priced_at >= (${CONSUMABLE_FROM}::date)::timestamp at time zone 'Asia/Seoul'
         )
     `)
@@ -265,20 +267,26 @@ export class MarketDailyRepository {
     })
   }
 
-  /** 소비 아이템의 기준가를 날과 상관없이 모두 지운다. 소비 시세를 다시 내기 전에 부른다. */
+  /**
+   * 소비 아이템의 기준가를 날과 상관없이 모두 지운다. 소비 시세를 다시 내기 전에 부른다. 고르면 장비가 나오는 상자는 장비로
+   * 재므로 지우지 않는다. 지우면 다시 낼 수 없는 지난 시세가 사라진다.
+   */
   async deleteConsumableReferences(): Promise<void> {
-    await this.db
-      .delete(marketReferencePrices)
-      .where(
-        inArray(
-          marketReferencePrices.itemId,
-          this.db
-            .select({ id: items.id })
-            .from(items)
-            .innerJoin(itemGroups, eq(itemGroups.id, items.groupId))
-            .where(eq(itemGroups.type, CONSUMABLE_TYPE)),
-        ),
-      )
+    await this.db.delete(marketReferencePrices).where(
+      inArray(
+        marketReferencePrices.itemId,
+        this.db
+          .select({ id: items.id })
+          .from(items)
+          .innerJoin(itemGroups, eq(itemGroups.id, items.groupId))
+          .where(
+            and(
+              eq(itemGroups.type, CONSUMABLE_TYPE),
+              not(sql`${items.key} ~ ${EQUIPMENT_BOX_KEY.source}`),
+            ),
+          ),
+      ),
+    )
   }
 
   /** 이미 낸 날에 기준가 줄만 더한다. 소비 시세를 다시 낼 때만 쓴다. */
@@ -391,7 +399,9 @@ export class MarketDailyRepository {
     return row ?? null
   }
 
-  /** 아이템 id → key · 소비인지. 소비인지는 아이템이 든 묶음의 종류로 안다. */
+  /**
+   * 아이템 id → key · 시세를 소비로 재는지. 아이템이 든 묶음의 종류로 알고, 고르면 장비가 나오는 상자는 묶음이 소비여도 장비다.
+   */
   async itemsById(ids: string[]): Promise<Map<string, { key: string; consumable: boolean }>> {
     if (ids.length === 0) return new Map()
     const rows = await this.db
@@ -399,7 +409,15 @@ export class MarketDailyRepository {
       .from(items)
       .leftJoin(itemGroups, eq(itemGroups.id, items.groupId))
       .where(inArray(items.id, ids))
-    return new Map(rows.map((r) => [r.id, { key: r.key, consumable: r.type === CONSUMABLE_TYPE }]))
+    return new Map(
+      rows.map((r) => [
+        r.id,
+        {
+          key: r.key,
+          consumable: r.type === CONSUMABLE_TYPE && !EQUIPMENT_BOX_KEY.test(r.key),
+        },
+      ]),
+    )
   }
 
   /** 거래권은 줄이 둘이라 부를 때마다 읽는다. */

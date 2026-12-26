@@ -1753,6 +1753,7 @@ export const manualTrackedItems = pgTable(
       t.type,
       t.targetId,
     ),
+    index('manual_tracked_items_character_id_change_seq_idx').on(t.characterId, t.changeSeq),
     deletedChangeSeqIndex('manual_tracked_items', t),
   ],
 )
@@ -2293,6 +2294,8 @@ export const bossDrops = pgTable(
       sql`${t.splitType} IS DISTINCT FROM 'excluded' AND ${t.splitShareMillipercent} BETWEEN 0 AND 100000`,
     ),
     index('boss_drops_profit_entry_id_change_seq_idx').on(t.profitEntryId, t.changeSeq),
+    // 받기가 바뀐 드롭부터 찾는다. 드롭에는 주인 칸이 없어 주인으로 좁힐 수 없다.
+    index('boss_drops_change_seq_idx').on(t.changeSeq),
     deletedChangeSeqIndex('boss_drops', t),
   ],
 )
@@ -2332,6 +2335,7 @@ export const bossSplitSettings = pgTable(
       'boss_split_settings_fee_check',
       sql`${t.splitFeeFollowsMvpGrade} = (${t.splitFeePercent} IS NULL)`,
     ),
+    index('boss_split_settings_character_id_change_seq_idx').on(t.characterId, t.changeSeq),
     deletedChangeSeqIndex('boss_split_settings', t),
   ],
 )

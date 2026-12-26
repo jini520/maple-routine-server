@@ -116,7 +116,10 @@ export function validateEnv(raw: Record<string, unknown>): Env {
     throw new Error(`환경변수가 틀렸다\n${lines.join('\n')}`)
   }
   // 두 상한이 풀을 다 잡으면 넥슨 로그인의 세션 조회와 다른 경로가 연결을 못 얻는다.
-  if (result.data.SYNC_IMPORT_MAX_RUNS + result.data.SYNC_PUSH_PULL_MAX_RUNS >= result.data.DATABASE_POOL_MAX) {
+  if (
+    result.data.SYNC_IMPORT_MAX_RUNS + result.data.SYNC_PUSH_PULL_MAX_RUNS >=
+    result.data.DATABASE_POOL_MAX
+  ) {
     throw new Error(
       '환경변수가 틀렸다\nSYNC_IMPORT_MAX_RUNS · SYNC_PUSH_PULL_MAX_RUNS: 두 동시 상한의 합은 DATABASE_POOL_MAX 보다 작아야 한다',
     )

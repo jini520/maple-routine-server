@@ -22,13 +22,25 @@ describe('WaitingRoomController', () => {
 
   // 웹은 머리 없는 GET 으로 물어 사전 요청을 피한다. 그래서 번호는 주소로 온다. 캐시가 답을 붙들면 차례가 와도 열리지 않는다.
   it('번호를 주소의 ticket 으로 받아 넘기고, 답을 캐시하지 못하게 한다', async () => {
-    service.ask.mockReturnValueOnce({ open: false, ticket: 'n', ahead: 3, etaSeconds: 4, pollSeconds: 3 })
+    service.ask.mockReturnValueOnce({
+      open: false,
+      ticket: 'n',
+      ahead: 3,
+      etaSeconds: 4,
+      pollSeconds: 3,
+    })
 
     const first = await app.inject({ method: 'GET', url: '/v1/waiting-room' })
     const again = await app.inject({ method: 'GET', url: '/v1/waiting-room?ticket=abc' })
 
     expect([first.statusCode, first.headers['cache-control']]).toEqual([200, 'no-store'])
-    expect(first.json()).toEqual({ open: false, ticket: 'n', ahead: 3, etaSeconds: 4, pollSeconds: 3 })
+    expect(first.json()).toEqual({
+      open: false,
+      ticket: 'n',
+      ahead: 3,
+      etaSeconds: 4,
+      pollSeconds: 3,
+    })
     expect(again.json()).toEqual({ open: true })
     expect(service.ask.mock.calls).toEqual([[null], ['abc']])
   })

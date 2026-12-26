@@ -25,7 +25,7 @@ function lockKeyOf(owner: RecordOwner): bigint {
  * 변경 번호는 서버 전체의 순번이라 번호를 받은 차례와 커밋 차례가 다를 수 있다. 한 주인의 쓰기를 한 줄로 세워야 받기가 지나간 뒤에
  * 더 작은 번호의 줄이 나타나지 않는다. 받기는 함께 쥐어, 도는 쓰기가 끝난 뒤에 읽고 읽는 동안 새 쓰기를 세운다. 그래야 그 주인을
  * 다 읽었을 때 순번의 지금 값을 다음 번호로 돌려줄 수 있다. 쓰는 쪽은 줄을 적기 전에 잠가야 한다. 열쇠를 정렬해 잠가 두
- * 트랜잭션이 서로를 기다리지 않게 한다.
+ * 트랜잭션이 서로를 기다리지 않게 한다. 문장은 하나이고 배열의 차례대로 잠근다.
  */
 export async function lockOwners(
   tx: Tx,
@@ -33,11 +33,11 @@ export async function lockOwners(
   mode: 'write' | 'read',
 ): Promise<void> {
   const keys = [...new Set(owners.map(lockKeyOf))].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))
-  for (const key of keys) {
-    await tx.execute(
-      mode === 'write'
-        ? sql`SELECT pg_advisory_xact_lock(${key.toString()}::bigint)`
-        : sql`SELECT pg_advisory_xact_lock_shared(${key.toString()}::bigint)`,
-    )
-  }
+  if (keys.length === 0) return
+  const sorted = sql`unnest(${sql.param(keys.map(String))}::bigint[]) AS key`
+  await tx.execute(
+    mode === 'write'
+      ? sql`SELECT pg_advisory_xact_lock(key) FROM ${sorted}`
+      : sql`SELECT pg_advisory_xact_lock_shared(key) FROM ${sorted}`,
+  )
 }

@@ -40,7 +40,10 @@ describe('SyncController', () => {
         IdentityGuard,
         SyncRunsGuard,
         SyncRunSlots,
-        { provide: ConfigService, useValue: { get: (key: string) => (key === 'SYNC_PUSH_PULL_WAIT_MS' ? WAIT_MS : 1) } },
+        {
+          provide: ConfigService,
+          useValue: { get: (key: string) => (key === 'SYNC_PUSH_PULL_WAIT_MS' ? WAIT_MS : 1) },
+        },
         { provide: SessionsRepository, useValue: sessions },
         { provide: UsersRepository, useValue: users },
         { provide: SyncPullRepository, useValue: pulls },
@@ -216,7 +219,12 @@ describe('SyncController', () => {
       payload: { cursors: { nexonAccount: null, mapleIds: {} } },
     })
     await running
-    const queued = app.inject({ method: 'POST', url: '/v1/sync/push', headers: bearer, payload: { records: [{}] } })
+    const queued = app.inject({
+      method: 'POST',
+      url: '/v1/sync/push',
+      headers: bearer,
+      payload: { records: [{}] },
+    })
     setTimeout(() => finish(), WAIT_MS / 3)
 
     expect([(await first).statusCode, (await queued).statusCode]).toEqual([200, 200])

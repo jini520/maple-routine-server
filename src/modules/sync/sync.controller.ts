@@ -42,7 +42,10 @@ export class SyncController {
   @Post('push')
   @HttpCode(200)
   @UseGuards(SyncRunsGuard)
-  async push(@Req() request: SlotRequest, @Body() raw: unknown): Promise<{ results: PushResult[] }> {
+  async push(
+    @Req() request: SlotRequest,
+    @Body() raw: unknown,
+  ): Promise<{ results: PushResult[] }> {
     try {
       const body = new ZodValidationPipe(pushBody).transform(raw)
       return { results: await this.pushes.push(request.identity!, body.records) }

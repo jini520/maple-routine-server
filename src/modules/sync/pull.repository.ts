@@ -7,6 +7,7 @@ import type { IdentityContext } from '../identity/identity.guard'
 import { ownedMapleIds } from '../users/maple-id-ownership'
 import type { Tx } from '../users/nexon-account-store'
 import { lockOwners } from '../users/owner-locks'
+import { findChangedTables, type HasChanges } from './changed-tables'
 import { DeletedRowsRepository } from './deleted-rows.repository'
 import { type PullScope, readsTable } from './pull-scope'
 import { characterWire, mapleIdWire, omit } from './row-owners'
@@ -143,17 +144,20 @@ async function countRemaining(
   accountAfter: number,
   owned: readonly MapleIdOwner[],
   body: PullBody,
+  hasChanges: HasChanges,
 ): Promise<NonNullable<PullResponse['remaining']>> {
   const counts = new Map<SyncTableName, number>()
   const add = (table: SyncTableName, n: number) => counts.set(table, (counts.get(table) ?? 0) + n)
   for (const reader of NEXON_ACCOUNT_READERS) {
     if (!readsTable(reader.table, body.scope, accountAfter)) continue
+    if (!hasChanges(nexonAccountId, reader.table)) continue
     add(reader.table, await reader.count(tx, nexonAccountId, accountAfter))
   }
   for (const owner of owned) {
     const after = body.cursors.mapleIds[owner.hash] ?? 0
     for (const reader of MAPLE_ID_READERS) {
       if (!readsTable(reader.table, body.scope, after)) continue
+      if (!hasChanges(owner.id, reader.table)) continue
       add(reader.table, await reader.count(tx, owner, after, body.scope))
     }
   }
@@ -170,7 +174,8 @@ async function countRemaining(
  * 차례다. 한 번에 PULL_ROW_LIMIT 줄까지 싣고 상한에 닿은 주인은 마지막으로 실은 줄의 번호를 돌려준다.
  *
  * 주인들의 잠금을 함께 쥐고 읽는다. 도는 쓰기가 끝난 뒤에 읽고 읽는 동안 새 쓰기를 세우므로, 다 읽은 주인에게 순번의 지금
- * 값을 돌려줄 수 있다. 바뀐 것이 없는 주인도 번호가 올라 지운 번호보다 뒤에 선다.
+ * 값을 돌려줄 수 있다. 바뀐 것이 없는 주인도 번호가 올라 지운 번호보다 뒤에 선다. 잠금을 쥔 뒤에 바뀐 줄이 있는 표부터 찾아 그
+ * 표만 읽는다.
  *
  * 범위(`scope`)를 주면 그 밖의 줄을 빼고 번호는 똑같이 올린다. 기기가 받아서 버리면 받는 양이 줄지 않는다.
  */
@@ -193,6 +198,13 @@ export class SyncPullRepository {
         'read',
       )
       const sequence = await currentChangeSeq(tx)
+      const account = body.cursors.nexonAccount
+      const accountAfter = account?.id === identity.nexonAccountId ? account.changeSeq : 0
+      const hasChanges = await findChangedTables(
+        tx,
+        { id: identity.nexonAccountId, after: accountAfter },
+        owned.map(({ id, hash }) => ({ id, after: body.cursors.mapleIds[hash] ?? 0 })),
+      )
       const pulled: PulledRow[] = []
       let budget = PULL_ROW_LIMIT
       let hasMore = false
@@ -213,12 +225,11 @@ export class SyncPullRepository {
         return taken.at(-1)?.changeSeq ?? after
       }
 
-      const account = body.cursors.nexonAccount
-      const accountAfter = account?.id === identity.nexonAccountId ? account.changeSeq : 0
       const accountNext = await take(accountAfter, async (limit) => {
         const rows: PulledRow[] = []
         for (const reader of NEXON_ACCOUNT_READERS) {
           if (!readsTable(reader.table, body.scope, accountAfter)) continue
+          if (!hasChanges(identity.nexonAccountId, reader.table)) continue
           rows.push(...(await reader.read(tx, identity.nexonAccountId, accountAfter, limit)))
         }
         return rows
@@ -232,6 +243,7 @@ export class SyncPullRepository {
           const rows: PulledRow[] = []
           for (const reader of MAPLE_ID_READERS) {
             if (!readsTable(reader.table, body.scope, after)) continue
+            if (!hasChanges(owner.id, reader.table)) continue
             rows.push(...(await reader.read(tx, owner, after, limit, body.scope)))
           }
           return rows
@@ -245,7 +257,7 @@ export class SyncPullRepository {
         if (rows.length > 0) records[table] = rows
       }
       const remaining = body.count
-        ? await countRemaining(tx, identity.nexonAccountId, accountAfter, owned, body)
+        ? await countRemaining(tx, identity.nexonAccountId, accountAfter, owned, body, hasChanges)
         : undefined
       return {
         mapleIds: owned.map((owner) => owner.hash),

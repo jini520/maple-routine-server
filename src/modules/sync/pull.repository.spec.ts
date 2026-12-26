@@ -14,6 +14,7 @@ import {
 } from '../../database/schema'
 import {
   describeDb,
+  insertAsset,
   insertClearedDropTables,
   insertNexonAccount,
   insertRecordReferences,
@@ -27,7 +28,7 @@ import { lockOwners } from '../users/owner-locks'
 import { DeletedRowsRepository } from './deleted-rows.repository'
 import { PULL_ROW_LIMIT, type PullResponse, SyncPullRepository } from './pull.repository'
 import { SyncPushRepository } from './push.repository'
-import type { PullBody } from './sync.dto'
+import { type PullBody, SYNC_TABLE_NAMES } from './sync.dto'
 
 const M_ME = sha256Hex('m-me')
 const M_SUB = sha256Hex('m-sub')
@@ -399,6 +400,175 @@ describeDb('SyncPullRepository', () => {
     expect(idsOf(response, 'bossDrops')).toEqual([dropRow.id])
     expect(idsOf(response, 'bossProfitEntries')).toEqual([entryId])
     expect(Object.keys(response.records)).toEqual(['bossProfitEntries', 'bossDrops'])
+  })
+
+  /** 표마다 한 줄씩 있는 사람. 수익 건은 드롭이 달린 것이고, 리프는 옛 ocid 의 기록과 겹치지 않는 캐릭터의 것이다. */
+  const pushEveryTable = async () => {
+    const entryId = randomUUID()
+    const [group] = await db
+      .insert(schema.symbolGroups)
+      .values({
+        key: 'arcane',
+        name: '아케인',
+        maxLevel: 20,
+        defaultFromLevel: 1,
+        defaultToLevel: 20,
+        sortOrder: 0,
+      })
+      .returning({ id: schema.symbolGroups.id })
+    const [symbol] = await db
+      .insert(schema.symbols)
+      .values({
+        key: 'vanishing-journey',
+        groupId: group.id,
+        name: '소멸의 여로',
+        requiredLevel: 200,
+        iconAssetId: await insertAsset(db, 'items/vanishing_journey.webp'),
+        sortOrder: 0,
+      })
+      .returning({ id: schema.symbols.id })
+    const character = { mapleId: M_ME, ocid: O_ME }
+    const boss = { sortOrder: 0, bossDifficultyId: ref.hard, ...character }
+    await push(
+      me,
+      upsert('characterWorldLeaps', {
+        id: randomUUID(),
+        mapleId: M_ME,
+        previousOcid: sha256Hex('o-old'),
+        ocid: sha256Hex('o-leaped'),
+      }),
+      upsert('inventoryItems', {
+        id: randomUUID(),
+        mapleId: M_ME,
+        worldId: ref.worldId,
+        itemId: ref.itemId,
+        cashbookItemTypeId: ref.consumableTypeId,
+        addedQuantity: 1,
+      }),
+      upsert('cashbookEntries', {
+        id: randomUUID(),
+        mapleId: M_ME,
+        categoryId: ref.categoryId,
+        date: '2026-11-20',
+        recordedAt: '2026-11-20T03:00:00Z',
+        items: [{ itemName: '품목', amountMeso: -1 }],
+      }),
+      upsert('bossProfitEntries', {
+        id: entryId,
+        ...character,
+        bossDifficultyId: ref.hard,
+        periodCode: 'W202647',
+        splitFeeFollowsMvpGrade: false,
+        clearedDate: '2026-11-20',
+        clearRecordedBy: 'manual',
+        crystalPriceMeso: 1,
+        crystalReceivedMeso: 1,
+      }),
+      upsert('bossDrops', {
+        id: randomUUID(),
+        profitEntryId: entryId,
+        itemId: ref.itemId,
+        category: 'equipment',
+        priceStatus: 'pending',
+        saleFeeFollowsMvpGrade: true,
+        splitFeeFollowsMvpGrade: true,
+      }),
+      upsert('bossSplitSettings', {
+        id: randomUUID(),
+        ...character,
+        bossDifficultyId: ref.hard,
+        splitType: 'even',
+        partySize: 2,
+        splitFeeFollowsMvpGrade: true,
+      }),
+      upsert('enhancementTotals', total()),
+      settle('cube', '2026-10-20'),
+      upsert('rememberedLevels', {
+        id: randomUUID(),
+        ...character,
+        type: 'symbol',
+        targetId: symbol.id,
+        level: 3,
+      }),
+      upsert('mvpGradeHistory', { id: randomUUID(), mapleId: M_ME, fromDate: '2026-11-20' }),
+      upsert('manualTrackedItems', { ...character, type: 'boss', targetId: ref.hard }),
+      upsert('sharedContentProgress', {
+        mapleId: M_ME,
+        contentId: ref.contentId,
+        isRegistered: true,
+        periodCode: 'W202647',
+      }),
+      upsert('mapleIdNames', { mapleId: M_ME, name: '본계정' }),
+      upsert('trackedCharacters', { ...character, sortOrder: 0, isRepresentative: true }),
+      upsert('representativeCharacterMotions', {
+        ...character,
+        actions: ['stand1'],
+        emotions: [],
+        durationMs: 1000,
+        restsBetweenActions: false,
+      }),
+      upsert('accountSettings', { trackingType: 'manual' }),
+      upsert('bottomBarSubPageOrders', { groupKey: 'records', subPageKeys: ['ledger'] }),
+      upsert('parties', { id: randomUUID(), alarmMinutesBefore: 10, bosses: [boss] }),
+      upsert('partyAppointments', {
+        id: randomUUID(),
+        time: '21:00',
+        durationMinutes: 60,
+        scheduleType: 'once',
+        date: '2026-11-20',
+        bosses: [boss],
+      }),
+      upsert('bossProfitCalculatorRecords', {
+        id: randomUUID(),
+        savedAt: '2026-11-20T03:00:00Z',
+        characters: [],
+      }),
+    )
+  }
+
+  // 받기는 바뀐 줄이 있는 표를 먼저 묻고 그 표만 읽는다. 묻는 쪽이 표 하나를 빠뜨리거나 다른 주인에게 물으면 그 표의 기록이 다른
+  // 기기에 영영 오지 않는다. 번호는 바뀐 것이 없어도 올라 다음 받기도 그 줄을 지나친다.
+  it('어느 표든 번호 뒤에 바뀐 줄이 있으면 그 표를 싣고, 바뀌지 않은 표는 싣지 않는다', async () => {
+    await pushEveryTable()
+    const first = await pull(me)
+    expect(Object.keys(first.records).sort()).toEqual([...SYNC_TABLE_NAMES].sort())
+    expect((await pull(me, first.cursors)).records).toEqual({})
+
+    const delivered: string[][] = []
+    for (const table of SYNC_TABLE_NAMES) {
+      const { cursors } = await pull(me)
+      await db.execute(sql`UPDATE ${schema[table]} SET change_seq = nextval('record_change_seq')`)
+      delivered.push(Object.keys((await pull(me, cursors)).records))
+    }
+
+    expect(delivered).toEqual(SYNC_TABLE_NAMES.map((table) => [table]))
+  })
+
+  // 표마다 주인마다 물으면 메이플 ID 셋인 사람의 바뀐 것 없는 받기에 질의가 55번 나가, 그동안 DB 연결 하나를 쥔다.
+  it('바뀐 것이 없으면 메이플 ID 가 몇이든 같은 수의 질의로 답하고, 하나가 바뀌면 그 표만 더 읽는다', async () => {
+    const queries: string[] = []
+    const pool = new Pool({ connectionString: TEST_DATABASE_URL })
+    const logged = drizzle(pool, { schema, logger: { logQuery: (query) => queries.push(query) } })
+    const counted = new SyncPullRepository(logged, new DeletedRowsRepository(logged))
+    const queriesOf = async (cursors: PullBody['cursors']) => {
+      queries.length = 0
+      await counted.pull(me, { cursors })
+      return queries.length
+    }
+    const alone = await queriesOf((await pull(me)).cursors)
+    const [mine] = await db.select().from(mapleIds).where(eq(mapleIds.hash, M_ME))
+    await db
+      .insert(mapleIds)
+      .values(['m-2', 'm-3', 'm-4'].map((id) => ({ ...mine, id: undefined, hash: sha256Hex(id) })))
+
+    const { cursors } = await pull(me)
+    const four = await queriesOf(cursors)
+    await push(me, upsert('mapleIdNames', { mapleId: M_ME, name: '본계정' }))
+    const changed = await queriesOf(cursors)
+    await pool.end()
+
+    expect([four, changed]).toEqual([alone, alone + 1])
+    expect(alone).toBeLessThanOrEqual(8)
   })
 
   // 받기가 도는 쓰기를 기다리지 않으면, 받기가 지나간 뒤에 더 작은 번호의 줄이 커밋돼 그 줄을 놓친다.

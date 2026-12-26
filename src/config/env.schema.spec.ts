@@ -19,12 +19,12 @@ describe('동기화의 동시 상한', () => {
       }
     }
 
-    expect([starts(10), starts(3, 1, 1), starts(3, 2, 1), starts(10, 2, 7), starts(10, 2, 8)]).toEqual([
-      true,
-      true,
-      false,
-      true,
-      false,
-    ])
+    expect([
+      starts(10),
+      starts(3, 1, 1),
+      starts(3, 2, 1),
+      starts(10, 2, 7),
+      starts(10, 2, 8),
+    ]).toEqual([true, true, false, true, false])
   })
 })

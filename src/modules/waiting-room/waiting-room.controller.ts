@@ -17,7 +17,8 @@ export class WaitingRoomController {
   @Get('v1/waiting-room')
   @Header('cache-control', 'no-store')
   ask(@Query('ticket') ticket: unknown): WaitingAnswer {
-    const valid = typeof ticket === 'string' && ticket.length > 0 && ticket.length <= TICKET_MAX_LENGTH
+    const valid =
+      typeof ticket === 'string' && ticket.length > 0 && ticket.length <= TICKET_MAX_LENGTH
     return this.waitingRoom.ask(valid ? ticket : null)
   }
 }

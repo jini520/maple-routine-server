@@ -568,6 +568,13 @@
       "when": 1798170081089,
       "tag": "0080_usage_events_user_occurred_idx",
       "breakpoints": true
+    },
+    {
+      "idx": 81,
+      "version": "7",
+      "when": 1798291572401,
+      "tag": "0081_changed_table_indexes",
+      "breakpoints": true
     }
   ]
 }

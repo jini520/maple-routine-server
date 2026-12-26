@@ -124,7 +124,10 @@ export class WaitingLine {
   private advance(now: number): void {
     if (this.refilledAt !== null && !this.isBusy()) {
       const elapsed = Math.max(0, now - this.refilledAt) / 1000
-      this.tokens = Math.min(this.options.burst, this.tokens + elapsed * this.options.admitPerSecond)
+      this.tokens = Math.min(
+        this.options.burst,
+        this.tokens + elapsed * this.options.admitPerSecond,
+      )
     }
     this.refilledAt = now
     const awayAfter = this.options.pollSeconds * 3 * 1000

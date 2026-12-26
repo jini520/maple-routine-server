@@ -20,7 +20,10 @@ describe('WaitingRoomService', () => {
   afterEach(() => jest.useRealTimers())
 
   /** 들일 수 있는 수를 다 쓰고 번호 하나를 세운 대기실 */
-  function roomWithTicket(pool: { waitingCount: number }, syncRuns: SyncRunSlots): { room: WaitingRoomService; ticket: string } {
+  function roomWithTicket(
+    pool: { waitingCount: number },
+    syncRuns: SyncRunSlots,
+  ): { room: WaitingRoomService; ticket: string } {
     const room = new WaitingRoomService(config, pool as unknown as Pool, syncRuns)
     room.ask(null)
     const answer = room.ask(null)

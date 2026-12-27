@@ -33,6 +33,33 @@ function controller(stored: typeof STORED | null, asked: string[] = []) {
 }
 
 describe('MarketController', () => {
+  afterEach(() => jest.restoreAllMocks())
+
+  // 시세는 하루에 한 번 바뀌는데 앱이 켤 때마다 MASPI 를 묻는다.
+  it('2초 안에 다시 온 같은 조회는 DB 를 읽지 않고, 2초가 지나면 다시 읽는다. 낸 것이 없는 답은 담지 않는다', async () => {
+    const now = jest.spyOn(Date, 'now').mockReturnValue(Date.parse('2026-12-27T00:00:00.000Z'))
+    const asked: string[] = []
+    const sut = controller(STORED, asked)
+
+    await sut.maspi(request(), fakeReply().reply)
+    await sut.item('life_whetstone', request(), fakeReply().reply)
+    now.mockReturnValue(Date.parse('2026-12-27T00:00:01.999Z'))
+    await sut.maspi(request(), fakeReply().reply)
+    await sut.item('life_whetstone', request(), fakeReply().reply)
+    expect(asked).toEqual(['maspi', 'item:life_whetstone:general'])
+
+    now.mockReturnValue(Date.parse('2026-12-27T00:00:02.000Z'))
+    await sut.maspi(request(), fakeReply().reply)
+    expect(asked).toEqual(['maspi', 'item:life_whetstone:general', 'maspi'])
+
+    // 없는 아이템 key 를 지어내 보내도 서버 메모리에 쌓이지 않는다.
+    const none: string[] = []
+    const empty = controller(null, none)
+    await expect(empty.item('nope', request(), fakeReply().reply)).rejects.toThrow()
+    await expect(empty.item('nope', request(), fakeReply().reply)).rejects.toThrow()
+    expect(none).toHaveLength(2)
+  })
+
   it('저장한 몸을 ETag 와 그대로 주고, 앱이 같은 ETag 를 보내면 몸 없이 304 다. nginx 가 붙인 W/ 도 같은 ETag 로 본다', async () => {
     const first = fakeReply()
     await controller(STORED).maspi(request(), first.reply)

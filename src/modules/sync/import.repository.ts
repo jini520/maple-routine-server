@@ -193,16 +193,26 @@ async function characterIdsOf<Row extends { mapleId: string; ocid: string }>(
 }
 
 /**
+ * 유일 기준이 같은 줄이 살아 있을 때 하는 일. `keep` 은 내용을 견주지 않고 그 줄의 id 로 받는다. `compare` 는 올리기의 쓰기로 넘겨
+ * 내용이 다르면 duplicate_record 로 거절한다.
+ */
+type LiveSameKey = 'keep' | 'compare'
+
+/**
  * 기기에 id 가 있는 표의 처음 올리기. 처음 보는 줄은 여러 줄 넣기 한 번으로 넣고, 이미 있고 값이 같은 줄은 다시 적지 않는다.
  *
  * 유일 기준이 같은 줄이 살아 있으면 덮지 않고 그 줄의 id 로 받는다. 처음 동기화는 받기를 먼저 끝내 그때 서버에 있던 줄은 기기에도
  * 있고, 그 뒤 다른 기기가 먼저 넣은 줄은 먼저 올린 쪽이 남는다. 같은 id 의 줄이 다른 값으로 있거나, 같은 기준의 지운 줄만 있거나,
  * 한 요청에 같은 줄이 두 번 오면 올리기의 쓰기로 한 줄씩 적는다. 다시 보내기 전에 고친 줄과 데이터 삭제 뒤 다시 받은 줄이고 드물다.
+ *
+ * 올리기가 이어진 넣기를 이 쓰기로 적을 때는 `liveSameKey` 를 `compare` 로 준다. 같은 기준의 살아 있는 줄도 올리기의 쓰기로 적어
+ * 결과가 한 건씩 적을 때와 같다.
  */
 async function importDeviceRows<Row extends { id: string; mapleId: string; ocid: string }>(
   ctx: WriteContext,
   raws: readonly unknown[],
   table: DeviceRowTable<Row>,
+  liveSameKey: LiveSameKey = 'keep',
 ): Promise<PushResult[]> {
   const { tx } = ctx
   const results = new ImportResults(raws)
@@ -247,7 +257,7 @@ async function importDeviceRows<Row extends { id: string; mapleId: string; ocid:
       oneByOne.push(one)
     } else if (sameKey === undefined) {
       inserts.push(one)
-    } else if (sameKey.deleted) {
+    } else if (sameKey.deleted || liveSameKey === 'compare') {
       oneByOne.push(one)
     } else {
       results.ok(one.index, sameKey.id)
@@ -419,11 +429,23 @@ const rememberedLevelsImport: DeviceRowTable<RememberedLevelRow> = {
   },
 }
 
+/** 올리기가 이어진 강화 합계 넣기를 적는 쓰기. 결과는 한 건씩 적을 때와 같다. */
+export const pushEnhancementTotals = (
+  ctx: WriteContext,
+  raws: readonly unknown[],
+): Promise<PushResult[]> => importDeviceRows(ctx, raws, enhancementTotalsImport, 'compare')
+
+/** 올리기가 이어진 기억한 레벨 넣기를 적는 쓰기. 결과는 한 건씩 적을 때와 같다. */
+export const pushRememberedLevels = (
+  ctx: WriteContext,
+  raws: readonly unknown[],
+): Promise<PushResult[]> => importDeviceRows(ctx, raws, rememberedLevelsImport, 'compare')
+
 /**
  * 굳은 날의 처음 올리기. 넥슨 계정마다 날은 같은 사실이라 살아 있는 줄은 두고, 지운 줄만 되살리며, 없는 날은 여러 줄 넣기 한
- * 번으로 넣는다. 그 계정의 메이플 ID 를 모두 잠근다.
+ * 번으로 넣는다. 그 계정의 메이플 ID 를 모두 잠근다. 올리기도 굳은 날 넣기가 이어지면 이 쓰기를 쓴다.
  */
-async function importSettledDays(
+export async function importSettledDays(
   ctx: WriteContext,
   raws: readonly unknown[],
 ): Promise<PushResult[]> {

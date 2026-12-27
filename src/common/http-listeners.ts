@@ -3,9 +3,6 @@ import type { AddressInfo } from 'node:net'
 
 import type { FastifyInstance } from 'fastify'
 
-/** 내리는 동안 답을 마친 연결을 닫으러 도는 간격(ms) */
-const DRAIN_SWEEP_MS = 100
-
 /**
  * 이 플랫폼에서 같은 포트에 열 듣는 소켓 수. `reusePort` 가 리눅스에서만 되어 다른 곳은 하나
  *
@@ -34,7 +31,6 @@ export class HttpListeners {
 
   private readonly extras: Server[] = []
   private extrasClosed: Promise<unknown> = Promise.resolve()
-  private sweep: NodeJS.Timeout | undefined
 
   /** @param count 열 소켓 수. 첫 소켓을 포함한다 */
   constructor(
@@ -50,7 +46,6 @@ export class HttpListeners {
     // onClose 는 첫 소켓의 연결이 모두 끝난 뒤에 돈다. 더 연 소켓에서 처리 중이던 요청까지 기다린다.
     fastify.addHook('onClose', async () => {
       await this.extrasClosed
-      clearInterval(this.sweep)
     })
   }
 
@@ -84,10 +79,11 @@ export class HttpListeners {
       this.extras.map((extra) => new Promise((resolve) => extra.close(resolve))),
     )
     // `close` 는 그때 쉬던 연결만 끊는다. 처리 중이던 요청의 연결은 답한 뒤에 쉬는 채로 남아, 받는 쪽이 놓을 때까지 닫기가
-    // 끝나지 않는다.
-    const servers = [this.fastify.server, ...this.extras]
-    this.sweep = setInterval(() => {
-      for (const server of servers) server.closeIdleConnections()
-    }, DRAIN_SWEEP_MS)
+    // 끝나지 않는다. 연결 유지 시간을 줄여, 응답을 다 내보낸 연결을 Node 가 곧바로 끊게 한다. 0 은 끊지 않는다는 뜻이라 1 이다.
+    // `closeIdleConnections` 를 되풀이해 부르면 응답을 내보내는 중인 연결까지 끊긴다.
+    for (const server of [this.fastify.server, ...this.extras]) {
+      server.keepAliveTimeout = 1
+      server.keepAliveTimeoutBuffer = 0
+    }
   }
 }

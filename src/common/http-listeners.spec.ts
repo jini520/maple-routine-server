@@ -37,6 +37,26 @@ function connects(port: number): Promise<boolean> {
   })
 }
 
+/**
+ * 응답을 늦게 읽기 시작해, 연결이 닫힐 때까지 받은 바이트 수
+ *
+ * @param readAfterMs 요청을 보낸 뒤 읽기 시작할 때까지의 시간
+ */
+function receivedReadingLate(port: number, path: string, readAfterMs: number): Promise<number> {
+  return new Promise((resolve) => {
+    let received = 0
+    const socket = connect({ port, host: '127.0.0.1' })
+    socket.on('data', (chunk: Buffer) => (received += chunk.length))
+    socket.on('error', () => undefined)
+    socket.once('close', () => resolve(received))
+    socket.once('connect', () => {
+      socket.write(`GET ${path} HTTP/1.1\r\nHost: localhost\r\n\r\n`)
+      socket.pause()
+      setTimeout(() => socket.resume(), readAfterMs)
+    })
+  })
+}
+
 async function listening(
   app: FastifyInstance,
   configured: number,
@@ -87,6 +107,23 @@ describe('HttpListeners', () => {
       Array.from({ length: 16 }, () => 200),
     )
     expect(closedInMs).toBeLessThan(2_000)
+  })
+
+  // 받는 쪽이 늦게 읽으면 응답을 다 내보내기까지 시간이 걸린다. 그사이에 연결을 끊으면 받는 쪽은 잘린 본문을 받는다.
+  it('내릴 때 내보내는 중이던 큰 응답을 끝까지 내보낸다', async () => {
+    const body = Buffer.alloc(32 * 1024 * 1024, 97)
+    app = fastify({ keepAliveTimeout: 30_000 })
+    app.get('/big', async () => {
+      await new Promise((resolve) => setTimeout(resolve, 200))
+      return body
+    })
+    const { port } = await listening(app, 4)
+
+    const received = receivedReadingLate(port, '/big', 600)
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    await app.close()
+
+    expect(await received).toBeGreaterThanOrEqual(body.length)
   })
 
   describeOnLinux('소켓을 더 열었을 때', () => {

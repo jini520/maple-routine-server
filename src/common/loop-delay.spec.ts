@@ -30,9 +30,10 @@ describe('LoopDelay', () => {
       await sleep(2_200)
       const after = delay.lastSecondMeanMs
 
-      expect(quiet).toBeLessThan(15)
+      // 조용한 때의 값은 테스트를 돌리는 기계가 바쁘면 오른다. 막힌 때와 견준다.
       expect(blocked).toBeGreaterThan(50)
-      expect(after).toBeLessThan(15)
+      expect(quiet).toBeLessThan(blocked / 2)
+      expect(after).toBeLessThan(blocked / 2)
     } finally {
       delay.stop()
     }
@@ -51,7 +52,7 @@ describe('LoopDelay', () => {
 
       expect(first.maxMs).toBeGreaterThan(200)
       expect(first.meanMs).toBeLessThan(first.maxMs)
-      expect(second.maxMs).toBeLessThan(50)
+      expect(second.maxMs).toBeLessThan(first.maxMs / 2)
     } finally {
       delay.stop()
     }

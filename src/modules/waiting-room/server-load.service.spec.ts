@@ -13,7 +13,7 @@ describe('ServerLoadService', () => {
 
   afterEach(() => jest.restoreAllMocks())
 
-  // 몰린 순간에 서버가 얼마나 밀렸는지가 어디에도 남지 않아, 지난 뒤에 요청 로그의 응답 시간으로 미루어 짐작했다.
+  // 이 줄이 없으면 몰린 순간에 서버가 얼마나 밀렸는지를 지난 뒤에 요청 로그의 응답 시간으로 미루어 짐작해야 한다.
   it('보고는 이벤트 루프 지연 · 쓴 CPU · DB 연결 · 올리기 받기의 자리 · 메모리를 한 줄로 적는다', () => {
     const logged = jest.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined)
     const syncRuns = new SyncRunSlots(config)

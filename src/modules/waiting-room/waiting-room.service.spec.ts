@@ -66,7 +66,7 @@ describe('WaitingRoomService', () => {
     expect([whileBusy, room.ask(ticket).open]).toEqual([false, true])
   })
 
-  // 2026-12-26 의 몰림에서는 DB 쪽의 두 줄이 비어 있는데 Node 가 밀렸다. 대기실은 서버가 바쁜 줄 모르고 정한 속도로 계속 들였다.
+  // DB 쪽의 두 줄은 Node 가 밀려도 비어 있다. 지연을 보지 않으면 서버가 밀리는 동안에도 정한 속도로 계속 들인다.
   it('이벤트 루프 지연이 기준값을 넘는 동안은 앞 번호를 들이지 않고, 기준값 아래로 내려가면 들인다', () => {
     const load = { loopDelayMs: 101 }
     const { room, ticket } = roomWithTicket({ waitingCount: 0 }, new SyncRunSlots(config), load)

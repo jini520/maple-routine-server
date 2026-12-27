@@ -1,9 +1,11 @@
 import { ConfigService } from '@nestjs/config'
 import { NestFactory } from '@nestjs/core'
 import { FastifyAdapter, type NestFastifyApplication } from '@nestjs/platform-fastify'
+import type { FastifyListenOptions } from 'fastify'
 import { Logger } from 'nestjs-pino'
 
 import { AppModule } from './app.module'
+import { HttpListeners, listenerCount } from './common/http-listeners'
 import { registerImageBody } from './common/image-body'
 import { enableWebCors } from './common/web-cors'
 import type { Env } from './config/env.schema'
@@ -22,15 +24,22 @@ async function bootstrap(): Promise<void> {
   )
   app.useLogger(app.get(Logger))
   registerImageBody(app)
-  // SIGTERM 에 모듈의 onModuleDestroy 가 돈다. DB 풀이 거기서 닫힌다.
+  // SIGTERM 에 새 연결을 받지 않고, 처리 중이던 요청이 끝나면 DB 풀을 닫고 끝낸다.
   app.enableShutdownHooks()
 
   const config = app.get(ConfigService<Env, true>)
   enableWebCors(app, config.get('WEB_ORIGINS', { infer: true }))
+  const listeners = new HttpListeners(
+    app.getHttpAdapter().getInstance(),
+    listenerCount(config.get('HTTP_LISTENERS', { infer: true })),
+  )
+  // `reusePort` 는 Fastify 의 타입에 없지만 Fastify 가 받은 값을 `net.Server.listen` 에 그대로 넘긴다.
   await app.listen({
     port: config.get('PORT', { infer: true }),
     host: config.get('HOST', { infer: true }),
-  })
+    reusePort: listeners.reusePort,
+  } as FastifyListenOptions)
+  await listeners.openExtra()
 }
 
 void bootstrap()

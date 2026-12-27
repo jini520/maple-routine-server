@@ -21,10 +21,9 @@ const WAIT_MS = 300
 
 describe('SyncController', () => {
   let app: NestFastifyApplication
-  const sessions = { findByHash: jest.fn(), touch: jest.fn() }
+  const sessions = { findIdentity: jest.fn() }
   const users = {
     upsertByMapleId: jest.fn(),
-    findLoginAccount: jest.fn().mockResolvedValue({ nexonAccountId: 'a1' }),
     deletionRequestedAt: jest.fn(),
   }
   const pulls = { pull: jest.fn() }
@@ -58,7 +57,13 @@ describe('SyncController', () => {
   })
   afterAll(() => app.close())
   beforeEach(() => {
-    sessions.findByHash.mockReset().mockResolvedValue({ id: 'sid', userId: 'u1', platform: 'ios' })
+    sessions.findIdentity.mockReset().mockResolvedValue({
+      id: 'sid',
+      userId: 'u1',
+      platform: 'ios',
+      nexonAccountId: 'a1',
+      deletionRequestedAt: null,
+    })
     users.deletionRequestedAt.mockReset().mockResolvedValue(null)
     pulls.pull.mockReset().mockResolvedValue({ records: {} })
     pushes.push.mockReset().mockResolvedValue([])
@@ -81,7 +86,13 @@ describe('SyncController', () => {
 
   // 지울 사람에게 새 기록이 붙으면 30일 뒤 지울 때 다른 기기에 받은 기록이 남는다.
   it('계정 삭제를 예약한 사람은 account_deletion_pending 으로 403 이다', async () => {
-    users.deletionRequestedAt.mockResolvedValue(new Date())
+    sessions.findIdentity.mockResolvedValue({
+      id: 'sid',
+      userId: 'u1',
+      platform: 'ios',
+      nexonAccountId: 'a1',
+      deletionRequestedAt: new Date(),
+    })
 
     const res = await app.inject({
       method: 'POST',
@@ -185,7 +196,7 @@ describe('SyncController', () => {
     const push = await send('push', { records: [{}] })
     random.mockReturnValue(0.9999)
     const pull = await send('pull', { cursors: { nexonAccount: null, mapleIds: {} } })
-    const lookupsWhileFull = sessions.findByHash.mock.calls.length
+    const lookupsWhileFull = sessions.findIdentity.mock.calls.length
     random.mockRestore()
     finish()
     const firstDone = await first

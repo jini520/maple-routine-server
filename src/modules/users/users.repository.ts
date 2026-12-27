@@ -1,5 +1,5 @@
 import { Inject, Injectable } from '@nestjs/common'
-import { and, eq, gte, isNotNull, isNull, lt, sql } from 'drizzle-orm'
+import { and, eq, gte, isNull, lt, sql } from 'drizzle-orm'
 
 import { sha256Hex } from '../../common/hash'
 import { DB, type Db } from '../../database/database.module'
@@ -72,16 +72,6 @@ export class UsersRepository {
       await lockNexonAccounts(tx)
       return findOrCreateMapleIdAccount(tx, mapleId)
     })
-  }
-
-  /** 세션 경로의 계정. 세션은 사람만 가리키므로 그 사람의 로그인 계정 줄(`uid_hash` 가 있는 줄)을 찾는다. */
-  async findLoginAccount(userId: string): Promise<Omit<FoundAccount, 'id'> | null> {
-    const [row] = await this.db
-      .select({ nexonAccountId: nexonAccounts.id })
-      .from(nexonAccounts)
-      .where(and(eq(nexonAccounts.userId, userId), isNotNull(nexonAccounts.uidHash)))
-      .limit(1)
-    return row ?? null
   }
 
   /** 계정 삭제를 예약한다. 이미 적힌 시각은 안 덮는다. 덮으면 다시 누를 때마다 유예가 밀린다. */

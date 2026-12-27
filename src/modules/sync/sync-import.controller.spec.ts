@@ -15,10 +15,9 @@ const IDENTITY = { userId: 'u1', source: 'login', nexonAccountId: 'a1' }
 
 describe('SyncImportController', () => {
   let app: NestFastifyApplication
-  const sessions = { findByHash: jest.fn(), touch: jest.fn() }
+  const sessions = { findIdentity: jest.fn() }
   const users = {
     upsertByMapleId: jest.fn(),
-    findLoginAccount: jest.fn().mockResolvedValue({ nexonAccountId: 'a1' }),
     deletionRequestedAt: jest.fn(),
   }
   const imports = { import: jest.fn() }
@@ -45,7 +44,13 @@ describe('SyncImportController', () => {
   })
   afterAll(() => app.close())
   beforeEach(() => {
-    sessions.findByHash.mockReset().mockResolvedValue({ id: 'sid', userId: 'u1', platform: 'ios' })
+    sessions.findIdentity.mockReset().mockResolvedValue({
+      id: 'sid',
+      userId: 'u1',
+      platform: 'ios',
+      nexonAccountId: 'a1',
+      deletionRequestedAt: null,
+    })
     users.deletionRequestedAt.mockReset().mockResolvedValue(null)
     imports.import.mockReset().mockResolvedValue([])
   })
@@ -91,7 +96,7 @@ describe('SyncImportController', () => {
     const low = await send({ table: 'enhancementTotals', rows: [{}] })
     random.mockReturnValue(0.9999)
     const high = await send({ table: 'enhancementTotals', rows: [{}] })
-    const lookupsWhileFull = sessions.findByHash.mock.calls.length
+    const lookupsWhileFull = sessions.findIdentity.mock.calls.length
     finish()
     const firstDone = await first
     const unauthorized = await send({ table: 'enhancementTotals', rows: [{}] }, {})

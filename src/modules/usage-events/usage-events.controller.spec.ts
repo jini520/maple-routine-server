@@ -12,10 +12,9 @@ const batch = { platform: 'ios', appVersion: '1.0.13', events: [screen] }
 
 describe('UsageEventsController', () => {
   let app: NestFastifyApplication
-  const sessions = { findByHash: jest.fn(), touch: jest.fn() }
+  const sessions = { findIdentity: jest.fn() }
   const users = {
     upsertByMapleId: jest.fn(),
-    findLoginAccount: jest.fn().mockResolvedValue({ nexonAccountId: 'a1' }),
     deletionRequestedAt: jest.fn().mockResolvedValue(null),
   }
   const events = { insert: jest.fn() }
@@ -37,7 +36,13 @@ describe('UsageEventsController', () => {
   })
   afterAll(() => app.close())
   beforeEach(() => {
-    sessions.findByHash.mockReset().mockResolvedValue({ id: 'sid', userId: 'u1', platform: 'ios' })
+    sessions.findIdentity.mockReset().mockResolvedValue({
+      id: 'sid',
+      userId: 'u1',
+      platform: 'ios',
+      nexonAccountId: 'a1',
+      deletionRequestedAt: null,
+    })
     events.insert.mockReset().mockResolvedValue(undefined)
   })
 

@@ -36,6 +36,13 @@ describe('sanitizeBody', () => {
     expect(out.toString()).toBe('{"a":  1, "b":"한"}')
     expect(out.length).toBe(Buffer.byteLength(raw))
   })
+
+  // 쪽 하나가 870KB 까지다. 쪽마다 사본을 만들면 회차 하나가 받은 바이트만큼 메모리를 한 번 더 쓴다.
+  it('사본을 만들지 않고 받은 Buffer 를 고쳐 돌려준다', () => {
+    const body = Buffer.from('{"a":\n1}')
+
+    expect(sanitizeBody(body)).toBe(body)
+  })
 })
 
 describe('nextCursorOf', () => {

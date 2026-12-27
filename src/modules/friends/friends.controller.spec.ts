@@ -185,6 +185,24 @@ describe('FriendsController', () => {
     expect(slots.active).toBe(0)
   })
 
+  // 첫 토큰은 헤더를 내기 전에 받는다. 회차가 그 토큰을 이어 쓰지 않으면 작업마다 세션 줄을 다시 읽는다.
+  it('작업이 여럿인 회차 하나는 토큰을 한 번만 받는다', async () => {
+    nexon.page.mockResolvedValue({ status: 200, body: Buffer.from('{"count":0}') })
+
+    const res = await app.inject({
+      method: 'POST',
+      url: '/v1/friends/stream',
+      headers: bearer,
+      payload: {
+        tasks: ['01', '02', '03'].map((day) => ({ kind: 'cube', date: `2026-10-${day}` })),
+      },
+    })
+
+    expect(lines(res.rawPayload).at(-1)).toEqual({ t: 'end', reason: 'done' })
+    expect(nexon.page).toHaveBeenCalledTimes(3)
+    expect(tokens.tokenFor).toHaveBeenCalledTimes(1)
+  })
+
   it('앱이 끊으면 다음 쪽을 안 당기고 슬롯을 돌려준다', async () => {
     // inject 는 소켓이 없어 끊김을 못 낸다. 실제 포트로 열고 fetch 를 중간에 끊는다.
     await app.listen(0)

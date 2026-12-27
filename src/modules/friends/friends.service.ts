@@ -9,7 +9,7 @@ import { ReloginRequired, TokenService } from '../auth/token.service'
 import type { StreamTask } from './friends.dto'
 import { pathOf } from './lines'
 import { NdjsonOutput } from './ndjson-output'
-import { MAX_PAGES_PER_TASK, runStream } from './stream-run'
+import { heldToken, MAX_PAGES_PER_TASK, runStream } from './stream-run'
 
 /** 한 회차. 토큰을 받고, 응답을 가로채 NDJSON 을 흘리고, 끝나면 한 줄을 남긴다. */
 @Injectable()
@@ -33,7 +33,7 @@ export class FriendsService {
     tasks: readonly StreamTask[],
     reply: FastifyReply,
   ): Promise<void> {
-    const tokenFor = () => this.tokens.tokenFor(session.id)
+    const tokenFor = heldToken(() => this.tokens.tokenFor(session.id), Date.now)
     try {
       await tokenFor()
     } catch (error) {

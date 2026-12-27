@@ -1,6 +1,6 @@
 import { ReloginRequired } from '../auth/token.service'
 import type { StreamTask } from './friends.dto'
-import { type PageResult, type RunOptions, runStream } from './stream-run'
+import { heldToken, type PageResult, type RunOptions, runStream, TOKEN_HOLD_MS } from './stream-run'
 
 function page(body: string, status = 200): PageResult {
   return { status, body: Buffer.from(body) }
@@ -190,6 +190,63 @@ describe('runStream', () => {
         tasks: [cube('2026-10-01'), cube('2026-10-02')],
         fanout: 1,
         tokenFor,
+        fetchPage,
+        sink,
+      }),
+    )
+
+    expect(fetchPage).toHaveBeenCalledTimes(1)
+    expect(parsed(sink.lines).at(-1)).toEqual({ t: 'end', reason: 'relogin' })
+    expect(summary.reason).toBe('relogin')
+  })
+
+  // 토큰을 받을 때마다 세션 줄을 읽고 봉한 토큰을 연다. 작업이 12개인 회차가 세션 줄을 열 번쯤 읽었다.
+  it('작업이 여럿인 회차는 받은 토큰을 30초 동안 다시 쓰고, 30초가 지난 뒤의 작업은 다시 받는다', async () => {
+    let now = 1_000_000
+    const read = jest
+      .fn<Promise<string>, []>()
+      .mockResolvedValueOnce('AT1')
+      .mockResolvedValue('AT2')
+    const used: string[] = []
+    const fetchPage = jest.fn(async (_task: StreamTask, _cursor: string | null, token: string) => {
+      used.push(token)
+      // 셋째 작업을 마치면 30초가 지난다.
+      if (used.length === 3) now += TOKEN_HOLD_MS
+      return page('{"count":0}')
+    })
+
+    await runStream(
+      build({
+        tasks: ['01', '02', '03', '04', '05'].map((day) => cube(`2026-10-${day}`)),
+        fanout: 1,
+        now: () => now,
+        tokenFor: heldToken(read, () => now),
+        fetchPage,
+      }),
+    )
+
+    expect(used).toEqual(['AT1', 'AT1', 'AT1', 'AT2', 'AT2'])
+    expect(read).toHaveBeenCalledTimes(2)
+  })
+
+  it('다시 받다가 로그인이 만료되면 쥐고 있던 토큰을 쓰지 않고 end 는 relogin 이다', async () => {
+    let now = 1_000_000
+    const sink = sinkOf()
+    const read = jest
+      .fn<Promise<string>, []>()
+      .mockResolvedValueOnce('AT1')
+      .mockRejectedValue(new ReloginRequired('세션이 없다'))
+    const fetchPage = jest.fn(async () => {
+      now += TOKEN_HOLD_MS
+      return page('{"count":0}')
+    })
+
+    const summary = await runStream(
+      build({
+        tasks: [cube('2026-10-01'), cube('2026-10-02')],
+        fanout: 1,
+        now: () => now,
+        tokenFor: heldToken(read, () => now),
         fetchPage,
         sink,
       }),

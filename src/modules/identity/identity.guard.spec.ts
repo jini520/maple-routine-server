@@ -8,11 +8,20 @@ import { ALLOW_DELETION_PENDING, IdentityGuard, type IdentityRequest } from './i
 
 const HEX = 'ab'.repeat(32)
 
+/** 세션으로 찾은 신원 */
+const found = (over: Record<string, unknown> = {}) => ({
+  id: 'sid',
+  userId: 'u1',
+  platform: 'ios',
+  nexonAccountId: 'a1',
+  deletionRequestedAt: null,
+  ...over,
+})
+
 function build() {
-  const sessions = { findByHash: jest.fn(), touch: jest.fn() }
+  const sessions = { findIdentity: jest.fn() }
   const users = {
     upsertByMapleId: jest.fn(),
-    findLoginAccount: jest.fn().mockResolvedValue({ nexonAccountId: 'a1' }),
     deletionRequestedAt: jest.fn().mockResolvedValue(null),
   }
   const guard = new IdentityGuard(
@@ -42,26 +51,24 @@ function contextOf(
 }
 
 describe('IdentityGuard', () => {
-  // 마지막으로 쓴 시각이 남아야 오래 쓰지 않은 세션을 운영에서 가려낼 수 있다.
-  it('Bearer 세션이 살아 있으면 login 신원이고, 그 세션을 쓴 시각을 고친다', async () => {
+  // 세션으로 찾은 신원에 로그인 계정과 삭제 예약이 함께 있어, 가드는 DB 를 따로 읽지 않는다.
+  it('Bearer 세션이 살아 있으면 login 신원이고, 로그인 계정과 삭제 예약을 따로 읽지 않는다', async () => {
     const { guard, sessions, users } = build()
-    sessions.findByHash.mockResolvedValue({ id: 'sid', userId: 'u1', platform: 'ios' })
+    sessions.findIdentity.mockResolvedValue(found())
     const { context, request } = contextOf({ authorization: 'Bearer S' })
 
     await expect(guard.canActivate(context)).resolves.toBe(true)
 
-    expect(sessions.findByHash).toHaveBeenCalledWith(sha256('S'))
+    expect(sessions.findIdentity).toHaveBeenCalledWith(sha256('S'))
     expect(request.identity).toEqual({ userId: 'u1', source: 'login', nexonAccountId: 'a1' })
-    expect(users.findLoginAccount).toHaveBeenCalledWith('u1')
-    expect(sessions.touch).toHaveBeenCalledWith('sid')
+    expect(users.deletionRequestedAt).not.toHaveBeenCalled()
     expect(users.upsertByMapleId).not.toHaveBeenCalled()
   })
 
   // 세션은 로그인 콜백이 로그인 계정 줄을 만든 뒤에만 생긴다. 줄이 없으면 그 세션으로 적을 넥슨 계정이 없다.
   it('세션의 사람에게 로그인 계정 줄이 없으면 401 이다', async () => {
-    const { guard, sessions, users } = build()
-    sessions.findByHash.mockResolvedValue({ id: 'sid', userId: 'u1', platform: 'ios' })
-    users.findLoginAccount.mockResolvedValue(null)
+    const { guard, sessions } = build()
+    sessions.findIdentity.mockResolvedValue(found({ nexonAccountId: null }))
     const { context } = contextOf({ authorization: 'Bearer S' })
 
     await expect(guard.canActivate(context)).rejects.toThrow('Unauthorized')
@@ -69,7 +76,7 @@ describe('IdentityGuard', () => {
 
   it('세션이 죽었으면 메이플 ID 해시가 함께 와도 401 이다', async () => {
     const { guard, sessions, users } = build()
-    sessions.findByHash.mockResolvedValue(null)
+    sessions.findIdentity.mockResolvedValue(null)
     const { context } = contextOf({ authorization: 'Bearer DEAD', 'x-maple-id-hash': HEX })
 
     await expect(guard.canActivate(context)).rejects.toMatchObject({ status: 401 })
@@ -78,7 +85,7 @@ describe('IdentityGuard', () => {
 
   it('둘이 다 오면 세션이 이기고 메이플 ID 해시는 안 읽는다', async () => {
     const { guard, sessions, users } = build()
-    sessions.findByHash.mockResolvedValue({ id: 'sid', userId: 'u1', platform: 'ios' })
+    sessions.findIdentity.mockResolvedValue(found())
     const { context, request } = contextOf({ authorization: 'Bearer S', 'x-maple-id-hash': HEX })
 
     await guard.canActivate(context)
@@ -97,7 +104,7 @@ describe('IdentityGuard', () => {
 
     expect(users.upsertByMapleId).toHaveBeenCalledWith(HEX)
     expect(request.identity).toEqual({ userId: 'u2', source: 'key', nexonAccountId: 'a2' })
-    expect(sessions.findByHash).not.toHaveBeenCalled()
+    expect(sessions.findIdentity).not.toHaveBeenCalled()
   })
 
   // 키 해시는 1.0.14 까지의 앱만 보낸다. 1.1.0 서버가 그 앱을 받지 않는다.
@@ -123,9 +130,10 @@ describe('IdentityGuard', () => {
   describe('삭제 예약', () => {
     // 지울 사람에게 새 기록이 붙으면 30일 뒤 익명 표본에 섞여 남는다.
     it('예약된 사람의 쓰기는 403 account_deletion_pending 이다', async () => {
-      const { guard, sessions, users } = build()
-      sessions.findByHash.mockResolvedValue({ id: 'sid', userId: 'u1', platform: 'ios' })
-      users.deletionRequestedAt.mockResolvedValue(new Date('2026-11-04T00:00:00Z'))
+      const { guard, sessions } = build()
+      sessions.findIdentity.mockResolvedValue(
+        found({ deletionRequestedAt: new Date('2026-11-04T00:00:00Z') }),
+      )
       const { context } = contextOf({ authorization: 'Bearer S' })
 
       const thrown = await guard.canActivate(context).catch((error: unknown) => error)
@@ -137,13 +145,32 @@ describe('IdentityGuard', () => {
     })
 
     it('예약을 묻고 취소하는 경로는 지난다', async () => {
-      const { guard, sessions, users } = build()
-      sessions.findByHash.mockResolvedValue({ id: 'sid', userId: 'u1', platform: 'ios' })
-      users.deletionRequestedAt.mockResolvedValue(new Date('2026-11-04T00:00:00Z'))
+      const { guard, sessions } = build()
+      sessions.findIdentity.mockResolvedValue(
+        found({ deletionRequestedAt: new Date('2026-11-04T00:00:00Z') }),
+      )
       const { context, request } = contextOf({ authorization: 'Bearer S' }, true)
 
       await expect(guard.canActivate(context)).resolves.toBe(true)
       expect(request.identity?.userId).toBe('u1')
+    })
+
+    // 메이플 ID 해시의 신원은 담아 두지 않아 삭제 예약을 요청마다 읽는다.
+    it('메이플 ID 해시로 온 사람의 예약은 DB 에서 읽어 403 이고, 예약을 묻는 경로에서는 읽지 않는다', async () => {
+      const { guard, users } = build()
+      users.upsertByMapleId.mockResolvedValue({ id: 'u2', nexonAccountId: 'a2' })
+      users.deletionRequestedAt.mockResolvedValue(new Date('2026-11-04T00:00:00Z'))
+
+      await expect(
+        guard.canActivate(contextOf({ 'x-maple-id-hash': HEX }).context),
+      ).rejects.toBeInstanceOf(ForbiddenException)
+      expect(users.deletionRequestedAt).toHaveBeenCalledWith('u2')
+
+      users.deletionRequestedAt.mockClear()
+      await expect(
+        guard.canActivate(contextOf({ 'x-maple-id-hash': HEX }, true).context),
+      ).resolves.toBe(true)
+      expect(users.deletionRequestedAt).not.toHaveBeenCalled()
     })
   })
 })

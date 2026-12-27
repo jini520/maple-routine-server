@@ -13,11 +13,10 @@ const M2 = sha256Hex('m2')
 
 describe('SubAccountsController', () => {
   let app: NestFastifyApplication
-  const sessions = { findByHash: jest.fn(), touch: jest.fn() }
+  const sessions = { findIdentity: jest.fn() }
   const users = {
     upsertByMapleId: jest.fn(),
     deletionRequestedAt: jest.fn(),
-    findLoginAccount: jest.fn(),
   }
   const accounts = { registerSubAccount: jest.fn(), unregisterSubAccount: jest.fn() }
   const bearer = { authorization: 'Bearer S' }
@@ -39,10 +38,15 @@ describe('SubAccountsController', () => {
   })
   afterAll(() => app.close())
   beforeEach(() => {
-    sessions.findByHash.mockReset().mockResolvedValue({ id: 'sid', userId: 'u1', platform: 'ios' })
+    sessions.findIdentity.mockReset().mockResolvedValue({
+      id: 'sid',
+      userId: 'u1',
+      platform: 'ios',
+      nexonAccountId: 'a1',
+      deletionRequestedAt: null,
+    })
     users.upsertByMapleId.mockReset().mockResolvedValue({ id: 'u2', nexonAccountId: 'a2' })
     users.deletionRequestedAt.mockReset().mockResolvedValue(null)
-    users.findLoginAccount.mockReset().mockResolvedValue({ nexonAccountId: 'a1' })
     accounts.registerSubAccount.mockReset().mockResolvedValue('registered')
     accounts.unregisterSubAccount.mockReset().mockResolvedValue(undefined)
   })

@@ -100,6 +100,11 @@ export const envSchema = z.object({
   WAITING_ROOM_ADMIT_PER_S: z.coerce.number().positive().default(3),
   /** 대기실이 한 번에 들일 수 있는 기기 수의 상한. 평소의 짧은 몰림은 대기열 없이 받는다 */
   WAITING_ROOM_BURST: z.coerce.number().int().positive().default(10),
+  /**
+   * 대기실이 서버를 바쁘다고 보는 이벤트 루프 지연(ms). 가장 최근 1초의 평균이 이 값을 넘으면 기다리는 기기를 들이지 않는다. 조용한
+   * 서버의 지연은 10ms 아래다
+   */
+  WAITING_ROOM_BUSY_LOOP_DELAY_MS: z.coerce.number().positive().default(100),
   /** 기다리는 기기가 다음에 물을 초. 이 세 배 동안 묻지 않은 번호는 대기열에서 뺀다 */
   WAITING_ROOM_POLL_S: z.coerce.number().int().positive().default(3),
   /** 대기열에서 뺀 번호를 기억하는 초. 그 안에 돌아오면 원래 차례로 돌아간다 */

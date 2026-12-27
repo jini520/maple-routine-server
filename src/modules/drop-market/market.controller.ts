@@ -1,6 +1,12 @@
 import { Controller, Get, NotFoundException, Param, Req, Res } from '@nestjs/common'
 import type { FastifyReply, FastifyRequest } from 'fastify'
 
+import {
+  sendSharedAnswer,
+  SHARED_ANSWER_TTL_MS,
+  type SharedAnswer,
+} from '../../common/shared-answer'
+import { TimedMemo } from '../../common/timed-memo'
 import { MarketDailyRepository } from './market-daily.repository'
 
 /** 낸 MASPI 가 아직 없을 때의 몸. 앱은 0.00 과 평평한 선을 그린다. */
@@ -13,20 +19,33 @@ const EMPTY_MASPI_ETAG = '"empty-maspi"'
  */
 @Controller()
 export class MarketController {
+  /**
+   * 저장된 응답을 담아 두는 메모리. 낸 것이 없는 답은 담지 않는다. 없는 아이템 key 를 지어내 보내면 메모리에 쌓이기 때문이다. 몸이 작아
+   * 줄이는 것은 nginx 에 맡긴다
+   */
+  private readonly stored = new TimedMemo<SharedAnswer | null>(
+    SHARED_ANSWER_TTL_MS,
+    (answer) => answer !== null,
+  )
+
   constructor(private readonly repo: MarketDailyRepository) {}
+
+  private latest(key: string): Promise<SharedAnswer | null> {
+    return this.stored.get(key, () => this.repo.latestResponse(key))
+  }
 
   @Get('v1/market/maspi')
   async maspi(@Req() req: FastifyRequest, @Res() reply: FastifyReply): Promise<void> {
-    const stored = await this.repo.latestResponse('maspi')
-    await send(req, reply, stored ?? { body: EMPTY_MASPI, etag: EMPTY_MASPI_ETAG })
+    const stored = await this.latest('maspi')
+    await sendSharedAnswer(req, reply, stored ?? { body: EMPTY_MASPI, etag: EMPTY_MASPI_ETAG })
   }
 
   /** 1.1.0 까지의 앱은 목록과 상세에 `?world=` 를 붙인다. 시세는 거래권마다 하나라 보지 않는다. */
   @Get('v1/market/items')
   async items(@Req() req: FastifyRequest, @Res() reply: FastifyReply): Promise<void> {
-    const stored = await this.repo.latestResponse('items')
+    const stored = await this.latest('items')
     if (stored === null) throw new NotFoundException('낸 시세가 없다')
-    await send(req, reply, stored)
+    await sendSharedAnswer(req, reply, stored)
   }
 
   /** 반지는 레벨 아이템의 key(`<반지 key>_lv<레벨>`)로 부른다. 레벨마다 아이템 줄이 따로 있다. */
@@ -36,27 +55,8 @@ export class MarketController {
     @Req() req: FastifyRequest,
     @Res() reply: FastifyReply,
   ): Promise<void> {
-    const stored = await this.repo.latestResponse(`item:${itemKey}:general`)
+    const stored = await this.latest(`item:${itemKey}:general`)
     if (stored === null) throw new NotFoundException('신뢰할 수 있는 시세가 아니다')
-    await send(req, reply, stored)
+    await sendSharedAnswer(req, reply, stored)
   }
-}
-
-async function send(
-  req: FastifyRequest,
-  reply: FastifyReply,
-  stored: { body: string; etag: string },
-): Promise<void> {
-  void reply.header('etag', stored.etag).header('cache-control', 'no-cache')
-  if (matches(req.headers['if-none-match'], stored.etag)) {
-    await reply.code(304).send()
-    return
-  }
-  await reply.type('application/json; charset=utf-8').send(stored.body)
-}
-
-/** nginx 가 gzip 으로 줄이면 ETag 앞에 `W/` 를 붙인다. 앱은 그 값을 되돌려 보내므로 약한 비교로 본다. */
-function matches(header: string | undefined, etag: string): boolean {
-  if (header === undefined) return false
-  return header.split(',').some((t) => t.trim().replace(/^W\//, '') === etag)
 }

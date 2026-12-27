@@ -1,3 +1,5 @@
+import { getEventListeners } from 'node:events'
+
 import type { ConfigService } from '@nestjs/config'
 
 import type { Env } from '../config/env.schema'
@@ -76,11 +78,32 @@ describe('NexonBucket', () => {
     expect(fn).not.toHaveBeenCalled()
   })
 
-  it('drain 은 이 초의 남은 몫을 비운다', async () => {
+  // 회차 하나가 signal 하나로 수백 쪽을 부른다. 쪽마다 리스너를 남기면 회차가 끝날 때까지 쌓인다.
+  it('기다리다 나간 요청은 signal 에 건 리스너를 남기지 않는다', async () => {
+    const bucket = bucketOf(50)
+    const ctrl = new AbortController()
+
+    await Promise.all(
+      Array.from({ length: 5 }, () => bucket.run('ios', ctrl.signal, async () => undefined)),
+    )
+
+    expect(getEventListeners(ctrl.signal, 'abort')).toHaveLength(0)
+  })
+
+  // 넥슨의 한도는 1초 단위다. 429 를 받은 뒤 곧바로 다시 내보내면 같은 1초에 또 걸린다.
+  it('drain 뒤 1초 동안은 그 플랫폼의 새 요청을 내보내지 않고, 다른 플랫폼은 그대로 내보낸다', async () => {
     const bucket = bucketOf(5)
-    await bucket.drain('ios')
+    bucket.drain('ios')
     const t0 = Date.now()
-    await bucket.run('ios', never, async () => undefined)
-    expect(Date.now() - t0).toBeGreaterThanOrEqual(700)
+    const started: Record<string, number> = {}
+    await Promise.all(
+      (['ios', 'android'] as const).map((platform) =>
+        bucket.run(platform, never, async () => {
+          started[platform] = Date.now() - t0
+        }),
+      ),
+    )
+    expect(started.ios).toBeGreaterThanOrEqual(990)
+    expect(started.android).toBeLessThan(200)
   })
 })

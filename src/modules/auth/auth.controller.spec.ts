@@ -13,7 +13,7 @@ describe('AuthController', () => {
     redeem: jest.fn(),
     logout: jest.fn().mockResolvedValue(undefined),
   }
-  const sessions = { findByHash: jest.fn(), touch: jest.fn() }
+  const sessions = { findIdentity: jest.fn() }
 
   beforeAll(async () => {
     const moduleRef = await Test.createTestingModule({
@@ -32,7 +32,7 @@ describe('AuthController', () => {
     auth.start.mockReset()
     auth.callback.mockReset()
     auth.redeem.mockReset()
-    sessions.findByHash.mockReset()
+    sessions.findIdentity.mockReset()
   })
 
   it('POST /v1/auth/nexon/login 은 platform 을 검사하고 authorizeUrl 과 redeemKey 를 돌려준다', async () => {
@@ -112,7 +112,13 @@ describe('AuthController', () => {
     const noAuth = await app.inject({ method: 'DELETE', url: '/v1/auth/nexon/session' })
     expect(noAuth.statusCode).toBe(401)
 
-    sessions.findByHash.mockResolvedValue({ id: 'sid', userId: 'uid', platform: 'ios' })
+    sessions.findIdentity.mockResolvedValue({
+      id: 'sid',
+      userId: 'uid',
+      platform: 'ios',
+      nexonAccountId: 'a1',
+      deletionRequestedAt: null,
+    })
     const res = await app.inject({
       method: 'DELETE',
       url: '/v1/auth/nexon/session',

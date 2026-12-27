@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto'
+import { gunzipSync } from 'node:zlib'
 
 import { Logger } from '@nestjs/common'
 
@@ -32,8 +33,8 @@ const empty = (body: object) => ({
   section: jest.fn().mockResolvedValue({ updatedAt: null, ...body }),
 })
 
-/** 칸 시각 쿼리만 흉내 내는 DB. `set` 으로 다음 쿼리가 낼 시각을 바꾼다. */
-function stampDb(initial: string): { db: Db; set: (stamp: string) => void } {
+/** 칸 시각 쿼리만 흉내 내는 DB. `set` 으로 다음 쿼리가 낼 시각을 바꾼다. `reads` 는 쿼리를 보낸 수다. */
+function stampDb(initial: string): { db: Db; set: (stamp: string) => void; reads: () => number } {
   let stamp = initial
   const db = { execute: jest.fn(() => Promise.resolve({ rows: [{ stamp }] })) }
   return {
@@ -41,8 +42,11 @@ function stampDb(initial: string): { db: Db; set: (stamp: string) => void } {
     set: (next) => {
       stamp = next
     },
+    reads: () => db.execute.mock.calls.length,
   }
 }
+
+const T0 = Date.parse('2026-11-20T03:00:00.000Z')
 
 const NO_PACK = { packOf: () => Promise.resolve(null) }
 /** 자르지 않고 받은 목록을 그대로 낸다 */
@@ -287,7 +291,9 @@ describe('GameDataService.response', () => {
     expect(bosses.section).toHaveBeenCalledTimes(1)
   })
 
-  it('칸 시각이 바뀌면 다음 요청이 다시 읽은 응답이다', async () => {
+  // 앱이 켤 때와 돌아올 때마다 묻는다. 관리 화면에서 고친 값이 앱에 닿기까지 2초까지 늦는다.
+  it('칸 시각은 2초에 한 번만 읽고, 바뀐 칸 시각을 읽은 요청부터 다시 읽은 응답이다', async () => {
+    const now = jest.spyOn(Date, 'now').mockReturnValue(T0)
     const changed: BossesSection = { ...catalog, updatedAt: '2026-11-20T01:00:00.000Z' }
     const bosses = {
       section: jest.fn().mockResolvedValueOnce(catalog).mockResolvedValueOnce(changed),
@@ -297,8 +303,14 @@ describe('GameDataService.response', () => {
 
     const first = await sut.response()
     stamps.set('b')
+    now.mockReturnValue(T0 + 1_999)
+    expect(await sut.response()).toEqual(first)
+    expect(stamps.reads()).toBe(1)
+
+    now.mockReturnValue(T0 + 2_000)
     const second = await sut.response()
 
+    expect(stamps.reads()).toBe(2)
     expect(bosses.section).toHaveBeenCalledTimes(2)
     expect(JSON.parse(second.body)).toMatchObject({ bosses: changed })
     expect(second.etag).not.toBe(first.etag)
@@ -306,16 +318,16 @@ describe('GameDataService.response', () => {
 
   // 칸 시각을 안 올리는 쓰기(빠진 경로 · SQL 직접 수정)도 이 간격 안에 앱에 닿아야 한다.
   it('담은 지 5분이 지나면 칸 시각이 같아도 다시 만든다', async () => {
-    const now = jest.spyOn(Date, 'now').mockReturnValue(Date.parse('2026-11-20T03:00:00.000Z'))
+    const now = jest.spyOn(Date, 'now').mockReturnValue(T0)
     const bosses = { section: jest.fn().mockResolvedValue(catalog) }
     const sut = service(bosses, stampDb('a').db)
 
     await sut.response()
-    now.mockReturnValue(Date.parse('2026-11-20T03:04:59.999Z'))
+    now.mockReturnValue(T0 + 5 * 60_000 - 1)
     await sut.response()
     expect(bosses.section).toHaveBeenCalledTimes(1)
 
-    now.mockReturnValue(Date.parse('2026-11-20T03:05:00.000Z'))
+    now.mockReturnValue(T0 + 5 * 60_000)
     await sut.response()
     expect(bosses.section).toHaveBeenCalledTimes(2)
   })
@@ -348,6 +360,14 @@ describe('GameDataService.response', () => {
     const { body, etag } = await sut.response()
 
     expect(etag).toBe(`"${createHash('sha1').update(body).digest('hex')}"`)
+  })
+
+  it('담아 둔 응답에 몸을 gzip 으로 줄인 것이 함께 있다', async () => {
+    const sut = service({ section: jest.fn().mockResolvedValue(catalog) }, stampDb('a').db)
+
+    const { body, gzipped } = await sut.response()
+
+    expect(gunzipSync(gzipped).toString()).toBe(body)
   })
 })
 

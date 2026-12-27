@@ -34,7 +34,7 @@ function answersOf(payload: Buffer): Answer[] {
 
 describe('NexonProxyController', () => {
   let app: NestFastifyApplication
-  const sessions = { findByHash: jest.fn(), touch: jest.fn() }
+  const sessions = { findIdentity: jest.fn() }
   const nexon = { enabled: true, forward: jest.fn() }
   const bearer = { authorization: 'Bearer SESSION' }
 
@@ -68,16 +68,21 @@ describe('NexonProxyController', () => {
   })
   afterAll(() => app.close())
   beforeEach(() => {
-    sessions.findByHash.mockReset()
-    sessions.findByHash.mockResolvedValue({ id: 'sid', userId: 'uid', platform: 'web' })
-    sessions.touch.mockReset()
+    sessions.findIdentity.mockReset()
+    sessions.findIdentity.mockResolvedValue({
+      id: 'sid',
+      userId: 'uid',
+      platform: 'web',
+      nexonAccountId: 'a1',
+      deletionRequestedAt: null,
+    })
     nexon.enabled = true
     nexon.forward.mockReset()
   })
 
   it('세션이 없거나 죽었으면 401 이고 넥슨을 부르지 않는다', async () => {
     expect((await post({ paths: [BASIC] }, {})).statusCode).toBe(401)
-    sessions.findByHash.mockResolvedValue(null)
+    sessions.findIdentity.mockResolvedValue(null)
     expect((await post({ paths: [BASIC] })).statusCode).toBe(401)
     expect(nexon.forward).not.toHaveBeenCalled()
   })

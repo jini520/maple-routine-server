@@ -2,6 +2,8 @@ import { createHash } from 'node:crypto'
 
 import { Inject, Injectable, Logger, type OnApplicationBootstrap } from '@nestjs/common'
 
+import { gzipped, SHARED_ANSWER_TTL_MS } from '../../common/shared-answer'
+import { TimedMemo } from '../../common/timed-memo'
 import { DB, type Db } from '../../database/database.module'
 import { AppImagesRepository, type AppImagesSection } from '../app-images/app-images.repository'
 import { AssetPacks, type AssetPackView } from '../assets/asset-pack'
@@ -100,6 +102,8 @@ interface Built {
   builtAt: number
   body: string
   etag: string
+  /** 몸을 gzip 으로 줄인 것. 통째로 받는 답이 1.2MB 라, 요청마다 줄이지 않고 만들 때 한 번만 줄인다 */
+  gzipped: Buffer
 }
 
 /**
@@ -113,6 +117,8 @@ export class GameDataService implements OnApplicationBootstrap {
   private readonly logger = new Logger(GameDataService.name)
   private built: Built | null = null
   private building: Promise<Built> | null = null
+  /** 읽은 칸 시각. 앱이 켤 때와 돌아올 때마다 묻는 경로라 요청마다 읽지 않는다 */
+  private readonly stamps = new TimedMemo<string>(SHARED_ANSWER_TTL_MS)
 
   constructor(
     private readonly bosses: BossesRepository,
@@ -150,12 +156,12 @@ export class GameDataService implements OnApplicationBootstrap {
   }
 
   /**
-   * 응답 몸 JSON 과 그 해시 ETag. 칸 시각이 같고 담은 지 5분 안이면 담아 둔 것을 낸다.
+   * 응답 몸 JSON 과 그 해시 ETag, 몸을 gzip 으로 줄인 것. 칸 시각이 같고 담은 지 5분 안이면 담아 둔 것을 낸다.
    *
    * 요청마다 몸을 만들면 304 로 끝나는 요청도 칸을 다 읽고 1MB 를 직렬화해서 몰리는 때 서버가 막힌다.
    */
-  async response(): Promise<{ body: string; etag: string }> {
-    const stamp = await gameDataStamp(this.db)
+  async response(): Promise<{ body: string; etag: string; gzipped: Buffer }> {
+    const stamp = await this.stamps.get('stamp', () => gameDataStamp(this.db))
     const built = this.built
     if (built !== null && built.stamp === stamp && Date.now() - built.builtAt < MAX_AGE_MS)
       return built
@@ -167,13 +173,14 @@ export class GameDataService implements OnApplicationBootstrap {
     if (this.building !== null) return this.building
     const builtAt = Date.now()
     this.building = this.snapshot()
-      .then((snapshot) => {
+      .then(async (snapshot) => {
         const body = JSON.stringify(snapshot)
         const next: Built = {
           stamp,
           builtAt,
           body,
           etag: `"${createHash('sha1').update(body).digest('hex')}"`,
+          gzipped: await gzipped(body),
         }
         this.built = next
         return next

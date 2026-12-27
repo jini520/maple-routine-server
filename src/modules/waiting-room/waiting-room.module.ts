@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common'
 
 import { SyncModule } from '../sync/sync.module'
+import { ServerLoadService } from './server-load.service'
 import { WaitingRoomController } from './waiting-room.controller'
 import { WaitingRoomService } from './waiting-room.service'
 
@@ -8,6 +9,6 @@ import { WaitingRoomService } from './waiting-room.service'
 @Module({
   imports: [SyncModule],
   controllers: [WaitingRoomController],
-  providers: [WaitingRoomService],
+  providers: [ServerLoadService, WaitingRoomService],
 })
 export class WaitingRoomModule {}

@@ -28,14 +28,16 @@ export function pathOf(task: StreamTask, cursor: string | null): string {
   }
 }
 
-/** 개행과 CR 을 공백으로 바꾼 사본. JSON 문자열 안에는 날개행이 올 수 없어 모든 개행이 공백이어도 뜻이 안 바뀐다. */
+/**
+ * 받은 본문의 개행과 CR 을 그 자리에서 공백으로 바꾼다. JSON 문자열 안에는 날개행이 올 수 없어 모든 개행이 공백이어도 뜻이 안 바뀐다.
+ *
+ * 사본을 만들지 않는다. 쪽 하나가 870KB 까지라 사본은 회차가 받은 바이트만큼 메모리를 한 번 더 쓴다.
+ */
 export function sanitizeBody(body: Buffer): Buffer {
-  const out = Buffer.from(body)
-  for (let i = 0; i < out.length; i += 1) {
-    const byte = out[i]
-    if (byte === 0x0a || byte === 0x0d) out[i] = 0x20
+  for (const byte of [0x0a, 0x0d]) {
+    for (let at = body.indexOf(byte); at >= 0; at = body.indexOf(byte, at + 1)) body[at] = 0x20
   }
-  return out
+  return body
 }
 
 /** 본문에서 next_cursor 를 꺼낸다. 없거나 비었거나 null 이면 null 이다. 본문을 파싱하지 않는다. */

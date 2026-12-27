@@ -63,6 +63,28 @@ export interface RunSummary {
 export const MAX_PAGES_PER_TASK = 50
 
 /**
+ * 회차가 받은 토큰을 다시 쓰는 시간. 토큰은 만료 60초 전부터 갱신하므로, 받은 지 이 시간 안이면 만료된 토큰으로 넥슨을 부르지 않는다.
+ * 60초보다 길면 만료된 토큰으로 부른다.
+ */
+export const TOKEN_HOLD_MS = 30_000
+
+/**
+ * 회차 하나가 받은 토큰을 30초 동안 다시 주는 함수. 회차가 쥐고 회차가 끝나면 버려서, 연 토큰이 서버 메모리에 회차보다 오래 남지 않는다.
+ *
+ * @param read 세션 줄을 읽어 토큰을 여는 함수. 부를 때마다 DB 를 읽는다
+ * @example const tokenFor = heldToken(() => this.tokens.tokenFor(session.id), Date.now)
+ */
+export function heldToken(read: () => Promise<string>, now: () => number): () => Promise<string> {
+  let held: { token: string; at: number } | null = null
+  return async () => {
+    if (held !== null && now() - held.at < TOKEN_HOLD_MS) return held.token
+    const token = await read()
+    held = { token, at: now() }
+    return token
+  }
+}
+
+/**
  * 작업 목록을 fanout 개의 일꾼이 나눠 돌며 쪽마다 줄을 흘린다.
  *
  * 시간과 바이트는 새 작업을 시작할 때만 본다. 진행 중 작업을 자르면 그 작업이 매 회차 같은

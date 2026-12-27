@@ -104,15 +104,6 @@ describeDb('UsersRepository', () => {
     expect(await db.select().from(nexonAccounts)).toHaveLength(1)
   })
 
-  it('세션 경로는 그 사람의 로그인 계정을 찾는다', async () => {
-    const { id, nexonAccountId } = await repo.upsertByNexonUid('uid-1')
-    const keyUser = await repo.upsertByMapleId('m1')
-
-    await expect(repo.findLoginAccount(id)).resolves.toEqual({ nexonAccountId })
-    await expect(repo.findLoginAccount(keyUser.id)).resolves.toBeNull()
-    await expect(repo.findLoginAccount('00000000-0000-4000-8000-000000000000')).resolves.toBeNull()
-  })
-
   // 다시 누를 때마다 시각을 덮으면 유예가 끝없이 밀린다.
   it('삭제 예약은 처음 시각을 남기고, 취소하면 비운다', async () => {
     const { id } = await repo.upsertByNexonUid('uid-1')

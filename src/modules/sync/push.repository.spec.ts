@@ -517,6 +517,319 @@ describeDb('SyncPushRepository', () => {
   })
 
   // 판매가는 시세를 재는 표라 서버가 드롭을 받을 때 적는다. 지운 처치의 판매가가 시세에 남으면 안 된다.
+  /** 질의 수를 세는 저장소. 끝나면 `end` 로 연결을 닫는다. */
+  const countedRepo = () => {
+    const pool = new Pool({ connectionString: TEST_DATABASE_URL })
+    const counter = { queries: 0 }
+    const counted = new SyncPushRepository(
+      drizzle(pool, { schema, logger: { logQuery: () => (counter.queries += 1) } }),
+    )
+    return { counted, counter, end: () => pool.end() }
+  }
+  /** 결과마다 받았으면 남은 줄이 known 의 몇 번째 줄인지, 거절이면 그 코드 */
+  const shapeOf = (
+    results: { ok: boolean; code?: string | null; id?: string | null }[],
+    known: { id: string }[],
+  ) => results.map((r) => (r.ok ? `ok:${known.findIndex((row) => row.id === r.id)}` : r.code))
+
+  // 강화 내역을 받은 기기는 날마다 강화 합계를 수십 건씩 올린다. 한 건씩 적으면 건마다 트랜잭션을 열고 질의가 여덟 번쯤 나간다.
+  it('이어진 강화 합계 넣기는 한 건씩 보낼 때와 같은 결과 · 줄을 남기고, 처음 보는 줄의 질의 수는 건수에 비례하지 않는다', async () => {
+    const caseOf = (mapleId: string, ocid: string, foreign: string) => {
+      const mine = (over: Record<string, unknown> = {}) => total({ mapleId, ocid, ...over })
+      const gone = mine({ historyDate: '2026-09-01' })
+      const kept = mine({ historyDate: '2026-09-02' })
+      const same = mine({ historyDate: '2026-09-03' })
+      const fresh = mine()
+      return {
+        gone,
+        before: [gone, kept, same],
+        rows: [
+          fresh,
+          // 한 요청 안의 같은 합계. 내용이 같으면 앞 줄로 받고 다르면 duplicate_record 다.
+          { ...fresh, id: randomUUID() },
+          { ...fresh, id: randomUUID(), attemptCount: 9 },
+          // 서버에 살아 있는 같은 합계. 내용이 다르면 duplicate_record 다.
+          { ...kept, id: randomUUID(), attemptCount: 9 },
+          { ...kept, id: randomUUID() },
+          // 같은 합계의 지운 줄은 되살린다.
+          { ...gone, id: randomUUID(), attemptCount: 5 },
+          // 같은 id 의 줄은 값이 다르면 덮고 같으면 둔다.
+          { ...kept, attemptCount: 7 },
+          same,
+          mine({ mapleId: foreign }),
+          mine({ historyDate: '2026-09-04', correctedCostMeso: -1 }),
+          ...Array.from({ length: 40 }, (_, i) =>
+            mine({
+              historyDate: `2026-08-${String((i % 28) + 1).padStart(2, '0')}`,
+              itemName: `장비 ${i}`,
+            }),
+          ),
+        ],
+      }
+    }
+    const prepare = async (identity: IdentityContext, c: ReturnType<typeof caseOf>) => {
+      for (const row of c.before) await push(identity, upsert('enhancementTotals', row))
+      await push(identity, remove('enhancementTotals', { id: c.gone.id }))
+    }
+    const one = caseOf(M_ME, O_ME, M_OTHER)
+    await prepare(me, one)
+    const oneResults = []
+    for (const row of one.rows)
+      oneResults.push(...(await push(me, upsert('enhancementTotals', row))))
+
+    const run = caseOf(M_OTHER, O_ALT, M_ME)
+    await prepare(other, run)
+    const sameStamp = async () =>
+      (await stamps('enhancement_totals')).find((row) => row.id === run.before[2].id)
+    const untouched = await sameStamp()
+    const { counted, counter, end } = countedRepo()
+    const runResults = await counted.push(
+      other,
+      run.rows.map((row) => upsert('enhancementTotals', row)),
+    )
+    await end()
+
+    const known = (c: ReturnType<typeof caseOf>) => [...c.rows, ...c.before]
+    expect(shapeOf(runResults, known(run))).toEqual(shapeOf(oneResults, known(one)))
+    expect(shapeOf(runResults, known(run)).slice(0, 10)).toEqual([
+      'ok:0',
+      'ok:0',
+      'duplicate_record',
+      'duplicate_record',
+      'ok:6',
+      'ok:50',
+      'ok:6',
+      'ok:7',
+      'maple_id_not_registered',
+      null,
+    ])
+    const saved = async (c: ReturnType<typeof caseOf>) =>
+      (await db.select().from(enhancementTotals))
+        .filter((r) => known(c).some((row) => row.id === r.id))
+        .map((r) => [
+          known(c).findIndex((row) => row.id === r.id),
+          r.deletedAt === null,
+          r.historyDate,
+          r.itemName,
+          r.attemptCount,
+        ])
+        .sort((a, b) => Number(a[0]) - Number(b[0]))
+    expect(await saved(run)).toEqual(await saved(one))
+    expect((await saved(run)).length).toBe(44)
+    // 값이 같은 줄은 다시 적지 않아 고친 시각도 그대로다.
+    expect(await sameStamp()).toEqual(untouched)
+    // 처음 보는 41줄은 여러 줄 넣기 한 번에 든다. 한 건씩이면 건마다 질의가 여덟 번쯤이라 400번이 넘는다.
+    expect(counter.queries).toBeLessThan(90)
+  })
+
+  // 심볼과 헥사 폼을 한 번 열면 캐릭터의 레벨이 한꺼번에 올라온다.
+  it('이어진 기억한 레벨 넣기는 한 건씩 보낼 때와 같은 결과 · 줄을 남기고, 처음 보는 줄의 질의 수는 건수에 비례하지 않는다', async () => {
+    const [group] = await db
+      .insert(schema.symbolGroups)
+      .values({
+        key: 'arcane',
+        name: '아케인',
+        maxLevel: 20,
+        defaultFromLevel: 1,
+        defaultToLevel: 20,
+        sortOrder: 0,
+      })
+      .returning({ id: schema.symbolGroups.id })
+    const iconAssetId = await insertAsset(db, 'items/vanishing_journey.png')
+    const symbolIds = (
+      await db
+        .insert(schema.symbols)
+        .values(
+          Array.from({ length: 33 }, (_, i) => ({
+            key: `symbol_${i}`,
+            groupId: group.id,
+            name: `심볼 ${i}`,
+            requiredLevel: 200,
+            iconAssetId,
+            sortOrder: i,
+          })),
+        )
+        .returning({ id: schema.symbols.id })
+    ).map((row) => row.id)
+    const caseOf = (mapleId: string, ocid: string, foreign: string) => {
+      const level = (targetId: string, over: Record<string, unknown> = {}) => ({
+        id: randomUUID(),
+        mapleId,
+        ocid,
+        type: 'symbol',
+        targetId,
+        level: 5,
+        ...over,
+      })
+      const gone = level(symbolIds[30])
+      const kept = level(symbolIds[31])
+      const fresh = level(symbolIds[32])
+      return {
+        gone,
+        before: [gone, kept],
+        rows: [
+          fresh,
+          { ...fresh, id: randomUUID() },
+          { ...fresh, id: randomUUID(), level: 9 },
+          { ...kept, id: randomUUID(), level: 9 },
+          { ...gone, id: randomUUID(), level: 7 },
+          { ...kept, level: 8 },
+          level(symbolIds[0], { type: 'hexa' }),
+          level(ref.contentId),
+          level(symbolIds[0], { mapleId: foreign }),
+          ...symbolIds.slice(0, 30).map((id) => level(id)),
+        ],
+      }
+    }
+    const prepare = async (identity: IdentityContext, c: ReturnType<typeof caseOf>) => {
+      for (const row of c.before) await push(identity, upsert('rememberedLevels', row))
+      await push(identity, remove('rememberedLevels', { id: c.gone.id }))
+    }
+    const one = caseOf(M_ME, O_ME, M_OTHER)
+    await prepare(me, one)
+    const oneResults = []
+    for (const row of one.rows)
+      oneResults.push(...(await push(me, upsert('rememberedLevels', row))))
+
+    const run = caseOf(M_OTHER, O_ALT, M_ME)
+    await prepare(other, run)
+    const { counted, counter, end } = countedRepo()
+    const runResults = await counted.push(
+      other,
+      run.rows.map((row) => upsert('rememberedLevels', row)),
+    )
+    await end()
+
+    const known = (c: ReturnType<typeof caseOf>) => [...c.rows, ...c.before]
+    expect(shapeOf(runResults, known(run))).toEqual(shapeOf(oneResults, known(one)))
+    expect(shapeOf(runResults, known(run)).slice(0, 9)).toEqual([
+      'ok:0',
+      'ok:0',
+      'duplicate_record',
+      'duplicate_record',
+      'ok:39',
+      'ok:5',
+      null,
+      null,
+      'maple_id_not_registered',
+    ])
+    const saved = async (c: ReturnType<typeof caseOf>) =>
+      (await db.select().from(schema.rememberedLevels))
+        .filter((r) => known(c).some((row) => row.id === r.id))
+        .map((r) => [
+          known(c).findIndex((row) => row.id === r.id),
+          r.deletedAt === null,
+          symbolIds.indexOf(r.targetId),
+          r.level,
+        ])
+        .sort((a, b) => Number(a[0]) - Number(b[0]))
+    expect(await saved(run)).toEqual(await saved(one))
+    expect((await saved(run)).length).toBe(33)
+    // 처음 보는 31줄은 여러 줄 넣기 한 번에 든다. 한 건씩이면 건마다 질의가 아홉 번쯤이라 300번이 넘는다.
+    expect(counter.queries).toBeLessThan(80)
+  })
+
+  // 강화 내역을 처음 받은 기기는 다 받은 날을 API 종류마다 수백 일씩 올린다.
+  it('이어진 굳은 날 넣기는 한 건씩 보낼 때와 같은 결과 · 줄을 남기고, 질의 수는 건수에 비례하지 않는다', async () => {
+    const caseOf = (mapleId: string, foreign: string) => {
+      const day = (historyDate: string, over: Record<string, unknown> = {}) => ({
+        mapleId,
+        apiType: 'cube',
+        historyDate,
+        ...over,
+      })
+      return {
+        before: [day('2026-09-01'), day('2026-09-02')],
+        rows: [
+          day('2026-09-03'),
+          day('2026-09-03'),
+          // 지운 날은 되살리고 살아 있는 날은 고치지 않는다.
+          day('2026-09-01'),
+          day('2026-09-02'),
+          day('2026-09-03', { mapleId: foreign }),
+          day('2026-09-03', { apiType: 'starforce' }),
+          { mapleId, apiType: 'cube' },
+          ...Array.from({ length: 40 }, (_, i) =>
+            day(`2026-08-${String((i % 28) + 1).padStart(2, '0')}`, {
+              apiType: i < 28 ? 'cube' : 'potential',
+            }),
+          ),
+        ],
+      }
+    }
+    const days = async (nexonAccountId: string) =>
+      (
+        await db
+          .select()
+          .from(enhancementSettledDays)
+          .where(eq(enhancementSettledDays.nexonAccountId, nexonAccountId))
+      )
+        .map((r) => ({
+          id: r.id,
+          key: `${r.apiType}:${r.historyDate}`,
+          alive: r.deletedAt === null,
+          seq: r.changeSeq,
+        }))
+        .sort((a, b) => a.key.localeCompare(b.key))
+    const prepare = async (identity: IdentityContext, c: ReturnType<typeof caseOf>) => {
+      for (const row of c.before) await push(identity, upsert('enhancementSettledDays', row))
+      await db
+        .update(enhancementSettledDays)
+        .set({ deletedAt: new Date() })
+        .where(
+          sql`${enhancementSettledDays.nexonAccountId} = ${identity.nexonAccountId} AND ${enhancementSettledDays.historyDate} = '2026-09-01'`,
+        )
+    }
+    /** 결과마다 받았으면 그 날의 열쇠, 거절이면 그 코드 */
+    const shape = async (
+      results: { ok: boolean; code?: string | null; id?: string | null }[],
+      nexonAccountId: string,
+    ) => {
+      const saved = await days(nexonAccountId)
+      return results.map((r) => (r.ok ? saved.find((row) => row.id === r.id)?.key : r.code))
+    }
+    const one = caseOf(M_ME, M_OTHER)
+    await prepare(me, one)
+    const oneResults = []
+    for (const row of one.rows) {
+      oneResults.push(...(await push(me, upsert('enhancementSettledDays', row))))
+    }
+
+    const run = caseOf(M_OTHER, M_ME)
+    await prepare(other, run)
+    const aliveBefore = (await days(other.nexonAccountId)).find(
+      (row) => row.key === 'cube:2026-09-02',
+    )
+    const { counted, counter, end } = countedRepo()
+    const runResults = await counted.push(
+      other,
+      run.rows.map((row) => upsert('enhancementSettledDays', row)),
+    )
+    await end()
+
+    const runShape = await shape(runResults, other.nexonAccountId)
+    expect(runShape).toEqual(await shape(oneResults, me.nexonAccountId))
+    expect(runShape.slice(0, 7)).toEqual([
+      'cube:2026-09-03',
+      'cube:2026-09-03',
+      'cube:2026-09-01',
+      'cube:2026-09-02',
+      'maple_id_not_registered',
+      'starforce:2026-09-03',
+      null,
+    ])
+    const keys = async (nexonAccountId: string) =>
+      (await days(nexonAccountId)).map((row) => [row.key, row.alive])
+    expect(await keys(other.nexonAccountId)).toEqual(await keys(me.nexonAccountId))
+    expect((await keys(other.nexonAccountId)).length).toBe(44)
+    const aliveAfter = (await days(other.nexonAccountId)).find(
+      (row) => row.key === 'cube:2026-09-02',
+    )
+    expect(aliveAfter?.seq).toBe(aliveBefore?.seq)
+    // 한 건씩이면 건마다 질의가 일곱 번쯤이라 300번이 넘는다.
+    expect(counter.queries).toBeLessThan(20)
+  })
+
   it('가격을 적은 드롭은 판매가 줄을 적고, 수익 건을 지우면 그 드롭에 표식을 적고 판매가 줄을 지운다', async () => {
     const first = entry()
     const priced = drop(first.id)

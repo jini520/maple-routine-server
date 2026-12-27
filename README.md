@@ -219,9 +219,15 @@ sudo -u postgres psql maple_routine
   gzip_types application/json;
   ```
 
-  - `location /v1/ota/` 블록에는 `gzip off;` 를 넣는다. 매니페스트는 9KB 라 얻을 것이 적고, 잘못되면 모든 사용자가 업데이트를 못 받는다.
+  - 줄이는 곳은 안쪽 nginx(`deploy/nginx/app-box-local.conf`, 127.0.0.1:8080)다. 주소 nginx 는 이미 줄인 응답을 그대로 넘긴다.
+  - `location /v1/ota/` 블록에는 `gzip off;` 가 있지만 매니페스트는 gzip 으로 나간다(2026-12-27 운영에서 11,424바이트가 3,310바이트).
+    그 블록은 주소 nginx 의 것이고, 안쪽 nginx 가 먼저 줄이기 때문이다. 앱은 계속 그렇게 받아 왔으므로 그대로 둔다.
   - 프렌즈 스트림 블록은 이미 `gzip off;` 다. 서버가 NDJSON 을 줄여 보낸다.
-  - nginx 는 줄이며 ETag 앞에 `W/` 를 붙인다. `game-data` · 시세의 `If-None-Match` 비교는 `W/` 를 떼고 본다. 이 비교를 바꾸면 304 가 사라진다.
+  - 공지 목록(`GET /v1/notices`)과 게임 데이터(`GET /v1/game-data`)는 서버가 줄인 몸을 담아 두었다가 `Content-Encoding: gzip` 으로
+    낸다. nginx 는 이미 줄인 응답을 다시 줄이지 않는다. 요청마다 nginx 가 1.2MB 를 줄이지 않게 하려는 것이다(앱 저장소 `ADR-016`
+    결정 18).
+  - nginx 는 줄이며 ETag 앞에 `W/` 를 붙인다. 서버가 줄여 보낸 응답에는 붙이지 않는다. 그래서 앱이 가진 ETag 는 `W/` 가 붙은 것과 안
+    붙은 것이 섞인다. `game-data` · 시세의 `If-None-Match` 비교는 `W/` 를 떼고 본다. 이 비교를 바꾸면 304 가 사라진다.
 
 - **서버 대기실은 몰림을 앱을 여는 때에 펼친다**(앱 저장소 `ADR-548`). 앱과 웹은 켤 때와 30분 넘게 나갔다 돌아올 때
   `GET /v1/waiting-room` 으로 묻고, 기다리라는 답이면 쓰던 화면 위에 대기실을 덮고 우리 서버로 가는 요청을 멈춘다. 서버는 초당

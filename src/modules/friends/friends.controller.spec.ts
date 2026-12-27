@@ -35,7 +35,7 @@ function lines(payload: Buffer): Record<string, unknown>[] {
 describe('FriendsController', () => {
   let app: NestFastifyApplication
   let slots: RunSlots
-  const sessions = { findByHash: jest.fn(), touch: jest.fn() }
+  const sessions = { findIdentity: jest.fn() }
   const tokens = { tokenFor: jest.fn() }
   const nexon = { page: jest.fn() }
   const bearer = { authorization: 'Bearer SESSION' }
@@ -63,9 +63,14 @@ describe('FriendsController', () => {
   })
   afterAll(() => app.close())
   beforeEach(() => {
-    sessions.findByHash.mockReset()
-    sessions.findByHash.mockResolvedValue({ id: 'sid', userId: 'uid', platform: 'ios' })
-    sessions.touch.mockReset()
+    sessions.findIdentity.mockReset()
+    sessions.findIdentity.mockResolvedValue({
+      id: 'sid',
+      userId: 'uid',
+      platform: 'ios',
+      nexonAccountId: 'a1',
+      deletionRequestedAt: null,
+    })
     tokens.tokenFor.mockReset()
     tokens.tokenFor.mockResolvedValue('AT')
     nexon.page.mockReset()
@@ -106,8 +111,9 @@ describe('FriendsController', () => {
     expect(tokens.tokenFor).not.toHaveBeenCalled()
   })
 
-  // 이 경로는 신원 가드를 거치지 않는다. 여기서 시각을 안 고치면 프렌즈 스트림만 부르는 세션이 쓰지 않는 세션으로 보인다.
-  it('세션으로 온 스트림 요청은 슬롯이 없어 503 이어도 그 세션을 마지막으로 쓴 시각을 고친다', async () => {
+  // 이 경로는 신원 가드를 거치지 않는다. 세션을 마지막으로 쓴 시각은 신원을 찾는 함수가 고치므로, 가드가 경로보다 먼저 그 함수를
+  // 불러야 프렌즈 스트림만 부르는 세션이 쓰지 않는 세션으로 보이지 않는다.
+  it('세션으로 온 스트림 요청은 슬롯이 없어 503 이어도 그 세션의 신원을 찾는다', async () => {
     const release = slots.tryAcquire()
 
     const res = await app.inject({
@@ -119,7 +125,7 @@ describe('FriendsController', () => {
 
     release?.()
     expect(res.statusCode).toBe(503)
-    expect(sessions.touch).toHaveBeenCalledWith('sid')
+    expect(sessions.findIdentity).toHaveBeenCalledTimes(1)
   })
 
   it('토큰 갱신이 거절되면 401 이고 슬롯을 돌려준다', async () => {
@@ -177,6 +183,24 @@ describe('FriendsController', () => {
     // 응답이 끝난 직후 슬롯을 돌려주므로 한 틱 뒤에 본다.
     await sleep(20)
     expect(slots.active).toBe(0)
+  })
+
+  // 첫 토큰은 헤더를 내기 전에 받는다. 회차가 그 토큰을 이어 쓰지 않으면 작업마다 세션 줄을 다시 읽는다.
+  it('작업이 여럿인 회차 하나는 토큰을 한 번만 받는다', async () => {
+    nexon.page.mockResolvedValue({ status: 200, body: Buffer.from('{"count":0}') })
+
+    const res = await app.inject({
+      method: 'POST',
+      url: '/v1/friends/stream',
+      headers: bearer,
+      payload: {
+        tasks: ['01', '02', '03'].map((day) => ({ kind: 'cube', date: `2026-10-${day}` })),
+      },
+    })
+
+    expect(lines(res.rawPayload).at(-1)).toEqual({ t: 'end', reason: 'done' })
+    expect(nexon.page).toHaveBeenCalledTimes(3)
+    expect(tokens.tokenFor).toHaveBeenCalledTimes(1)
   })
 
   it('앱이 끊으면 다음 쪽을 안 당기고 슬롯을 돌려준다', async () => {

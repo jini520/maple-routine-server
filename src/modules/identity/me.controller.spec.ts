@@ -14,13 +14,12 @@ const M3 = sha256Hex('m3')
 
 describe('MeController', () => {
   let app: NestFastifyApplication
-  const sessions = { findByHash: jest.fn(), touch: jest.fn(), deleteByUserId: jest.fn() }
+  const sessions = { findIdentity: jest.fn(), deleteByUserId: jest.fn() }
   const users = {
     upsertByMapleId: jest.fn(),
     requestDeletion: jest.fn(),
     cancelDeletion: jest.fn(),
     deletionRequestedAt: jest.fn(),
-    findLoginAccount: jest.fn().mockResolvedValue({ nexonAccountId: 'a1' }),
   }
   const accounts = { reportMapleIds: jest.fn(), waitsForFirstSync: jest.fn() }
   const bearer = { authorization: 'Bearer S' }
@@ -41,7 +40,13 @@ describe('MeController', () => {
   })
   afterAll(() => app.close())
   beforeEach(() => {
-    sessions.findByHash.mockReset().mockResolvedValue({ id: 'sid', userId: 'u1', platform: 'ios' })
+    sessions.findIdentity.mockReset().mockResolvedValue({
+      id: 'sid',
+      userId: 'u1',
+      platform: 'ios',
+      nexonAccountId: 'a1',
+      deletionRequestedAt: null,
+    })
     sessions.deleteByUserId.mockReset().mockResolvedValue(undefined)
     users.upsertByMapleId.mockReset()
     users.requestDeletion.mockReset().mockResolvedValue(undefined)
@@ -52,7 +57,7 @@ describe('MeController', () => {
   })
 
   it('신원이 없으면 401 이고 아무것도 안 적는다', async () => {
-    sessions.findByHash.mockResolvedValue(null)
+    sessions.findIdentity.mockResolvedValue(null)
 
     const res = await app.inject({ method: 'DELETE', url: '/v1/me' })
 

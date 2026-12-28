@@ -12,6 +12,7 @@ import {
 } from '../../database/test-db'
 import type { IdentityContext } from '../identity/identity.guard'
 import type { SyncTableName } from '../sync/sync.dto'
+import { lockOwners } from '../users/owner-locks'
 import { ManualSaveRepository } from './manual-save.repository'
 
 const M_ME = sha256Hex('m-me')
@@ -176,6 +177,42 @@ describeDb('ManualSaveRepository', () => {
     expect(await db.select({ id: accountSettings.id }).from(accountSettings)).toHaveLength(1)
   })
 
+  // 다시 보낸 요청이 같은 답을 받지 못하는 경우다. 앞 요청이 적은 처치 전 수익 건을 서버가 드롭을 모으며 곧바로 지웠다. 기기는 닫고
+  // 받아서 서버에 남은 것을 본다. 지운 줄을 받아 주면 기기에만 남는 수익 건이 생긴다.
+  it('처치한 수익 건이 있는 묶음에 처치 전 수익 건과 드롭을 적은 요청을 다시 받으면 지운 기록으로 거절하고, 앞 요청이 적은 드롭은 남는다', async () => {
+    const cleared = entry()
+    await repo.save(me, [upsert('bossProfitEntries', cleared)], BOSS_TABLES)
+    const before = entry({
+      bossDifficultyId: ref.normal,
+      crystalPriceMeso: null,
+      crystalReceivedMeso: null,
+      splitType: null,
+      partySize: null,
+      clearedDate: null,
+      clearRecordedBy: null,
+      splitFeeFollowsMvpGrade: true,
+    })
+    const dropped = drop(before.id)
+    const records = [upsert('bossProfitEntries', before), upsert('bossDrops', dropped)]
+
+    const first = await repo.save(me, records, BOSS_TABLES)
+    const again = await repo.save(me, records, BOSS_TABLES)
+
+    expect(first.ok).toBe(true)
+    expect(again).toEqual(
+      expect.objectContaining({ ok: false, kind: 'rejected', code: 'record_deleted' }),
+    )
+    expect(
+      await db
+        .select({
+          id: bossDrops.id,
+          entry: bossDrops.profitEntryId,
+          deletedAt: bossDrops.deletedAt,
+        })
+        .from(bossDrops),
+    ).toEqual([{ id: dropped.id, entry: cleared.id, deletedAt: null }])
+  })
+
   it('지우기도 같은 요청에서 함께 적는다', async () => {
     const cleared = entry()
     const dropped = drop(cleared.id)
@@ -239,7 +276,7 @@ describeDb('ManualSaveRepository', () => {
     )
 
     expect(outcome).toMatchObject({ ok: false, kind: 'invalid', recordId: null })
-    expect(outcome.ok ? '' : outcome.reason).toContain('accountSettings')
+    expect('reason' in outcome ? outcome.reason : '').toContain('accountSettings')
     expect(await entryIds()).toEqual([])
   })
 
@@ -292,5 +329,48 @@ describeDb('ManualSaveRepository', () => {
 
       expect(outcomes.map((outcome) => outcome.ok)).toEqual([true, true])
     }
+  })
+
+  // 기기는 10초를 기다리고 실패로 알린다. 그 뒤에 서버가 적으면 실패라고 알린 기록이 나타난다.
+  describe('시간 한도', () => {
+    it('자리를 기다리느라 한도를 이미 넘긴 저장은 적지 않고 넘겼다고 답한다', async () => {
+      const outcome = await repo.save(
+        me,
+        [upsert('bossProfitEntries', entry())],
+        BOSS_TABLES,
+        Date.now() - 1,
+      )
+
+      expect(outcome).toEqual({ ok: false, kind: 'overdue' })
+      expect(await entryIds()).toEqual([])
+    })
+
+    it('다른 쓰기가 쥔 주인을 기다리다 한도를 넘기면 아무것도 적지 않고 넘겼다고 답하며, 그 뒤의 저장은 받는다', async () => {
+      let letGo: () => void = () => undefined
+      let held: () => void = () => undefined
+      const holding = new Promise<void>((resolve) => (held = resolve))
+      const other = db.transaction(async (tx) => {
+        await lockOwners(tx, [{ type: 'maple_id', hash: M_ME }], 'write')
+        held()
+        await new Promise<void>((resolve) => (letGo = resolve))
+      })
+      await holding
+      const cleared = entry()
+
+      const outcome = await repo.save(
+        me,
+        [upsert('bossProfitEntries', cleared)],
+        BOSS_TABLES,
+        Date.now() + 300,
+      )
+      letGo()
+      await other
+
+      expect(outcome).toEqual({ ok: false, kind: 'overdue' })
+      expect(await entryIds()).toEqual([])
+      expect((await repo.save(me, [upsert('bossProfitEntries', cleared)], BOSS_TABLES)).ok).toBe(
+        true,
+      )
+    })
   })
 })

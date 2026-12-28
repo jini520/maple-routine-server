@@ -97,6 +97,12 @@ export const envSchema = z.object({
    */
   MANUAL_SAVE_MAX_RUNS: z.coerce.number().int().positive().default(2),
   /**
+   * 손으로 적는 저장 한 번이 도착해서 답할 때까지 쓸 수 있는 밀리초. 자리를 기다린 시간도 든다. 넘기면 적던 것을 되돌리고 503 으로
+   * 답한다. 앱이 답을 기다리는 10초와 앱 박스 nginx 가 이 경로를 읽는 10초보다 짧아야 한다. 같거나 길면 앱이 실패로 알린 뒤에 서버가
+   * 적어서, 실패라고 알린 기록이 나중에 나타난다.
+   */
+  MANUAL_SAVE_TIME_LIMIT_MS: z.coerce.number().int().positive().max(9_000).default(8_000),
+  /**
    * 올리기 · 받기 · 저장이 상한에 걸렸을 때 503 을 주기 전에 몫을 기다리는 밀리초. 한 요청이 1초 안팎에 끝나 대부분 이 안에 몫이 난다.
    * 기다린 시간과 처리 시간을 합쳐 앱의 시간 제한(10초) 안에 끝나야 한다.
    */

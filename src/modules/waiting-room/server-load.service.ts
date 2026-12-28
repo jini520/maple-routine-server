@@ -45,7 +45,12 @@ export class ServerLoadService implements OnModuleInit, OnModuleDestroy {
     this.loop.stop()
   }
 
-  /** DB 연결이나 올리기 · 받기의 자리를 기다리는 요청이 있거나, 가장 최근 1초의 이벤트 루프 평균 지연이 기준값을 넘는가 */
+  /**
+   * DB 연결이나 올리기 · 받기의 자리를 기다리는 요청이 있거나, 가장 최근 1초의 이벤트 루프 평균 지연이 기준값을 넘는가.
+   *
+   * 손으로 적는 저장의 자리를 기다리는 요청은 보지 않는다. 저장의 자리는 둘뿐이라 저장 셋이 겹치기만 해도 기다림이 생기고, 그것으로
+   * 바쁘다고 보면 한가한 서버가 대기실을 닫는다.
+   */
   get busy(): boolean {
     return (
       this.pool.waitingCount > 0 ||

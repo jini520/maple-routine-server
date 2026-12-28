@@ -1,6 +1,8 @@
 import { Inject, Injectable } from '@nestjs/common'
+import { sql } from 'drizzle-orm'
 
 import type { ErrorCode } from '../../common/error-codes'
+import { isQueryCanceled } from '../../common/pg-errors'
 import { DB, type Db } from '../../database/database.module'
 import type { IdentityContext } from '../identity/identity.guard'
 import { rejectionOf } from '../sync/push-result'
@@ -12,10 +14,11 @@ import type { SavedRecord } from './manual-save.dto'
 
 /**
  * 저장 한 번의 결과. `invalid` 는 그 경로가 받지 않는 표이거나 기록의 모양이 틀린 것이고, `rejected` 는 표의 쓰기 규칙이 거절한
- * 것이다. 어느 쪽이든 아무것도 적지 않는다.
+ * 것이고, `overdue` 는 시간 한도를 넘긴 것이다. 어느 쪽이든 아무것도 적지 않는다.
  */
 export type SaveOutcome =
   | { ok: true; results: SavedRecord[] }
+  | { ok: false; kind: 'overdue' }
   | { ok: false; kind: 'invalid'; recordId: string | null; reason: string }
   | {
       ok: false
@@ -25,7 +28,7 @@ export type SaveOutcome =
       reason: string
     }
 
-type Refusal = Extract<SaveOutcome, { ok: false }>
+type Refusal = Extract<SaveOutcome, { reason: string }>
 
 /** 트랜잭션을 되돌리려고 던지는 거절 */
 class Refused extends Error {
@@ -33,6 +36,9 @@ class Refused extends Error {
     super(refusal.reason)
   }
 }
+
+/** 트랜잭션을 되돌리려고 던지는 시간 한도 넘김 */
+class Overdue extends Error {}
 
 /** 모양을 본 기록 한 건 */
 interface Envelope {
@@ -71,6 +77,9 @@ function withMergedIds(value: unknown, merged: ReadonlyMap<string, string>): unk
  *
  * 주인은 적기 전에 모아서 한 번에 잠근다. 기록마다 따로 잠그면 주인이 다른 기록을 반대 차례로 실은 두 저장이 서로를 기다린다.
  * 앞 기록이 유일 기준이 같은 줄로 합쳐지면 뒤 기록이 그 기록을 가리키는 칸을 남은 줄의 id 로 바꿔 적는다.
+ *
+ * 끝나야 하는 시각을 넘기면 적던 것을 되돌린다. 기록 사이마다 시각을 보고, 문장 하나가 남은 시간을 넘기지 못하게 그 트랜잭션의
+ * `statement_timeout` 을 남은 시간으로 둔다. 다른 쓰기가 쥔 주인 잠금을 기다리는 시간이 문장의 시간이다.
  */
 @Injectable()
 export class ManualSaveRepository {
@@ -78,11 +87,13 @@ export class ManualSaveRepository {
 
   /**
    * @param tables 그 경로가 받는 표. 다른 표의 기록이 있으면 받지 않는다
+   * @param deadline 이 저장이 끝나야 하는 시각(ms). 넘기면 되돌리고 `overdue` 로 답한다
    */
   async save(
     identity: IdentityContext,
     records: readonly unknown[],
     tables: readonly SyncTableName[],
+    deadline = Number.POSITIVE_INFINITY,
   ): Promise<SaveOutcome> {
     const envelopes: Envelope[] = []
     for (const raw of records) {
@@ -97,8 +108,15 @@ export class ManualSaveRepository {
       if ('reason' in prepared) return invalid(recordId, prepared.reason)
       envelopes.push({ table, action, row, recordId, prepared })
     }
+    const left = () => deadline - Date.now()
+    if (left() <= 0) return { ok: false, kind: 'overdue' }
     try {
       const results = await this.db.transaction(async (tx) => {
+        if (Number.isFinite(deadline)) {
+          await tx.execute(
+            sql`SELECT set_config('statement_timeout', ${String(Math.max(1, Math.ceil(left())))}, true)`,
+          )
+        }
         const ctx = { tx, identity }
         const locked = new Set<string>()
         const lock = async (owners: readonly RecordOwner[]) => {
@@ -114,6 +132,7 @@ export class ManualSaveRepository {
         const merged = new Map<string, string>()
         const saved: SavedRecord[] = []
         for (const envelope of envelopes) {
+          if (left() <= 0) throw new Overdue()
           const prepared = merged.size === 0 ? envelope.prepared : remapped(envelope, merged)
           try {
             // 앞 기록이 적은 줄을 따라가야 주인이 나오는 기록은 여기서 더 잠근다.
@@ -139,6 +158,9 @@ export class ManualSaveRepository {
       return { ok: true, results }
     } catch (error) {
       if (error instanceof Refused) return error.refusal
+      if (error instanceof Overdue || (Number.isFinite(deadline) && isQueryCanceled(error))) {
+        return { ok: false, kind: 'overdue' }
+      }
       throw error
     }
   }

@@ -3,23 +3,37 @@ import { ConfigService } from '@nestjs/config'
 import { FastifyAdapter, type NestFastifyApplication } from '@nestjs/platform-fastify'
 import { Test } from '@nestjs/testing'
 
+import { AppModule } from '../../app.module'
 import { SessionsRepository } from '../auth/sessions.repository'
 import { BossProfitController } from '../boss-profit/boss-profit.controller'
+import { BossProfitModule } from '../boss-profit/boss-profit.module'
 import { BossSchedulerController } from '../boss-scheduler/boss-scheduler.controller'
+import { BossSchedulerModule } from '../boss-scheduler/boss-scheduler.module'
 import { CashbookController } from '../cashbook/cashbook.controller'
+import { CashbookModule } from '../cashbook/cashbook.module'
 import { CharacterController } from '../character/character.controller'
+import { CharacterModule } from '../character/character.module'
 import { ContentSchedulerController } from '../content-scheduler/content-scheduler.controller'
+import { ContentSchedulerModule } from '../content-scheduler/content-scheduler.module'
 import { IdentityGuard } from '../identity/identity.guard'
 import { InventoryController } from '../inventory/inventory.controller'
+import { InventoryModule } from '../inventory/inventory.module'
 import { ItemDropController } from '../item-drop/item-drop.controller'
+import { ItemDropModule } from '../item-drop/item-drop.module'
 import { MvpGradeController } from '../mvp-grade/mvp-grade.controller'
+import { MvpGradeModule } from '../mvp-grade/mvp-grade.module'
 import { PartyAppointmentsController } from '../party-appointments/party-appointments.controller'
+import { PartyAppointmentsModule } from '../party-appointments/party-appointments.module'
 import { SettingsController } from '../settings/settings.controller'
+import { SettingsModule } from '../settings/settings.module'
 import { StatsController } from '../stats/stats.controller'
+import { StatsModule } from '../stats/stats.module'
 import type { SyncTableName } from '../sync/sync.dto'
 import { TodayController } from '../today/today.controller'
+import { TodayModule } from '../today/today.module'
 import { UsersRepository } from '../users/users.repository'
 import { UtilityController } from '../utility/utility.controller'
+import { UtilityModule } from '../utility/utility.module'
 import { MANUAL_SAVE_RECORD_LIMIT } from './manual-save.dto'
 import { ManualSaveGuard } from './manual-save.guard'
 import { ManualSaveReceiver } from './manual-save.receiver'
@@ -30,6 +44,8 @@ import { registerSaveBody, SAVE_BODY_LIMIT_BYTES } from './save-body'
 const IDENTITY = { userId: 'u1', source: 'login', nexonAccountId: 'a1' }
 /** 자리가 찬 저장이 거절 전에 기다리는 시간. 테스트가 기다림 안에 자리를 돌려줄 만큼은 길다 */
 const WAIT_MS = 300
+/** 저장 한 번이 쓸 수 있는 시간 */
+const TIME_LIMIT_MS = 8_000
 
 const CASHBOOK: SyncTableName[] = ['cashbookEntries', 'inventoryItems', 'rememberedLevels']
 const DROPS: SyncTableName[] = ['bossProfitEntries', 'bossDrops']
@@ -94,6 +110,29 @@ const ROUTES: [path: string, tables: SyncTableName[]][] = [
   ['/v1/party-appointments/remove', ['parties', 'partyAppointments']],
 ]
 
+// 이 파일의 앱은 컨트롤러를 바로 올려서, 기능 모듈이 `AppModule` 에서 빠져도 아래 테스트가 통과한다. 빠지면 그 기능의 저장은 404 다.
+it('저장 경로를 가진 기능 모듈이 모두 앱 모듈에 들어 있다', () => {
+  const imported = Reflect.getMetadata('imports', AppModule) as unknown[]
+
+  for (const module of [
+    CashbookModule,
+    ItemDropModule,
+    BossProfitModule,
+    BossSchedulerModule,
+    ContentSchedulerModule,
+    InventoryModule,
+    MvpGradeModule,
+    SettingsModule,
+    CharacterModule,
+    TodayModule,
+    StatsModule,
+    UtilityModule,
+    PartyAppointmentsModule,
+  ]) {
+    expect(imported).toContain(module)
+  }
+})
+
 describe('기능마다의 저장 경로', () => {
   let app: NestFastifyApplication
   let slots: ManualSaveSlots
@@ -130,7 +169,14 @@ describe('기능마다의 저장 경로', () => {
         ManualSaveReceiver,
         {
           provide: ConfigService,
-          useValue: { get: (key: string) => (key === 'SYNC_PUSH_PULL_WAIT_MS' ? WAIT_MS : 1) },
+          useValue: {
+            get: (key: string) =>
+              key === 'SYNC_PUSH_PULL_WAIT_MS'
+                ? WAIT_MS
+                : key === 'MANUAL_SAVE_TIME_LIMIT_MS'
+                  ? TIME_LIMIT_MS
+                  : 1,
+          },
         },
         { provide: SessionsRepository, useValue: sessions },
         { provide: UsersRepository, useValue: users },
@@ -163,7 +209,35 @@ describe('기능마다의 저장 경로', () => {
 
     expect(response.statusCode).toBe(200)
     expect(response.json()).toEqual({ results: [{ recordId: 'r1', id: 'r1' }] })
-    expect(saves.save).toHaveBeenCalledWith(IDENTITY, records, tables)
+    expect(saves.save).toHaveBeenCalledWith(IDENTITY, records, tables, expect.any(Number))
+  })
+
+  // 자리를 기다린 시간도 기기가 기다리는 10초에 든다. 저장을 시작한 때부터 세면 자리를 오래 기다린 저장이 10초를 넘겨 적힌다.
+  it('시간 한도는 요청이 도착한 때부터 세어 저장에 넘긴다', async () => {
+    let finish: (value: unknown) => void = () => undefined
+    saves.save.mockImplementationOnce(() => new Promise((resolve) => (finish = resolve)))
+    const running = post('/v1/cashbook/income')
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    const arrived = Date.now()
+    const waited = post('/v1/inventory/add')
+    await new Promise((resolve) => setTimeout(resolve, 100))
+    finish({ ok: true, results: [] })
+    await running
+    await waited
+
+    const [, , , deadline] = saves.save.mock.calls[1] as [unknown, unknown, unknown, number]
+    expect(deadline).toBeGreaterThanOrEqual(arrived + TIME_LIMIT_MS)
+    expect(deadline).toBeLessThan(arrived + TIME_LIMIT_MS + 100)
+  })
+
+  // 기기는 오류로 답한 저장을 다시 보내지 않고 실패로 알린다. 서버에는 아무것도 적히지 않았다.
+  it('저장이 시간 한도를 넘겼으면 503 으로 답한다', async () => {
+    saves.save.mockResolvedValue({ ok: false, kind: 'overdue' })
+
+    const response = await post('/v1/cashbook/income')
+
+    expect(response.statusCode).toBe(503)
+    expect(slots.active).toBe(0)
   })
 
   it('신원이 없으면 401 이고 저장을 부르지 않는다', async () => {

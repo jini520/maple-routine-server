@@ -99,9 +99,11 @@ sudo -u postgres psql maple_routine
   `ADR-020` 결정 19). 마이그레이션을 서비스와 같은 사용자 · 환경 파일로 돌린 뒤 판을 바꾸고 다시 켠다. 박스의 메모리가 952MB 라
   박스에서는 빌드하지 않는다.
 - **env 의 값**(`/etc/maple-routine-server/env`). 1.1.0 전환 때 옛 운영 `.env` 의 값에 `HOST=127.0.0.1` · `ASSETS_DIR` · `OTA_DIR` ·
-  `WEB_ORIGINS` 를 더하고, `PUBLIC_BASE_URL` 을 api 주소로, `FCM_KEY` 를 `/etc` 의 키로 바꿨다. `DATABASE_POOL_MAX` 는 기본 10 이고
-  처음 올리기의 동시 상한 `SYNC_IMPORT_MAX_RUNS`(기본 2)와 받기 · 올리기의 동시 상한 `SYNC_PUSH_PULL_MAX_RUNS`(기본 7)를 더한 수보다 커야
-  서버가 뜬다. 세션 조회와 다른 경로에 연결이 남아야 하기 때문이다. 2026-12-24 운영 env 에는 셋 다 없어 기본값을 쓴다. 값을 고치면
+  `WEB_ORIGINS` 를 더하고, `PUBLIC_BASE_URL` 을 api 주소로, `FCM_KEY` 를 `/etc` 의 키로 바꿨다. `DATABASE_POOL_MAX` 는 기본 12 이고
+  처음 올리기의 동시 상한 `SYNC_IMPORT_MAX_RUNS`(기본 2) · 받기와 올리기의 동시 상한 `SYNC_PUSH_PULL_MAX_RUNS`(기본 7) · 손으로 적는
+  저장의 동시 상한 `MANUAL_SAVE_MAX_RUNS`(기본 2)를 더한 수보다 커야 서버가 뜬다. 세션 조회와 다른 경로에 연결이 남아야 하기
+  때문이다. DB 박스의 `max_connections` 는 20 이고 관리자 몫이 3 이라, 운영 서버와 다른 서버의 풀을 합쳐 17 을 넘기지 않는다.
+  2026-12-28 운영 env 에는 넷 다 없어 기본값을 쓴다. 값을 고치면
   `sudo systemctl restart maple-routine-server` 다.
   - **`TOKEN_ENC_KEY_V1` 은 바꾸지 않는다**(앱 저장소 `ADR-099` 결정 43). 서버는 세션마다 넥슨 토큰을 이 키로 봉해 DB 에 두고 넥슨을
     부를 때마다 연다. 키가 바뀌면 모든 세션의 토큰을 열지 못해 넥슨 로그인 사용자 모두가 다시 로그인해야 한다. 1.1.0 전환에서도
@@ -243,12 +245,32 @@ sudo -u postgres psql maple_routine
   - 다시 물을 초는 `SYNC_CHANGED_POLL_S`(기본 10)이고, 서버가 바쁜 동안에는 `SYNC_CHANGED_BUSY_POLL_S`(기본 30)다. 바쁜 기준은
     아래 대기실과 같다(`ServerLoadService` 의 `busy`).
 
+- **손으로 적는 저장은 기능마다의 경로로 받는다**(앱 저장소 `ADR-579`). 사용자가 눌러서 하는 저장은 `POST /v1/<기능>/<동작>` 으로
+  오고, 서버가 받은 뒤에야 기기가 저장을 마친다. 기능은 열셋(`cashbook` · `item-drop` · `boss-profit` · `boss-scheduler` ·
+  `content-scheduler` · `inventory` · `mvp-grade` · `settings` · `character` · `today` · `stats` · `utility` ·
+  `party-appointments`)이고, 모듈마다 컨트롤러가 경로와 그 경로가 받는 표만 갖는다. 적는 일은 `manual-save` 모듈의
+  `ManualSaveRepository.save` 하나다.
+  - 본문은 올리기와 같은 `{ records: [{ table, action, row }] }` 이고, 표마다의 쓰기 규칙도 올리기와 같은 것(`TABLE_WRITERS`)이다.
+    올리기와 달리 **한 요청의 기록을 한 트랜잭션에 적는다.** 하나라도 거절되면 아무것도 남지 않는다. 받으면 200 과 기록마다 남은
+    줄의 id(`results`, 보낸 차례), 그 경로가 받지 않는 표나 틀린 모양은 400, 쓰기 규칙이 거절하면 409 와 거절된 기록 · 코드다.
+    같은 요청을 다시 받아도 답이 같아서, 기기는 답을 못 받으면 같은 요청을 한 번 더 보낸다.
+  - 주인의 쓰기 잠금은 적기 전에 모아서 한 번에 쥔다(`lockOwners` 한 번). 기록마다 따로 쥐면 주인이 다른 기록을 반대 차례로 실은
+    두 저장이 서로를 기다려 Postgres 가 하나를 끊는다.
+  - 앞 기록이 유일 기준이 같은 줄로 합쳐지면, 뒤 기록의 칸 가운데 그 id 를 담은 것을 남은 줄의 id 로 바꿔 적는다.
+  - 자리는 올리기 · 받기와 따로 둔다(`ManualSaveSlots`, `MANUAL_SAVE_MAX_RUNS` 기본 2). 함께 쓰면 누른 저장이 묶음 올리기 뒤에
+    줄을 선다. 자리가 없으면 `SYNC_PUSH_PULL_WAIT_MS` 동안 기다리고, 그래도 없으면 503 과 `Retry-After` 다. `서버 상태` 로그의
+    `saveActive` · `saveWaiting` 이 도는 저장과 자리를 기다리는 저장의 수다.
+  - **저장 동작을 더할 때는 그 기능의 컨트롤러에 경로와 받는 표를 더한다.** 새 기능이면 모듈을 만들어 `ManualSaveModule` 을
+    가져오고 `app.module.ts` 에 넣는다. 경로와 받는 표의 목록은 `save-routes.spec.ts` 가 견준다.
+  - nginx 는 이 경로들을 `/v1/` 의 10초로 읽는다. 기기도 첫 요청을 10초 기다려서 nginx 의 504 가 먼저 올 수 있고, 기기는 502 ·
+    504 를 답을 못 받은 것으로 읽어 같은 요청을 한 번 더 보낸다.
+
 - **서버 대기실은 몰림을 앱을 여는 때에 펼친다**(앱 저장소 `ADR-548`). 앱과 웹은 켤 때와 30분 넘게 나갔다 돌아올 때
   `GET /v1/waiting-room` 으로 묻고, 기다리라는 답이면 쓰던 화면 위에 대기실을 덮고 우리 서버로 가는 요청을 멈춘다. 서버는 초당
   `WAITING_ROOM_ADMIT_PER_S`(기본 3)대를 들이고, 쌓인 몫으로 한꺼번에 `WAITING_ROOM_BURST`(기본 10)대까지 바로 들인다. 그보다 빨리
   오면 줄을 세운다. 서버가 바쁜 동안에는 몫을 채우지 않는다. 바쁜 것은 셋 가운데 하나다. DB 연결을 기다리는 요청이 있거나
   (`pool.waitingCount > 0`), 받기 · 올리기가 서버 안에서 자리를 기다리거나(`SyncRunSlots` 의 `waiting > 0`), 가장 최근 1초의
-  이벤트 루프 평균 지연이 `WAITING_ROOM_BUSY_LOOP_DELAY_MS`(기본 100)를 넘는 것이다. 두 상한의 합(9)이 연결 풀(10)보다 작아
+  이벤트 루프 평균 지연이 `WAITING_ROOM_BUSY_LOOP_DELAY_MS`(기본 100)를 넘는 것이다. 세 상한의 합(11)이 연결 풀(12)보다 작아
   연결만 보면 몰려도 바쁜 줄 모른다. 앞의 둘은 DB 쪽의 줄이라 Node 가 밀려도 비어 있다. 이벤트 루프 지연은 Node 가 할 일을 제때
   돌리지 못해 밀린 시간이고, 조용한 서버에서는 10ms 아래다.
   - 기본값은 2026-12-24 에 운영 DB 사본을 맥에 띄우고 12-22 공지 몰림을 흉내 내 재서 정했다. 지연 기준 100 은 2026-12-27 에
@@ -263,7 +285,8 @@ sudo -u postgres psql maple_routine
   - 서버는 10초마다 `서버 상태` 로그를 한 줄 남긴다(`ServerLoadService`). 몰린 순간에 서버가 얼마나 밀렸는지를 지난 뒤에도 볼 수
     있게 한다. `loopDelayMeanMs` · `loopDelayMaxMs` 는 그 10초의 이벤트 루프 지연(1초 평균들의 평균과 가장 긴 지연)이다.
     `cpuPercent` 는 서버 프로세스가 쓴 CPU 이고 코어 하나를 다 쓰면 100 이다. `dbConnections` · `dbIdle` · `dbWaiting` 은 연결 풀의
-    연결 수 · 쉬는 수 · 연결을 기다리는 요청 수다. `syncActive` · `syncWaiting` 은 받기 · 올리기가 도는 수와 자리를 기다리는 수다.
+    연결 수 · 쉬는 수 · 연결을 기다리는 요청 수다. `syncActive` · `syncWaiting` 은 받기 · 올리기가 도는 수와 자리를 기다리는 수이고,
+    `saveActive` · `saveWaiting` 은 손으로 적는 저장의 같은 수다.
     `rssMb` · `heapUsedMb` 는 메모리다. `sudo journalctl -u maple-routine-server --since -30min --no-pager -o cat | grep '서버 상태'`
     로 본다.
   - 대기실을 모르는 옛 앱은 켜자마자 받기 · 올리기를 부른다. 그 둘이 연결 풀을 다 잡지 않게 합친 동시 상한

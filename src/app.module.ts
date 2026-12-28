@@ -7,6 +7,19 @@ import { AppLoggerModule } from './common/logger.module'
 import { AppConfigModule } from './config/config.module'
 import { DatabaseModule } from './database/database.module'
 import { AdminModule } from './modules/admin/admin.module'
+import { CashbookModule } from './modules/cashbook/cashbook.module'
+import { ItemDropModule } from './modules/item-drop/item-drop.module'
+import { BossProfitModule } from './modules/boss-profit/boss-profit.module'
+import { BossSchedulerModule } from './modules/boss-scheduler/boss-scheduler.module'
+import { ContentSchedulerModule } from './modules/content-scheduler/content-scheduler.module'
+import { InventoryModule } from './modules/inventory/inventory.module'
+import { MvpGradeModule } from './modules/mvp-grade/mvp-grade.module'
+import { SettingsModule } from './modules/settings/settings.module'
+import { CharacterModule } from './modules/character/character.module'
+import { TodayModule } from './modules/today/today.module'
+import { StatsModule } from './modules/stats/stats.module'
+import { UtilityModule } from './modules/utility/utility.module'
+import { PartyAppointmentsModule } from './modules/party-appointments/party-appointments.module'
 import { AuthModule } from './modules/auth/auth.module'
 import { BossDropsModule } from './modules/boss-drops/boss-drops.module'
 import { BossesModule } from './modules/bosses/bosses.module'
@@ -60,6 +73,19 @@ import { WorldsModule } from './modules/worlds/worlds.module'
     SyncModule,
     WaitingRoomModule,
     SyncChangedModule,
+    CashbookModule,
+    ItemDropModule,
+    BossProfitModule,
+    BossSchedulerModule,
+    ContentSchedulerModule,
+    InventoryModule,
+    MvpGradeModule,
+    SettingsModule,
+    CharacterModule,
+    TodayModule,
+    StatsModule,
+    UtilityModule,
+    PartyAppointmentsModule,
     EnhancementAnomaliesModule,
     UsageEventsModule,
     UsersModule,

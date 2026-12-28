@@ -96,6 +96,10 @@ export const envSchema = z.object({
    * 기다린 시간과 처리 시간을 합쳐 앱의 시간 제한(10초) 안에 끝나야 한다.
    */
   SYNC_PUSH_PULL_WAIT_MS: z.coerce.number().int().min(0).default(5_000),
+  /** 기록을 적는 화면이 바뀐 것이 있는지 다시 묻는 초(`POST /v1/sync/changed` 의 `nextSeconds`) */
+  SYNC_CHANGED_POLL_S: z.coerce.number().int().positive().default(10),
+  /** 서버가 바쁠 때 바뀐 것이 있는지 다시 묻는 초. 바쁜 기준은 대기실과 같다 */
+  SYNC_CHANGED_BUSY_POLL_S: z.coerce.number().int().positive().default(30),
   /** 대기실이 초마다 들일 수 있는 기기 수. 들인 기기가 켜자마자 보내는 요청이 시간 제한 안에 끝나는 속도다 */
   WAITING_ROOM_ADMIT_PER_S: z.coerce.number().positive().default(3),
   /** 대기실이 한 번에 들일 수 있는 기기 수의 상한. 평소의 짧은 몰림은 대기열 없이 받는다 */

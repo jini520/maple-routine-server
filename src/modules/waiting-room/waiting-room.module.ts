@@ -10,5 +10,6 @@ import { WaitingRoomService } from './waiting-room.service'
   imports: [SyncModule],
   controllers: [WaitingRoomController],
   providers: [ServerLoadService, WaitingRoomService],
+  exports: [ServerLoadService],
 })
 export class WaitingRoomModule {}

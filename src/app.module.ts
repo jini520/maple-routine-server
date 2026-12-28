@@ -26,6 +26,7 @@ import { SettlementModule } from './modules/settlement/settlement.module'
 import { SpendCatalogModule } from './modules/spend-catalog/spend-catalog.module'
 import { SymbolCostsModule } from './modules/symbol-costs/symbol-costs.module'
 import { SyncModule } from './modules/sync/sync.module'
+import { SyncChangedModule } from './modules/sync-changed/sync-changed.module'
 import { UsageEventsModule } from './modules/usage-events/usage-events.module'
 import { UsersModule } from './modules/users/users.module'
 import { WaitingRoomModule } from './modules/waiting-room/waiting-room.module'
@@ -58,6 +59,7 @@ import { WorldsModule } from './modules/worlds/worlds.module'
     DropPricesModule,
     SyncModule,
     WaitingRoomModule,
+    SyncChangedModule,
     EnhancementAnomaliesModule,
     UsageEventsModule,
     UsersModule,

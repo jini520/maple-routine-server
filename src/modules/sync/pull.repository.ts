@@ -41,7 +41,7 @@ export interface PullResponse {
 }
 
 /** 지금까지 나눠 준 변경 번호의 끝. 순번을 아직 한 번도 쓰지 않았으면 0 이다. 처음 값 1 은 아직 어느 줄에도 없다. */
-async function currentChangeSeq(tx: Tx): Promise<number> {
+export async function currentChangeSeq(tx: Db | Tx): Promise<number> {
   const result = await tx.execute<{ seq: string }>(
     sql`SELECT CASE WHEN is_called THEN last_value ELSE 0 END AS seq FROM record_change_seq`,
   )

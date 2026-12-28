@@ -1,5 +1,5 @@
 import { Inject, Injectable } from '@nestjs/common'
-import { and, eq, inArray } from 'drizzle-orm'
+import { and, eq, inArray, sql } from 'drizzle-orm'
 
 import { ERROR_CODES, type SubAccountRejection } from '../../common/error-codes'
 import { DB, type Db } from '../../database/database.module'
@@ -15,6 +15,7 @@ import {
   lockNexonAccounts,
   mapleIdsOf,
 } from './nexon-account-store'
+import { ownerWrites } from './owner-writes'
 
 export type SubAccountRegistration = 'registered' | SubAccountRejection
 
@@ -74,7 +75,7 @@ export class NexonAccountsRepository {
     const [first] = unique
     if (first === undefined) throw new Error('메이플 ID 없이 부계정을 등록할 수 없다')
     try {
-      await this.db.transaction(async (tx) => {
+      const added = await this.db.transaction(async (tx) => {
         await lockNexonAccounts(tx)
         const [overlap] = await tx
           .select({ id: mapleIds.id })
@@ -92,7 +93,7 @@ export class NexonAccountsRepository {
           .select({ login: subAccountRegistrations.loginNexonAccountId })
           .from(subAccountRegistrations)
           .where(eq(subAccountRegistrations.subNexonAccountId, sub))
-        if (registered?.login === loginNexonAccountId) return
+        if (registered?.login === loginNexonAccountId) return false
         if (registered !== undefined) throw new Rejected(ERROR_CODES.registeredElsewhere)
         const [owned] = await tx
           .select({ id: subAccountRegistrations.id })
@@ -109,7 +110,9 @@ export class NexonAccountsRepository {
         await tx
           .insert(subAccountRegistrations)
           .values({ loginNexonAccountId, subNexonAccountId: sub })
+        return true
       })
+      if (added) await this.noteRegistrationChange(loginNexonAccountId)
       return 'registered'
     } catch (error) {
       if (error instanceof Rejected) return error.result
@@ -126,13 +129,13 @@ export class NexonAccountsRepository {
     hashes: readonly string[],
   ): Promise<void> {
     if (hashes.length === 0) return
-    await this.db.transaction(async (tx) => {
+    const removed = await this.db.transaction(async (tx) => {
       await lockNexonAccounts(tx)
       const holders = tx
         .select({ id: mapleIds.nexonAccountId })
         .from(mapleIds)
         .where(inArray(mapleIds.hash, [...hashes]))
-      await tx
+      return tx
         .delete(subAccountRegistrations)
         .where(
           and(
@@ -140,6 +143,23 @@ export class NexonAccountsRepository {
             inArray(subAccountRegistrations.subNexonAccountId, holders),
           ),
         )
+        .returning({ id: subAccountRegistrations.id })
     })
+    if (removed.length > 0) await this.noteRegistrationChange(loginNexonAccountId)
+  }
+
+  /**
+   * 등록 줄이 바뀐 것을 로그인 계정의 쓰기로 적어, 그 로그인의 다른 기기가 바뀐 것을 물을 때 알게 한다. 등록 줄은 기록 표가 아니라
+   * 주인의 잠금을 쥐지 않으므로 따로 적는다. 커밋한 뒤에 받은 번호를 적는다. 커밋 전의 번호를 적으면 그 뒤에 받기를 끝내고도 등록을
+   * 못 본 기기의 번호가 더 클 수 있다.
+   */
+  private async noteRegistrationChange(loginNexonAccountId: string): Promise<void> {
+    const taken = await this.db.execute<{ seq: string }>(
+      sql`SELECT nextval('record_change_seq') AS seq`,
+    )
+    ownerWrites.note(
+      [{ type: 'nexon_account', id: loginNexonAccountId }],
+      Number(taken.rows[0]?.seq),
+    )
   }
 }

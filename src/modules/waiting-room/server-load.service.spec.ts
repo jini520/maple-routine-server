@@ -2,14 +2,17 @@ import { Logger } from '@nestjs/common'
 import type { ConfigService } from '@nestjs/config'
 import type { Pool } from 'pg'
 
+import { LoopDelay } from '../../common/loop-delay'
 import type { Env } from '../../config/env.schema'
 import { SyncRunSlots } from '../sync/sync-run-slots'
 import { ServerLoadService } from './server-load.service'
 
 describe('ServerLoadService', () => {
-  const config = {
-    get: () => 2,
-  } as unknown as ConfigService<Env, true>
+  const VALUES: Partial<Env> = {
+    WAITING_ROOM_BUSY_LOOP_DELAY_MS: 100,
+    SYNC_PUSH_PULL_MAX_RUNS: 1,
+  }
+  const config = { get: (key: keyof Env) => VALUES[key] } as unknown as ConfigService<Env, true>
 
   afterEach(() => jest.restoreAllMocks())
 
@@ -19,7 +22,7 @@ describe('ServerLoadService', () => {
     const syncRuns = new SyncRunSlots(config)
     syncRuns.tryAcquire()
     const pool = { totalCount: 4, idleCount: 3, waitingCount: 1 }
-    const load = new ServerLoadService(pool as unknown as Pool, syncRuns)
+    const load = new ServerLoadService(config, pool as unknown as Pool, syncRuns)
 
     load.report()
 
@@ -37,5 +40,38 @@ describe('ServerLoadService', () => {
       expect(typeof fields[key]).toBe('number')
       expect(Number.isFinite(fields[key])).toBe(true)
     }
+  })
+
+  // 두 상한의 합이 연결 풀보다 작아, 몰려도 연결을 기다리는 요청은 거의 생기지 않는다. 서버 안의 줄을 보지 않으면 줄이 서도 바쁜 줄 모른다.
+  it('DB 연결을 기다리는 요청이 있거나 올리기 · 받기가 자리를 기다리는 동안 바쁘다', async () => {
+    const pool = { waitingCount: 1 }
+    const syncRuns = new SyncRunSlots(config)
+    const load = new ServerLoadService(config, pool as unknown as Pool, syncRuns)
+
+    const whileDbWaits = load.busy
+    pool.waitingCount = 0
+    const quiet = load.busy
+    const held = syncRuns.tryAcquire()
+    const queued = syncRuns.acquire(10_000)
+    const whileSyncWaits = load.busy
+    held?.()
+    ;(await queued)?.()
+
+    expect([whileDbWaits, quiet, whileSyncWaits, load.busy]).toEqual([true, false, true, false])
+  })
+
+  // DB 쪽의 두 줄은 Node 가 밀려도 비어 있다.
+  it('가장 최근 1초의 이벤트 루프 평균 지연이 기준값을 넘는 동안 바쁘다', () => {
+    const delay = jest.spyOn(LoopDelay.prototype, 'lastSecondMeanMs', 'get').mockReturnValue(101)
+    const load = new ServerLoadService(
+      config,
+      { waitingCount: 0 } as unknown as Pool,
+      new SyncRunSlots(config),
+    )
+
+    const over = load.busy
+    delay.mockReturnValue(100)
+
+    expect([over, load.busy]).toEqual([true, false])
   })
 })

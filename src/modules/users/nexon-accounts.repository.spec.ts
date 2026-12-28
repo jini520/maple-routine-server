@@ -1,4 +1,4 @@
-import { eq } from 'drizzle-orm'
+import { eq, sql } from 'drizzle-orm'
 
 import { isCheckViolation, isUniqueViolation } from '../../common/pg-errors'
 import {
@@ -22,6 +22,8 @@ import {
 import { describeDb, openTestDb, type TestDb } from '../../database/test-db'
 import { DeletedRowsRepository } from '../sync/deleted-rows.repository'
 import { NexonAccountsRepository } from './nexon-accounts.repository'
+import type { RecordOwner } from './owner-locks'
+import { ownerWrites } from './owner-writes'
 import { UsersRepository } from './users.repository'
 
 const RECORD_A = '0a0a0a0a-0000-4000-8000-00000000000a'
@@ -696,6 +698,34 @@ describeDb('NexonAccountsRepository', () => {
       expect(await registrationsOf(first.nexonAccountId)).toEqual([])
       expect(await holderOf('m1')).toBe(sub)
       expect(await holderOf('m-unknown')).toBeUndefined()
+    })
+
+    // 등록과 해제는 기록 표에 쓰지 않아 주인의 잠금을 쥐지 않는다. 따로 적지 않으면 그 로그인의 다른 기기가 바뀐 것을 물어도 알지 못한다.
+    it('등록하거나 해제해 등록 줄이 바뀌면 로그인 계정의 쓰기로 적고, 바뀐 줄이 없으면 적지 않는다', async () => {
+      const login = await users$.upsertByNexonUid('uid-1')
+      const owner: RecordOwner = { type: 'nexon_account', id: login.nexonAccountId }
+      const nextSeq = async (): Promise<number> => {
+        const taken = await db.execute<{ seq: string }>(
+          sql`SELECT nextval('record_change_seq') AS seq`,
+        )
+        return Number(taken.rows[0]?.seq)
+      }
+      const start = await nextSeq()
+      ownerWrites.boot(start)
+      const changed: boolean[] = []
+
+      await repo.registerSubAccount(login.nexonAccountId, ['m1'])
+      changed.push(ownerWrites.changedAfter(owner, start))
+      const registered = await nextSeq()
+      await repo.registerSubAccount(login.nexonAccountId, ['m1'])
+      changed.push(ownerWrites.changedAfter(owner, registered))
+      await repo.unregisterSubAccount(login.nexonAccountId, ['m1'])
+      changed.push(ownerWrites.changedAfter(owner, registered))
+      const released = await nextSeq()
+      await repo.unregisterSubAccount(login.nexonAccountId, ['m1'])
+      changed.push(ownerWrites.changedAfter(owner, released))
+
+      expect(changed).toEqual([true, false, true, false])
     })
 
     // 등록 정보는 유예 30일이 지나 로그인 줄이 지워질 때 함께 지워진다(사용자 선택 2026-11-10).

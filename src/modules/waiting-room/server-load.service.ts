@@ -1,8 +1,10 @@
 import { Injectable, Logger, type OnModuleDestroy, type OnModuleInit } from '@nestjs/common'
+import { ConfigService } from '@nestjs/config'
 import { Interval } from '@nestjs/schedule'
 import { Pool } from 'pg'
 
 import { LoopDelay } from '../../common/loop-delay'
+import type { Env } from '../../config/env.schema'
 import { SyncRunSlots } from '../sync/sync-run-slots'
 
 /** 서버 상태를 로그에 적는 간격 */
@@ -11,9 +13,11 @@ const REPORT_INTERVAL_MS = 10_000
 const MB = 1024 * 1024
 
 /**
- * 서버가 얼마나 밀렸는지 재는 곳. 대기실이 이벤트 루프 지연을 여기서 읽고, 10초마다 서버 상태를 로그 한 줄로 남긴다.
+ * 서버가 얼마나 밀렸는지 재는 곳. 대기실과 `바뀐 것이 있나` 가 서버가 바쁜지를 여기서 읽고, 10초마다 서버 상태를 로그 한 줄로 남긴다.
  *
- * 로그가 없으면 몰린 순간에 서버가 얼마나 밀렸는지를 지난 뒤에 요청 로그의 응답 시간으로 미루어 짐작해야 한다.
+ * 바쁜 것은 연결 풀과 올리기 · 받기의 자리, 이벤트 루프 지연에서 읽는다. 두 상한의 합이 풀보다 작아 연결만 보면 몰려도 바쁜 줄
+ * 모르고, DB 쪽의 줄은 Node 가 밀려도 비어 있다. 로그가 없으면 몰린 순간에 서버가 얼마나 밀렸는지를 지난 뒤에 요청 로그의 응답
+ * 시간으로 미루어 짐작해야 한다.
  */
 @Injectable()
 export class ServerLoadService implements OnModuleInit, OnModuleDestroy {
@@ -21,11 +25,15 @@ export class ServerLoadService implements OnModuleInit, OnModuleDestroy {
   private readonly loop = new LoopDelay()
   private cpu = process.cpuUsage()
   private reportedAt = Date.now()
+  private readonly busyLoopDelayMs: number
 
   constructor(
+    config: ConfigService<Env, true>,
     private readonly pool: Pool,
     private readonly syncRuns: SyncRunSlots,
-  ) {}
+  ) {
+    this.busyLoopDelayMs = config.get('WAITING_ROOM_BUSY_LOOP_DELAY_MS', { infer: true })
+  }
 
   onModuleInit(): void {
     this.loop.start()
@@ -35,9 +43,13 @@ export class ServerLoadService implements OnModuleInit, OnModuleDestroy {
     this.loop.stop()
   }
 
-  /** 가장 최근 1초의 이벤트 루프 평균 지연(ms) */
-  get loopDelayMs(): number {
-    return this.loop.lastSecondMeanMs
+  /** DB 연결이나 올리기 · 받기의 자리를 기다리는 요청이 있거나, 가장 최근 1초의 이벤트 루프 평균 지연이 기준값을 넘는가 */
+  get busy(): boolean {
+    return (
+      this.pool.waitingCount > 0 ||
+      this.syncRuns.waiting > 0 ||
+      this.loop.lastSecondMeanMs > this.busyLoopDelayMs
+    )
   }
 
   @Interval(REPORT_INTERVAL_MS)

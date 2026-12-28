@@ -1,8 +1,9 @@
-import { Body, Controller, HttpCode, Post, Req, UseGuards } from '@nestjs/common'
+import { Body, Controller, Req, UseGuards } from '@nestjs/common'
 
 import type { SaveResponse } from '../manual-save/manual-save.dto'
 import { ManualSaveGuard } from '../manual-save/manual-save.guard'
 import { ManualSaveReceiver } from '../manual-save/manual-save.receiver'
+import { SaveRoute } from '../manual-save/save-route.decorator'
 import type { SyncTableName } from '../sync/sync.dto'
 import type { SlotRequest } from '../sync/sync-slot'
 
@@ -17,8 +18,7 @@ export class ContentSchedulerController {
   constructor(private readonly saves: ManualSaveReceiver) {}
 
   /** 컨텐츠 관리. 개별과 공유 모두 이 경로다 */
-  @Post('manage')
-  @HttpCode(200)
+  @SaveRoute('manage')
   manage(@Req() request: SlotRequest, @Body() raw: unknown): Promise<SaveResponse> {
     return this.saves.receive(request, raw, ITEMS)
   }

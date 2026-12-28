@@ -1,8 +1,9 @@
-import { Body, Controller, HttpCode, Post, Req, UseGuards } from '@nestjs/common'
+import { Body, Controller, Req, UseGuards } from '@nestjs/common'
 
 import type { SaveResponse } from '../manual-save/manual-save.dto'
 import { ManualSaveGuard } from '../manual-save/manual-save.guard'
 import { ManualSaveReceiver } from '../manual-save/manual-save.receiver'
+import { SaveRoute } from '../manual-save/save-route.decorator'
 import type { SyncTableName } from '../sync/sync.dto'
 import type { SlotRequest } from '../sync/sync-slot'
 
@@ -17,8 +18,7 @@ export class StatsController {
   constructor(private readonly saves: ManualSaveReceiver) {}
 
   /** 누적 시작일 */
-  @Post('cumulative-start')
-  @HttpCode(200)
+  @SaveRoute('cumulative-start')
   cumulativeStart(@Req() request: SlotRequest, @Body() raw: unknown): Promise<SaveResponse> {
     return this.saves.receive(request, raw, SETTINGS)
   }

@@ -1,8 +1,9 @@
-import { Body, Controller, HttpCode, Post, Req, UseGuards } from '@nestjs/common'
+import { Body, Controller, Req, UseGuards } from '@nestjs/common'
 
 import type { SaveResponse } from '../manual-save/manual-save.dto'
 import { ManualSaveGuard } from '../manual-save/manual-save.guard'
 import { ManualSaveReceiver } from '../manual-save/manual-save.receiver'
+import { SaveRoute } from '../manual-save/save-route.decorator'
 import type { SyncTableName } from '../sync/sync.dto'
 import type { SlotRequest } from '../sync/sync-slot'
 
@@ -17,15 +18,13 @@ export class BossSchedulerController {
   constructor(private readonly saves: ManualSaveReceiver) {}
 
   /** 보스 하나의 파티와 난이도 */
-  @Post('boss')
-  @HttpCode(200)
+  @SaveRoute('boss')
   boss(@Req() request: SlotRequest, @Body() raw: unknown): Promise<SaveResponse> {
     return this.saves.receive(request, raw, SETTINGS)
   }
 
   /** 보스 관리 */
-  @Post('manage')
-  @HttpCode(200)
+  @SaveRoute('manage')
   manage(@Req() request: SlotRequest, @Body() raw: unknown): Promise<SaveResponse> {
     return this.saves.receive(request, raw, SETTINGS)
   }

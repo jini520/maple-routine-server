@@ -1,13 +1,14 @@
-import { Body, Controller, HttpCode, Post, Req, UseGuards } from '@nestjs/common'
+import { Body, Controller, Req, UseGuards } from '@nestjs/common'
 
 import type { SaveResponse } from '../manual-save/manual-save.dto'
 import { ManualSaveGuard } from '../manual-save/manual-save.guard'
 import { ManualSaveReceiver } from '../manual-save/manual-save.receiver'
+import { SaveRoute } from '../manual-save/save-route.decorator'
 import type { SyncTableName } from '../sync/sync.dto'
 import type { SlotRequest } from '../sync/sync-slot'
 
-const ENTRIES: readonly SyncTableName[] = ['cashbookEntries']
-const SPEND: readonly SyncTableName[] = ['cashbookEntries', 'inventoryItems', 'rememberedLevels']
+/** 가계부 기록과 그 기록이 고치는 인벤토리 줄 · 기억한 레벨 */
+const CASHBOOK: readonly SyncTableName[] = ['cashbookEntries', 'inventoryItems', 'rememberedLevels']
 const CORRECTION: readonly SyncTableName[] = ['enhancementTotals']
 
 /**
@@ -19,43 +20,37 @@ export class CashbookController {
   constructor(private readonly saves: ManualSaveReceiver) {}
 
   /** 수입 한 건 */
-  @Post('income')
-  @HttpCode(200)
+  @SaveRoute('income')
   income(@Req() request: SlotRequest, @Body() raw: unknown): Promise<SaveResponse> {
-    return this.saves.receive(request, raw, ENTRIES)
+    return this.saves.receive(request, raw, CASHBOOK)
   }
 
   /** 사냥 전리품 판매 여러 건 */
-  @Post('hunt-sale')
-  @HttpCode(200)
+  @SaveRoute('hunt-sale')
   huntSale(@Req() request: SlotRequest, @Body() raw: unknown): Promise<SaveResponse> {
-    return this.saves.receive(request, raw, ENTRIES)
+    return this.saves.receive(request, raw, CASHBOOK)
   }
 
   /** 지출. 헥사 합치기와 메소마켓 환전도 이 경로다 */
-  @Post('spend')
-  @HttpCode(200)
+  @SaveRoute('spend')
   spend(@Req() request: SlotRequest, @Body() raw: unknown): Promise<SaveResponse> {
-    return this.saves.receive(request, raw, SPEND)
+    return this.saves.receive(request, raw, CASHBOOK)
   }
 
   /** 기록 수정 */
-  @Post('edit')
-  @HttpCode(200)
+  @SaveRoute('edit')
   edit(@Req() request: SlotRequest, @Body() raw: unknown): Promise<SaveResponse> {
-    return this.saves.receive(request, raw, SPEND)
+    return this.saves.receive(request, raw, CASHBOOK)
   }
 
   /** 기록 삭제 */
-  @Post('remove')
-  @HttpCode(200)
+  @SaveRoute('remove')
   remove(@Req() request: SlotRequest, @Body() raw: unknown): Promise<SaveResponse> {
-    return this.saves.receive(request, raw, SPEND)
+    return this.saves.receive(request, raw, CASHBOOK)
   }
 
   /** 강화 비용 보정과 그 취소 */
-  @Post('enhancement-correction')
-  @HttpCode(200)
+  @SaveRoute('enhancement-correction')
   enhancementCorrection(@Req() request: SlotRequest, @Body() raw: unknown): Promise<SaveResponse> {
     return this.saves.receive(request, raw, CORRECTION)
   }

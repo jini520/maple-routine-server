@@ -1,8 +1,9 @@
-import { Body, Controller, HttpCode, Post, Req, UseGuards } from '@nestjs/common'
+import { Body, Controller, Req, UseGuards } from '@nestjs/common'
 
 import type { SaveResponse } from '../manual-save/manual-save.dto'
 import { ManualSaveGuard } from '../manual-save/manual-save.guard'
 import { ManualSaveReceiver } from '../manual-save/manual-save.receiver'
+import { SaveRoute } from '../manual-save/save-route.decorator'
 import type { SyncTableName } from '../sync/sync.dto'
 import type { SlotRequest } from '../sync/sync-slot'
 
@@ -19,22 +20,19 @@ export class MvpGradeController {
   constructor(private readonly saves: ManualSaveReceiver) {}
 
   /** 등급 바꾸기와 이력 수정 · 삭제 */
-  @Post('history')
-  @HttpCode(200)
+  @SaveRoute('history')
   history(@Req() request: SlotRequest, @Body() raw: unknown): Promise<SaveResponse> {
     return this.saves.receive(request, raw, HISTORY)
   }
 
   /** 등급 확인 창과 처음 설정의 답 */
-  @Post('ask')
-  @HttpCode(200)
+  @SaveRoute('ask')
   ask(@Req() request: SlotRequest, @Body() raw: unknown): Promise<SaveResponse> {
     return this.saves.receive(request, raw, ASK)
   }
 
   /** 매주 등급 확인 스위치 */
-  @Post('weekly-check')
-  @HttpCode(200)
+  @SaveRoute('weekly-check')
   weeklyCheck(@Req() request: SlotRequest, @Body() raw: unknown): Promise<SaveResponse> {
     return this.saves.receive(request, raw, SETTINGS)
   }

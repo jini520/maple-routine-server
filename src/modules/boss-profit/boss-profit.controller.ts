@@ -1,8 +1,9 @@
-import { Body, Controller, HttpCode, Post, Req, UseGuards } from '@nestjs/common'
+import { Body, Controller, Req, UseGuards } from '@nestjs/common'
 
 import type { SaveResponse } from '../manual-save/manual-save.dto'
 import { ManualSaveGuard } from '../manual-save/manual-save.guard'
 import { ManualSaveReceiver } from '../manual-save/manual-save.receiver'
+import { SaveRoute } from '../manual-save/save-route.decorator'
 import type { SyncTableName } from '../sync/sync.dto'
 import type { SlotRequest } from '../sync/sync-slot'
 
@@ -18,22 +19,19 @@ export class BossProfitController {
   constructor(private readonly saves: ManualSaveReceiver) {}
 
   /** 파티 인원과 분배 */
-  @Post('party')
-  @HttpCode(200)
+  @SaveRoute('party')
   party(@Req() request: SlotRequest, @Body() raw: unknown): Promise<SaveResponse> {
     return this.saves.receive(request, raw, ENTRIES)
   }
 
   /** 직접 완료 기록과 수정 */
-  @Post('manual-completion')
-  @HttpCode(200)
+  @SaveRoute('manual-completion')
   manualCompletion(@Req() request: SlotRequest, @Body() raw: unknown): Promise<SaveResponse> {
     return this.saves.receive(request, raw, COMPLETION)
   }
 
   /** 직접 완료 취소 */
-  @Post('manual-completion-cancel')
-  @HttpCode(200)
+  @SaveRoute('manual-completion-cancel')
   manualCompletionCancel(@Req() request: SlotRequest, @Body() raw: unknown): Promise<SaveResponse> {
     return this.saves.receive(request, raw, COMPLETION)
   }

@@ -1,8 +1,9 @@
-import { Body, Controller, HttpCode, Post, Req, UseGuards } from '@nestjs/common'
+import { Body, Controller, Req, UseGuards } from '@nestjs/common'
 
 import type { SaveResponse } from '../manual-save/manual-save.dto'
 import { ManualSaveGuard } from '../manual-save/manual-save.guard'
 import { ManualSaveReceiver } from '../manual-save/manual-save.receiver'
+import { SaveRoute } from '../manual-save/save-route.decorator'
 import type { SyncTableName } from '../sync/sync.dto'
 import type { SlotRequest } from '../sync/sync-slot'
 
@@ -18,15 +19,13 @@ export class TodayController {
   constructor(private readonly saves: ManualSaveReceiver) {}
 
   /** 빠른 링크 */
-  @Post('quick-links')
-  @HttpCode(200)
+  @SaveRoute('quick-links')
   quickLinks(@Req() request: SlotRequest, @Body() raw: unknown): Promise<SaveResponse> {
     return this.saves.receive(request, raw, SETTINGS)
   }
 
   /** 대표 캐릭터 동작 */
-  @Post('figure-motion')
-  @HttpCode(200)
+  @SaveRoute('figure-motion')
   figureMotion(@Req() request: SlotRequest, @Body() raw: unknown): Promise<SaveResponse> {
     return this.saves.receive(request, raw, MOTIONS)
   }

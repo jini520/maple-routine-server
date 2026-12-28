@@ -204,6 +204,28 @@ describeDb('ManualSaveRepository', () => {
     expect(left?.deletedAt).not.toBeNull()
   })
 
+  // 기기는 표의 차례대로 실어서 직접 완료 취소가 수익 건 지우기를 드롭 지우기보다 먼저 보낸다. 수익 건을 지우면 그 드롭이
+  // 함께 지워지고, 뒤에 온 드롭 지우기는 이미 지운 줄을 만난다.
+  it('수익 건 지우기가 그 드롭의 지우기보다 먼저 와도 둘 다 받는다', async () => {
+    const cleared = entry()
+    const dropped = drop(cleared.id)
+    await repo.save(
+      me,
+      [upsert('bossProfitEntries', cleared), upsert('bossDrops', dropped)],
+      BOSS_TABLES,
+    )
+
+    const outcome = await repo.save(
+      me,
+      [remove('bossProfitEntries', { id: cleared.id }), remove('bossDrops', { id: dropped.id })],
+      BOSS_TABLES,
+    )
+
+    expect(outcome.ok).toBe(true)
+    const [left] = await db.select({ deletedAt: bossDrops.deletedAt }).from(bossDrops)
+    expect(left?.deletedAt).not.toBeNull()
+  })
+
   it('그 경로가 받지 않는 표의 기록이 있으면 아무것도 적지 않는다', async () => {
     const cleared = entry()
 

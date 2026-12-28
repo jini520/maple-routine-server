@@ -1,8 +1,9 @@
-import { Body, Controller, HttpCode, Post, Req, UseGuards } from '@nestjs/common'
+import { Body, Controller, Req, UseGuards } from '@nestjs/common'
 
 import type { SaveResponse } from '../manual-save/manual-save.dto'
 import { ManualSaveGuard } from '../manual-save/manual-save.guard'
 import { ManualSaveReceiver } from '../manual-save/manual-save.receiver'
+import { SaveRoute } from '../manual-save/save-route.decorator'
 import type { SyncTableName } from '../sync/sync.dto'
 import type { SlotRequest } from '../sync/sync-slot'
 
@@ -19,22 +20,19 @@ export class SettingsController {
   constructor(private readonly saves: ManualSaveReceiver) {}
 
   /** 기록 시작일 */
-  @Post('data-start-date')
-  @HttpCode(200)
+  @SaveRoute('data-start-date')
   dataStartDate(@Req() request: SlotRequest, @Body() raw: unknown): Promise<SaveResponse> {
     return this.saves.receive(request, raw, DATA_START)
   }
 
   /** 자동 · 수동 바꾸기 */
-  @Post('tracking-mode')
-  @HttpCode(200)
+  @SaveRoute('tracking-mode')
   trackingMode(@Req() request: SlotRequest, @Body() raw: unknown): Promise<SaveResponse> {
     return this.saves.receive(request, raw, TRACKING)
   }
 
   /** 하단바 순서 */
-  @Post('bar-order')
-  @HttpCode(200)
+  @SaveRoute('bar-order')
   barOrder(@Req() request: SlotRequest, @Body() raw: unknown): Promise<SaveResponse> {
     return this.saves.receive(request, raw, BAR_ORDER)
   }

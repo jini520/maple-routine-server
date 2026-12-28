@@ -1,8 +1,9 @@
-import { Body, Controller, HttpCode, Post, Req, UseGuards } from '@nestjs/common'
+import { Body, Controller, Req, UseGuards } from '@nestjs/common'
 
 import type { SaveResponse } from '../manual-save/manual-save.dto'
 import { ManualSaveGuard } from '../manual-save/manual-save.guard'
 import { ManualSaveReceiver } from '../manual-save/manual-save.receiver'
+import { SaveRoute } from '../manual-save/save-route.decorator'
 import type { SyncTableName } from '../sync/sync.dto'
 import type { SlotRequest } from '../sync/sync-slot'
 
@@ -18,15 +19,13 @@ export class PartyAppointmentsController {
   constructor(private readonly saves: ManualSaveReceiver) {}
 
   /** 파티 약속 추가와 수정 */
-  @Post('save')
-  @HttpCode(200)
+  @SaveRoute('save')
   save(@Req() request: SlotRequest, @Body() raw: unknown): Promise<SaveResponse> {
     return this.saves.receive(request, raw, APPOINTMENTS)
   }
 
   /** 파티 약속 삭제 */
-  @Post('remove')
-  @HttpCode(200)
+  @SaveRoute('remove')
   remove(@Req() request: SlotRequest, @Body() raw: unknown): Promise<SaveResponse> {
     return this.saves.receive(request, raw, APPOINTMENTS)
   }

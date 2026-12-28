@@ -1,10 +1,10 @@
 import { z } from 'zod'
 
 /**
- * 한 저장이 실을 수 있는 기록 수. 추적하는 캐릭터 모두의 추적 항목을 한 번에 바꾸는 저장이 가장 많이 싣는다. 요청 본문의
- * 상한(256KB)에 들어가는 수와 비슷하게 둔다.
+ * 한 저장이 실을 수 있는 기록 수. 추적하는 캐릭터 모두의 추적 항목을 한 번에 바꾸는 저장이 가장 많이 싣는다. 저장의 본문
+ * 상한(`SAVE_BODY_LIMIT_BYTES`)에 들어가는 수와 비슷하게 둔다. 추적 항목 한 건이 270바이트 남짓이다.
  */
-export const MANUAL_SAVE_RECORD_LIMIT = 1_000
+export const MANUAL_SAVE_RECORD_LIMIT = 3_000
 
 /** 저장 한 번의 본문. 기록의 모양은 올리기와 같고, 표마다의 검사는 적을 때 한다. */
 export const saveBody = z.object({

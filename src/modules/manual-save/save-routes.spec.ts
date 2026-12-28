@@ -1,3 +1,4 @@
+import { Body, Controller, Post } from '@nestjs/common'
 import { ConfigService } from '@nestjs/config'
 import { FastifyAdapter, type NestFastifyApplication } from '@nestjs/platform-fastify'
 import { Test } from '@nestjs/testing'
@@ -24,6 +25,7 @@ import { ManualSaveGuard } from './manual-save.guard'
 import { ManualSaveReceiver } from './manual-save.receiver'
 import { ManualSaveRepository } from './manual-save.repository'
 import { ManualSaveSlots } from './manual-save-slots'
+import { registerSaveBody, SAVE_BODY_LIMIT_BYTES } from './save-body'
 
 const IDENTITY = { userId: 'u1', source: 'login', nexonAccountId: 'a1' }
 /** 자리가 찬 저장이 거절 전에 기다리는 시간. 테스트가 기다림 안에 자리를 돌려줄 만큼은 길다 */
@@ -32,12 +34,23 @@ const WAIT_MS = 300
 const CASHBOOK: SyncTableName[] = ['cashbookEntries', 'inventoryItems', 'rememberedLevels']
 const DROPS: SyncTableName[] = ['bossProfitEntries', 'bossDrops']
 const BOSS_SETTINGS: SyncTableName[] = ['bossSplitSettings', 'manualTrackedItems']
-const TRACKED: SyncTableName[] = ['trackedCharacters', 'rememberedLevels', 'manualTrackedItems']
+const TRACKED: SyncTableName[] = ['trackedCharacters', 'manualTrackedItems']
+/** 테스트 앱 전체의 본문 상한. 운영은 256KB 다 */
+const APP_BODY_LIMIT_BYTES = 256 * 1024
+
+/** 저장 경로가 아닌 경로. 앱 전체의 본문 상한을 그대로 쓴다 */
+@Controller('v1/plain')
+class PlainController {
+  @Post()
+  echo(@Body() body: unknown): unknown {
+    return body
+  }
+}
 
 /** 저장 동작마다의 경로와 그 경로가 받는 표. 기능 열셋의 저장 동작 40가지다. */
 const ROUTES: [path: string, tables: SyncTableName[]][] = [
-  ['/v1/cashbook/income', ['cashbookEntries']],
-  ['/v1/cashbook/hunt-sale', ['cashbookEntries']],
+  ['/v1/cashbook/income', CASHBOOK],
+  ['/v1/cashbook/hunt-sale', CASHBOOK],
   ['/v1/cashbook/spend', CASHBOOK],
   ['/v1/cashbook/edit', CASHBOOK],
   ['/v1/cashbook/remove', CASHBOOK],
@@ -55,8 +68,8 @@ const ROUTES: [path: string, tables: SyncTableName[]][] = [
   ['/v1/inventory/add', ['inventoryItems']],
   ['/v1/inventory/quantity', ['inventoryItems']],
   ['/v1/inventory/remove', ['inventoryItems', 'cashbookEntries']],
-  ['/v1/inventory/sale', ['cashbookEntries']],
-  ['/v1/inventory/hunt-sale', ['cashbookEntries']],
+  ['/v1/inventory/sale', CASHBOOK],
+  ['/v1/inventory/hunt-sale', CASHBOOK],
   ['/v1/mvp-grade/history', ['mvpGradeHistory']],
   ['/v1/mvp-grade/ask', ['mvpGradeHistory', 'accountSettings']],
   ['/v1/mvp-grade/weekly-check', ['accountSettings']],
@@ -65,7 +78,10 @@ const ROUTES: [path: string, tables: SyncTableName[]][] = [
   ['/v1/settings/bar-order', ['accountSettings', 'bottomBarSubPageOrders']],
   ['/v1/character/tracked', TRACKED],
   ['/v1/character/setup', TRACKED],
-  ['/v1/character/world-leap', ['trackedCharacters', 'characterWorldLeaps', 'bossSplitSettings']],
+  [
+    '/v1/character/world-leap',
+    ['trackedCharacters', 'characterWorldLeaps', 'bossSplitSettings', 'manualTrackedItems'],
+  ],
   ['/v1/character/maple-id-name', ['mapleIdNames']],
   ['/v1/character/untrack-account', ['trackedCharacters']],
   ['/v1/character/restore-tracked', TRACKED],
@@ -105,6 +121,7 @@ describe('기능마다의 저장 경로', () => {
         StatsController,
         UtilityController,
         PartyAppointmentsController,
+        PlainController,
       ],
       providers: [
         IdentityGuard,
@@ -120,7 +137,10 @@ describe('기능마다의 저장 경로', () => {
         { provide: ManualSaveRepository, useValue: saves },
       ],
     }).compile()
-    app = moduleRef.createNestApplication<NestFastifyApplication>(new FastifyAdapter())
+    app = moduleRef.createNestApplication<NestFastifyApplication>(
+      new FastifyAdapter({ bodyLimit: APP_BODY_LIMIT_BYTES }),
+    )
+    registerSaveBody(app)
     await app.init()
     await app.getHttpAdapter().getInstance().ready()
     slots = moduleRef.get(ManualSaveSlots)
@@ -163,6 +183,18 @@ describe('기능마다의 저장 경로', () => {
     expect((await post('/v1/cashbook/income', { records: [] })).statusCode).toBe(400)
     expect((await post('/v1/cashbook/income', { records: over })).statusCode).toBe(400)
     expect(saves.save).not.toHaveBeenCalled()
+  })
+
+  // 추적하는 캐릭터 모두의 추적 항목을 한 번에 바꾸는 저장은 앱 전체의 본문 상한을 넘는다.
+  it('저장 경로만 앱 전체의 본문 상한보다 큰 본문을 받고, 저장 경로의 상한을 넘으면 413 이다', async () => {
+    const padded = (bytes: number) => ({ records: [{ ...records[0], pad: 'x'.repeat(bytes) }] })
+    const big = padded(APP_BODY_LIMIT_BYTES + 1)
+
+    expect((await post('/v1/settings/tracking-mode', big)).statusCode).toBe(200)
+    expect((await post('/v1/plain', big)).statusCode).toBe(413)
+    expect(
+      (await post('/v1/settings/tracking-mode', padded(SAVE_BODY_LIMIT_BYTES))).statusCode,
+    ).toBe(413)
   })
 
   it('받지 않는 표나 틀린 모양은 400 과 그 기록으로 답한다', async () => {

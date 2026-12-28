@@ -260,8 +260,18 @@ sudo -u postgres psql maple_routine
   - 자리는 올리기 · 받기와 따로 둔다(`ManualSaveSlots`, `MANUAL_SAVE_MAX_RUNS` 기본 2). 함께 쓰면 누른 저장이 묶음 올리기 뒤에
     줄을 선다. 자리가 없으면 `SYNC_PUSH_PULL_WAIT_MS` 동안 기다리고, 그래도 없으면 503 과 `Retry-After` 다. `서버 상태` 로그의
     `saveActive` · `saveWaiting` 이 도는 저장과 자리를 기다리는 저장의 수다.
-  - **저장 동작을 더할 때는 그 기능의 컨트롤러에 경로와 받는 표를 더한다.** 새 기능이면 모듈을 만들어 `ManualSaveModule` 을
-    가져오고 `app.module.ts` 에 넣는다. 경로와 받는 표의 목록은 `save-routes.spec.ts` 가 견준다.
+  - **저장 동작을 더할 때는 그 기능의 컨트롤러에 `@SaveRoute('<동작>')` 과 받는 표를 더한다.** 새 기능이면 모듈을 만들어
+    `ManualSaveModule` 을 가져오고 `app.module.ts` 에 넣는다. 경로와 받는 표의 목록은 `save-routes.spec.ts` 가 견준다. 받는 표는
+    기기의 경로 표(앱 저장소 `packages/core/features/manual-save/routes.ts`)와 같아야 한다. 기기가 싣는 표를 서버가 받지 않으면
+    그 저장은 늘 400 이다.
+  - 본문 상한은 저장 경로만 1MB 다(`SAVE_BODY_LIMIT_BYTES`). `@SaveRoute` 가 경로 설정에 표식을 남기고, `registerSaveBody` 가
+    경로를 등록할 때 그 표식이 있는 경로의 상한만 올린다. 나머지 경로는 앱 전체의 256KB 그대로다. 추적 방식을 수동으로 바꾸는
+    저장이 가장 크다. 추적하는 캐릭터 모두의 추적 항목을 한 요청에 실어, 캐릭터 49개에 항목이 46개씩이면 2,254건 · 600KB
+    남짓이다. 운영 nginx 의 api 블록은 `client_max_body_size` 를 두지 않아 기본 1MB 이고, 서버의 상한을 그보다 올리려면 nginx 도
+    함께 올려야 한다. 한 저장이 싣는 기록은 3,000건까지다(`MANUAL_SAVE_RECORD_LIMIT`).
+  - 한 트랜잭션 안에서 같은 캐릭터 줄 · 메이플 ID 줄 · 대상 줄은 한 번만 찾는다(`oncePerTx`). 기록마다 다시 찾으면 2,254건의
+    저장이 질의 만 삼천여 번이 되고, 앱 박스와 DB 박스 사이 왕복(0.5ms 남짓)만으로 기기가 기다리는 10초에 닿는다. 한 번만 찾으면
+    기록마다 질의 하나다. 맥의 테스트 DB 에서 2,254건이 4.2초에서 0.9초로 줄었다.
   - nginx 는 이 경로들을 `/v1/` 의 10초로 읽는다. 기기도 첫 요청을 10초 기다려서 nginx 의 504 가 먼저 올 수 있고, 기기는 502 ·
     504 를 답을 못 받은 것으로 읽어 같은 요청을 한 번 더 보낸다.
 

@@ -1,8 +1,9 @@
-import { Body, Controller, HttpCode, Post, Req, UseGuards } from '@nestjs/common'
+import { Body, Controller, Req, UseGuards } from '@nestjs/common'
 
 import type { SaveResponse } from '../manual-save/manual-save.dto'
 import { ManualSaveGuard } from '../manual-save/manual-save.guard'
 import { ManualSaveReceiver } from '../manual-save/manual-save.receiver'
+import { SaveRoute } from '../manual-save/save-route.decorator'
 import type { SyncTableName } from '../sync/sync.dto'
 import type { SlotRequest } from '../sync/sync-slot'
 
@@ -18,29 +19,25 @@ export class ItemDropController {
   constructor(private readonly saves: ManualSaveReceiver) {}
 
   /** 보스 행에서 고른 드롭 */
-  @Post('drops')
-  @HttpCode(200)
+  @SaveRoute('drops')
   drops(@Req() request: SlotRequest, @Body() raw: unknown): Promise<SaveResponse> {
     return this.saves.receive(request, raw, DROPS)
   }
 
   /** 가격 이어 넣기와 그 안의 기록 안 함 */
-  @Post('price-run')
-  @HttpCode(200)
+  @SaveRoute('price-run')
   priceRun(@Req() request: SlotRequest, @Body() raw: unknown): Promise<SaveResponse> {
     return this.saves.receive(request, raw, DROPS)
   }
 
   /** 드롭 한 건의 가격과 기록 안 함 */
-  @Post('price')
-  @HttpCode(200)
+  @SaveRoute('price')
   price(@Req() request: SlotRequest, @Body() raw: unknown): Promise<SaveResponse> {
     return this.saves.receive(request, raw, DROPS)
   }
 
   /** 인벤토리에서 바로 고른 기록 안 함 */
-  @Post('skip')
-  @HttpCode(200)
+  @SaveRoute('skip')
   skip(@Req() request: SlotRequest, @Body() raw: unknown): Promise<SaveResponse> {
     return this.saves.receive(request, raw, DROPS)
   }

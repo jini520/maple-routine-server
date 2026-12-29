@@ -7,10 +7,11 @@ import { AppModule } from './app.module'
 import { registerImageBody } from './common/image-body'
 import { enableWebCors } from './common/web-cors'
 import type { Env } from './config/env.schema'
+import { registerSaveBody } from './modules/manual-save/save-body'
 
 /**
  * 요청 본문 상한. 동기화의 올리기 묶음이 가장 크다. 사냥 입력이 붙은 가계부 기록 100건이 130KB 안팎이고, 품목이 많은 기록을
- * 묶을 때는 앱이 이 상한 안으로 나눠 보낸다. 넘으면 요청 전체가 413 이다.
+ * 묶을 때는 앱이 이 상한 안으로 나눠 보낸다. 넘으면 요청 전체가 413 이다. 그림 경로와 저장 경로는 자기 상한을 따로 둔다.
  */
 const BODY_LIMIT_BYTES = 256 * 1024
 
@@ -22,6 +23,7 @@ async function bootstrap(): Promise<void> {
   )
   app.useLogger(app.get(Logger))
   registerImageBody(app)
+  registerSaveBody(app)
   // SIGTERM 에 모듈의 onModuleDestroy 가 돈다. DB 풀이 거기서 닫힌다.
   app.enableShutdownHooks()
 

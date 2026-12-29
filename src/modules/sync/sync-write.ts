@@ -1,6 +1,7 @@
-import { eq, type SQL, sql } from 'drizzle-orm'
+import { eq, getTableName, type SQL, sql } from 'drizzle-orm'
 import type { AnyPgColumn, PgTable } from 'drizzle-orm/pg-core'
 
+import { oncePerTx } from '../../common/tx-memo'
 import type { IdentityContext } from '../identity/identity.guard'
 import type { Tx } from '../users/nexon-account-store'
 
@@ -25,10 +26,16 @@ export class RecordRejected extends Error {}
 /** 대상 칸이 가리키는 표. 줄 id 칸으로 찾는다. */
 export type TargetTable = PgTable & { id: AnyPgColumn }
 
-/** 대상 줄 id 가 종류가 말하는 표에 있는지. 대상 칸 하나가 여러 표를 가리켜 DB 참조를 걸 수 없어 쓰는 코드가 본다. */
+/**
+ * 대상 줄 id 가 종류가 말하는 표에 있는지. 대상 칸 하나가 여러 표를 가리켜 DB 참조를 걸 수 없어 쓰는 코드가 본다. 한 트랜잭션에서는
+ * 대상마다 한 번만 본다. 대상은 게임 데이터의 줄이라 기록을 적는 트랜잭션이 지우지 않는다.
+ */
 export async function assertTarget(tx: Tx, table: TargetTable, id: string): Promise<void> {
-  const [row] = await tx.select({ id: table.id }).from(table).where(eq(table.id, id))
-  if (row === undefined) throw new RecordRejected(`종류가 말하는 표에 없는 대상이다: ${id}`)
+  await oncePerTx(tx, `target:${getTableName(table)}:${id}`, async () => {
+    const [row] = await tx.select({ id: table.id }).from(table).where(eq(table.id, id))
+    if (row === undefined) throw new RecordRejected(`종류가 말하는 표에 없는 대상이다: ${id}`)
+    return true
+  })
 }
 
 /** 칸 값 둘이 같은지. 시각은 순간으로, 배열은 차례까지 견준다. 빈 칸은 null 과 undefined 를 같게 본다. */

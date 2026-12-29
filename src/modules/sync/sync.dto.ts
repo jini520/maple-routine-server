@@ -518,6 +518,10 @@ export const pullBody = z.object({
 })
 export type PullBody = z.infer<typeof pullBody>
 
+/** `바뀐 것이 있나` 의 본문. 받기에 보내는 번호와 같다. */
+export const changedBody = z.object({ cursors: pullBody.shape.cursors })
+export type ChangedBody = z.infer<typeof changedBody>
+
 /** 데이터 삭제 화면의 기록 묶음. 앱의 `CacheDataGroupId` 가운데 서버에 올리는 넷이다. */
 export const CLEAR_GROUPS = ['cashbook', 'enhancement', 'boss', 'manual'] as const
 export type ClearGroup = (typeof CLEAR_GROUPS)[number]

@@ -19,7 +19,7 @@ export const envSchema = z.object({
    * DB 연결 풀의 상한. DB 박스의 `max_connections` 가 20 이라 운영 서버와 다른 서버가 함께 붙으면 합이 그 아래여야 한다. 넘치면
    * 운영 서버가 연결을 못 얻는다.
    */
-  DATABASE_POOL_MAX: z.coerce.number().int().positive().max(15).default(10),
+  DATABASE_POOL_MAX: z.coerce.number().int().positive().max(15).default(12),
   /** 넥슨에 등록한 redirect_uri 의 호스트. 관리 화면에서 올린 공지 그림의 주소도 이 값으로 만든다. 로컬에서는 바꿔 쓴다. */
   PUBLIC_BASE_URL: z.string().url().default('https://api.mapleroutine.store'),
   /** 그림 파일을 두는 디렉터리. 같은 박스의 nginx 가 `/assets/` 로 낸다. 컨테이너에서는 볼륨을 건 경로다. */
@@ -88,19 +88,34 @@ export const envSchema = z.object({
   NEXON_PROXY_RPS: z.coerce.number().int().positive().max(500).default(400),
   /**
    * 동기화의 처음 올리기(`POST /v1/sync/import`)가 동시에 도는 요청 수. 한 요청이 DB 연결 하나를 잡고 여러 줄을 넣는다. DB 박스는
-   * 실제 코어가 하나라 늘려도 빨라지지 않고 연결만 더 잡는다. 올리기 · 받기의 상한과 합쳐 DB 연결 풀보다 작아야 한다(`validateEnv`).
+   * 실제 코어가 하나라 늘려도 빨라지지 않고 연결만 더 잡는다. 올리기 · 받기 · 저장의 상한과 합쳐 DB 연결 풀보다 작아야 한다(`validateEnv`).
    */
   SYNC_IMPORT_MAX_RUNS: z.coerce.number().int().positive().default(2),
   /**
    * 올리기(`POST /v1/sync/push`)와 받기(`POST /v1/sync/pull`)를 합쳐 동시에 도는 요청 수. 대기실을 모르는 옛 앱이 켜자마자 몰려도
-   * 풀을 다 잡지 않게 한다. 처음 올리기의 상한과 합쳐 DB 연결 풀보다 작아야 한다(`validateEnv`).
+   * 풀을 다 잡지 않게 한다. 처음 올리기 · 저장의 상한과 합쳐 DB 연결 풀보다 작아야 한다(`validateEnv`).
    */
   SYNC_PUSH_PULL_MAX_RUNS: z.coerce.number().int().positive().default(7),
   /**
-   * 올리기 · 받기가 상한에 걸렸을 때 503 을 주기 전에 몫을 기다리는 밀리초. 한 요청이 1초 안팎에 끝나 대부분 이 안에 몫이 난다.
+   * 손으로 적는 저장(`POST /v1/<기능>/<동작>`)이 동시에 도는 요청 수. 한 요청이 DB 연결 하나를 잡고 한 트랜잭션에 적는다. 올리기 ·
+   * 받기와 자리를 나눠 두어, 누른 저장이 묶음 올리기 뒤에 줄을 서지 않는다. 자리를 기다리는 시간은 `SYNC_PUSH_PULL_WAIT_MS` 다.
+   */
+  MANUAL_SAVE_MAX_RUNS: z.coerce.number().int().positive().default(2),
+  /**
+   * 손으로 적는 저장 한 번이 도착해서 답할 때까지 쓸 수 있는 밀리초. 자리를 기다린 시간도 든다. 넘기면 적던 것을 되돌리고 503 으로
+   * 답한다. 앱이 답을 기다리는 10초와 앱 박스 nginx 가 이 경로를 읽는 10초보다 짧아야 한다. 같거나 길면 앱이 실패로 알린 뒤에 서버가
+   * 적어서, 실패라고 알린 기록이 나중에 나타난다.
+   */
+  MANUAL_SAVE_TIME_LIMIT_MS: z.coerce.number().int().positive().max(9_000).default(8_000),
+  /**
+   * 올리기 · 받기 · 저장이 상한에 걸렸을 때 503 을 주기 전에 몫을 기다리는 밀리초. 한 요청이 1초 안팎에 끝나 대부분 이 안에 몫이 난다.
    * 기다린 시간과 처리 시간을 합쳐 앱의 시간 제한(10초) 안에 끝나야 한다.
    */
   SYNC_PUSH_PULL_WAIT_MS: z.coerce.number().int().min(0).default(5_000),
+  /** 기록을 적는 화면이 바뀐 것이 있는지 다시 묻는 초(`POST /v1/sync/changed` 의 `nextSeconds`) */
+  SYNC_CHANGED_POLL_S: z.coerce.number().int().positive().default(10),
+  /** 서버가 바쁠 때 바뀐 것이 있는지 다시 묻는 초. 바쁜 기준은 대기실과 같다 */
+  SYNC_CHANGED_BUSY_POLL_S: z.coerce.number().int().positive().default(30),
   /** 대기실이 초마다 들일 수 있는 기기 수. 들인 기기가 켜자마자 보내는 요청이 시간 제한 안에 끝나는 속도다 */
   WAITING_ROOM_ADMIT_PER_S: z.coerce.number().positive().default(3),
   /** 대기실이 한 번에 들일 수 있는 기기 수의 상한. 평소의 짧은 몰림은 대기열 없이 받는다 */
@@ -125,13 +140,14 @@ export function validateEnv(raw: Record<string, unknown>): Env {
     const lines = result.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`)
     throw new Error(`환경변수가 틀렸다\n${lines.join('\n')}`)
   }
-  // 두 상한이 풀을 다 잡으면 넥슨 로그인의 세션 조회와 다른 경로가 연결을 못 얻는다.
+  // 세 상한이 풀을 다 잡으면 넥슨 로그인의 세션 조회와 다른 경로가 연결을 못 얻는다.
+  const { SYNC_IMPORT_MAX_RUNS, SYNC_PUSH_PULL_MAX_RUNS, MANUAL_SAVE_MAX_RUNS } = result.data
   if (
-    result.data.SYNC_IMPORT_MAX_RUNS + result.data.SYNC_PUSH_PULL_MAX_RUNS >=
+    SYNC_IMPORT_MAX_RUNS + SYNC_PUSH_PULL_MAX_RUNS + MANUAL_SAVE_MAX_RUNS >=
     result.data.DATABASE_POOL_MAX
   ) {
     throw new Error(
-      '환경변수가 틀렸다\nSYNC_IMPORT_MAX_RUNS · SYNC_PUSH_PULL_MAX_RUNS: 두 동시 상한의 합은 DATABASE_POOL_MAX 보다 작아야 한다',
+      '환경변수가 틀렸다\nSYNC_IMPORT_MAX_RUNS · SYNC_PUSH_PULL_MAX_RUNS · MANUAL_SAVE_MAX_RUNS: 세 동시 상한의 합은 DATABASE_POOL_MAX 보다 작아야 한다',
     )
   }
   return result.data

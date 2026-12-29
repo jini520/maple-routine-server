@@ -67,7 +67,8 @@ export interface DropPriceFilter {
 
 /**
  * 판매가 줄에 아이템 · 월드 · 드롭 기록 · 수익 건 · 보스 · 상자를 붙인 줄. 반지는 레벨 줄이라 상자의 내용물(원래 반지)과 견줄 때
- * 레벨 줄의 원래 반지로 바꾼다. 같은 난이도의 같은 보스는 종류가 다른 반지 상자를 둘 주지 않아 상자는 하나다.
+ * 레벨 줄의 원래 반지로 바꾼다. 같은 난이도의 같은 보스는 종류가 다른 반지 상자를 둘 주지 않아 상자는 하나다. 같은 물건으로 이은
+ * 줄(상자에서 나온 연마석)은 원래 아이템으로 보이고, 상자는 드롭 기록의 아이템 줄로 찾아 직접 드롭과 갈린다.
  */
 const ROWS = sql`
   select sp.id, sp.user_id, sp.sale_price_meso::float8 as price, sp.priced_at, sp.updated_at,
@@ -76,7 +77,8 @@ const ROWS = sql`
          box.key as box_key, box.name as box_name,
          case when bd.id is null then 'unknown' when box.key is not null then 'box' else 'direct' end as source
     from drop_sale_prices sp
-    join items i on i.id = sp.item_id
+    left join same_item_links sl on sl.item_id = sp.item_id
+    join items i on i.id = coalesce(sl.original_item_id, sp.item_id)
     left join worlds w on w.id = sp.world_id
     left join boss_drops bd on bd.id = sp.id
     left join boss_profit_entries pe on pe.id = bd.profit_entry_id

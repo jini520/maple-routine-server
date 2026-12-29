@@ -1,5 +1,7 @@
 import { randomUUID } from 'node:crypto'
 
+import { eq } from 'drizzle-orm'
+
 import {
   bossDifficulties,
   bossDifficultyRewards,
@@ -14,6 +16,7 @@ import {
   mapleIds,
   nexonAccounts,
   ringLevelItems,
+  sameItemLinks,
   users,
   worlds,
 } from '../../database/schema'
@@ -183,5 +186,45 @@ describeDb('DropPricesRepository', () => {
       { itemKey: 'gem', itemName: '보석', count: 2, min: 100, median: 150, max: 200 },
     ])
     expect(await repo.periods()).toEqual(['W202647'])
+  })
+
+  // 직접 떨어진 보석(100)과 옛 줄(200)에, 상자에서 나온 보석(400)을 적는 따로 둔 줄을 더한다.
+  it('같은 물건으로 이은 줄을 원래 아이템 한 줄로 세고, 직접 드롭과 상자는 획득처로 가른다', async () => {
+    const [gem] = await db.select({ id: items.id }).from(items).where(eq(items.key, 'gem'))
+    const [boxedGem] = await db
+      .insert(items)
+      .values({ key: 'gem_from_box', name: '보석', isDrop: true })
+      .returning({ id: items.id })
+    await db.insert(sameItemLinks).values({ itemId: boxedGem.id, originalItemId: gem.id })
+    const [box] = await db.select({ id: dropBoxes.id }).from(dropBoxes)
+    await db.insert(dropBoxContents).values({ boxId: box.id, itemId: boxedGem.id, sortOrder: 1 })
+    const [direct] = await db.select().from(bossDrops).where(eq(bossDrops.id, ids.direct))
+    const [sale] = await db.select().from(dropSalePrices).where(eq(dropSalePrices.id, ids.direct))
+    const boxed = randomUUID()
+    await db
+      .insert(bossDrops)
+      .values({ ...direct, id: boxed, itemId: boxedGem.id, salePriceMeso: 400 })
+    await db
+      .insert(dropSalePrices)
+      .values({ ...sale, id: boxed, itemId: boxedGem.id, salePriceMeso: 400 })
+
+    const gemOnly = { ...ALL, itemKey: 'gem' }
+    expect((await repo.items(ALL)).map((r) => [r.itemKey, r.count])).toEqual([
+      ['gem', 3],
+      ['ring_lv4', 1],
+    ])
+    expect(await repo.items(gemOnly)).toEqual([
+      { itemKey: 'gem', itemName: '보석', count: 3, min: 100, median: 200, max: 400 },
+    ])
+    expect(
+      (await repo.points(gemOnly)).map((r) => [r.priceMeso, r.source, r.boxName]).sort(),
+    ).toEqual([
+      [100, 'direct', null],
+      [200, 'unknown', null],
+      [400, 'box', '반지 상자'],
+    ])
+    expect((await repo.recent({ ...gemOnly, source: 'ring_box' }, 10)).map((r) => r.id)).toEqual([
+      boxed,
+    ])
   })
 })

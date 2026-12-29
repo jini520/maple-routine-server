@@ -1,5 +1,7 @@
 import { randomUUID } from 'node:crypto'
 
+import { Logger } from '@nestjs/common'
+
 import { sha256Hex } from '../../common/hash'
 import { accountSettings, bossDrops, bossProfitEntries } from '../../database/schema'
 import {
@@ -304,6 +306,63 @@ describeDb('ManualSaveRepository', () => {
       kind: 'rejected',
       code: 'maple_id_not_registered',
     })
+  })
+
+  // 저장의 거절은 409 · 400 으로 답해 요청 로그에 상태 코드만 남는다. 어느 표가 어떤 코드로 거절됐는지는 여기서 남긴다.
+  it('거절하거나 받지 않은 저장은 그 기록의 표 · 코드 · 사유를 로그에 남기고, 받은 저장과 시간 한도를 넘긴 저장은 남기지 않는다', async () => {
+    const logged = jest.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined)
+    try {
+      const existing = entry()
+      await repo.save(me, [upsert('bossProfitEntries', existing)], BOSS_TABLES)
+      await repo.save(
+        me,
+        [upsert('bossProfitEntries', entry({ ocid: O_SUB, mapleId: M_SUB }))],
+        BOSS_TABLES,
+        Date.now() - 1,
+      )
+      expect(logged).not.toHaveBeenCalled()
+
+      await repo.save(
+        me,
+        [
+          upsert('bossProfitEntries', entry({ ocid: O_SUB, mapleId: M_SUB })),
+          upsert('bossProfitEntries', { ...existing, id: randomUUID(), crystalReceivedMeso: 1 }),
+        ],
+        BOSS_TABLES,
+      )
+      await repo.save(me, [upsert('accountSettings', { dataStartDate: '2026-11-24' })], BOSS_TABLES)
+
+      expect(logged.mock.calls).toEqual([
+        [
+          {
+            rejected: [
+              {
+                table: 'bossProfitEntries',
+                code: 'duplicate_record',
+                reason: '함께 있을 수 없는 기록이 이미 있다',
+                count: 1,
+              },
+            ],
+          },
+          '저장 거절',
+        ],
+        [
+          {
+            rejected: [
+              {
+                table: 'accountSettings',
+                code: null,
+                reason: '이 경로가 받지 않는 표다',
+                count: 1,
+              },
+            ],
+          },
+          '저장 거절',
+        ],
+      ])
+    } finally {
+      logged.mockRestore()
+    }
   })
 
   // 기록마다 따로 잠그면 두 저장이 서로가 쥔 주인을 기다려 Postgres 가 하나를 끊는다. 한 번에 정렬해 잠가야 둘 다 끝난다.

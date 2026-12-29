@@ -1,4 +1,4 @@
-import { Inject, Injectable } from '@nestjs/common'
+import { Inject, Injectable, Logger } from '@nestjs/common'
 
 import { DB, type Db } from '../../database/database.module'
 import type { IdentityContext } from '../identity/identity.guard'
@@ -12,6 +12,7 @@ import {
   pushRememberedLevels,
 } from './import.repository'
 import { type PushResult, rejectionOf } from './push-result'
+import { logRejections, rejectionsOf } from './rejection-log'
 import { pushRecord } from './sync.dto'
 import { TABLE_WRITERS } from './tables'
 
@@ -24,6 +25,12 @@ function recordIdOf(raw: unknown): string | null {
   if (typeof row !== 'object' || row === null) return null
   const id = (row as { id?: unknown }).id
   return typeof id === 'string' ? id : null
+}
+
+/** 기록이 쓰려던 표. 겉이 틀린 기록은 null 이다. */
+function tableOf(raw: unknown): string | null {
+  const envelope = pushRecord.safeParse(raw)
+  return envelope.success ? envelope.data.table : null
 }
 
 /**
@@ -70,9 +77,13 @@ function bulkRunAt(
  * 보스 수익 건 · 보스 드롭 · 가계부 기록 · 굳은 날 · 강화 합계 · 기억한 레벨의 넣기가 두 건 이상 이어지면 처음 올리기 경로와 같은
  * 쓰기로 한 트랜잭션에 적는다. 한 건씩 적으면 건마다 트랜잭션을 열고 질의가 여덟 번에서 열 번 넘게 차례로 나간다. 결과는 한 건씩 적을
  * 때와 같다.
+ *
+ * 거절한 기록은 요청마다 로그 한 줄로 남긴다.
  */
 @Injectable()
 export class SyncPushRepository {
+  private readonly logger = new Logger(SyncPushRepository.name)
+
   constructor(@Inject(DB) private readonly db: Db) {}
 
   async push(identity: IdentityContext, records: readonly unknown[]): Promise<PushResult[]> {
@@ -92,6 +103,11 @@ export class SyncPushRepository {
       results.push(await this.pushOne(identity, records[index]))
       index += 1
     }
+    logRejections(
+      this.logger,
+      '올리기 거절',
+      rejectionsOf(results, (at) => tableOf(records[at])),
+    )
     return results
   }
 

@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 
+import { Logger } from '@nestjs/common'
 import { eq, sql } from 'drizzle-orm'
 import { drizzle } from 'drizzle-orm/node-postgres'
 import { Pool } from 'pg'
@@ -225,6 +226,38 @@ describeDb('SyncImportRepository', () => {
     expect((await db.select().from(enhancementSettledDays)).map((r) => r.nexonAccountId)).toEqual([
       me.nexonAccountId,
     ])
+  })
+
+  // 처음 올리기는 요청마다 표가 하나라, 거절한 줄은 모두 그 표의 거절이다.
+  it('거절한 줄을 요청의 표 이름으로 묶어 로그 한 줄에 남긴다', async () => {
+    const logged = jest.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined)
+    try {
+      await importRows(
+        me,
+        'enhancementTotals',
+        total(),
+        total({ historyDate: '2026-10-22', mapleId: M_OTHER }),
+        total({ historyDate: '2026-10-23', mapleId: M_OTHER }),
+      )
+
+      expect(logged.mock.calls).toEqual([
+        [
+          {
+            rejected: [
+              {
+                table: 'enhancementTotals',
+                code: 'maple_id_not_registered',
+                reason: '이 신원의 메이플 ID 가 아니다',
+                count: 2,
+              },
+            ],
+          },
+          '처음 올리기 거절',
+        ],
+      ])
+    } finally {
+      logged.mockRestore()
+    }
   })
 
   // 처음 동기화는 받기를 먼저 끝내 그때 서버에 있던 줄은 이미 기기의 줄이다. 그 뒤 다른 기기가 먼저 넣은 줄은 먼저 올린 쪽이 남고,

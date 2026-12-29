@@ -290,6 +290,14 @@ sudo -u postgres psql maple_routine
   - nginx 는 이 경로들을 `/v1/` 의 10초로 읽는다. 기기도 첫 요청을 10초 기다려서 nginx 의 504 가 먼저 올 수 있고, 기기는 502 ·
     504 를 답을 못 받은 것으로 읽어 같은 요청을 한 번 더 보낸다.
 
+- **거절한 기록은 요청마다 로그 한 줄로 남긴다**(앱 저장소 `ADR-099` 결정 18). 올리기는 `올리기 거절`, 처음 올리기는
+  `처음 올리기 거절`, 손으로 적는 저장은 `저장 거절` 이다. 그 요청의 거절을 표 · 코드 · 사유로 묶어 세고, `rejected` 에
+  `table` · `code` · `reason` · `count` 로 싣는다. 거절이 없는 요청은 남기지 않는다. 거절은 응답에만 실려서, 이 로그가 없으면
+  기기가 `duplicate_record` · `record_deleted` 를 받고 제 줄을 지운 일을 운영에서 세지 못한다.
+  - 사유는 `: ` 앞의 문장만 싣는다. 뒤에 붙는 값이 줄 id 와 메이플 ID 해시다. 누구의 요청인지도 싣지 않는다.
+  - 기록의 겉(`table` · `action` · `row`)이 틀려 표를 모르는 거절은 `table` 이 `null` 이다.
+  - `sudo journalctl -u maple-routine-server --since -1day --no-pager -o cat | grep 거절` 로 본다.
+
 - **서버 대기실은 몰림을 앱을 여는 때에 펼친다**(앱 저장소 `ADR-548`). 앱과 웹은 켤 때와 30분 넘게 나갔다 돌아올 때
   `GET /v1/waiting-room` 으로 묻고, 기다리라는 답이면 쓰던 화면 위에 대기실을 덮고 우리 서버로 가는 요청을 멈춘다. 서버는 초당
   `WAITING_ROOM_ADMIT_PER_S`(기본 3)대를 들이고, 쌓인 몫으로 한꺼번에 `WAITING_ROOM_BURST`(기본 10)대까지 바로 들인다. 그보다 빨리

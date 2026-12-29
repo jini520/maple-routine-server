@@ -1,4 +1,4 @@
-import { Inject, Injectable } from '@nestjs/common'
+import { Inject, Injectable, Logger } from '@nestjs/common'
 import { and, eq, inArray, isNull, or, type SQL, sql } from 'drizzle-orm'
 import type { PgInsertValue, PgTable } from 'drizzle-orm/pg-core'
 import type { z } from 'zod'
@@ -32,6 +32,7 @@ import { characterIdFor, mapleIdRowFor, ownedCharacterIds } from '../users/chara
 import type { Tx } from '../users/nexon-account-store'
 import { lockOwners } from '../users/owner-locks'
 import { type PushResult, rejectionOf } from './push-result'
+import { logRejections, rejectionsOf } from './rejection-log'
 import { omit } from './row-owners'
 import {
   type BossDropRow,
@@ -1316,16 +1317,26 @@ const IMPORTERS: Record<
 /**
  * 동기화의 처음 올리기. 표 하나의 줄을 트랜잭션 하나로 적는다. 주인 잠금을 한 번 잡고, 줄마다 올리기와 같은 검사를 한 뒤 통과한
  * 줄을 여러 줄 넣기로 넣는다. 올리기는 줄마다 트랜잭션을 열어 처음 올리기 수백 줄이 몰리면 DB 연결 풀이 먼저 찬다.
+ *
+ * 거절한 줄은 요청마다 로그 한 줄로 남긴다.
  */
 @Injectable()
 export class SyncImportRepository {
+  private readonly logger = new Logger(SyncImportRepository.name)
+
   constructor(@Inject(DB) private readonly db: Db) {}
 
-  import(
+  async import(
     identity: IdentityContext,
     table: SyncImportTable,
     rows: readonly unknown[],
   ): Promise<PushResult[]> {
-    return this.db.transaction((tx) => IMPORTERS[table]({ tx, identity }, rows))
+    const results = await this.db.transaction((tx) => IMPORTERS[table]({ tx, identity }, rows))
+    logRejections(
+      this.logger,
+      '처음 올리기 거절',
+      rejectionsOf(results, () => table),
+    )
+    return results
   }
 }

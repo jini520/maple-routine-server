@@ -1,4 +1,4 @@
-import { Global, Logger, Module, type OnModuleDestroy } from '@nestjs/common'
+import { Global, Logger, Module, type OnApplicationShutdown } from '@nestjs/common'
 import { ConfigService } from '@nestjs/config'
 import { drizzle, type NodePgDatabase } from 'drizzle-orm/node-postgres'
 import { Pool } from 'pg'
@@ -31,7 +31,12 @@ export function createPool(config: ConfigService<Env, true>): Pool {
   return pool
 }
 
-/** pg 풀 하나에 Drizzle 을 얹어 전역으로 준다. 종료 때 풀을 닫는다. */
+/**
+ * pg 풀 하나에 Drizzle 을 얹어 전역으로 준다. 종료 때 풀을 닫는다.
+ *
+ * 닫는 때는 `onApplicationShutdown` 이다. Nest 는 `onModuleDestroy` 를 HTTP 서버를 닫기 전에 돌려, 거기서 닫으면 처리 중이던
+ * 요청의 질의가 실패한다.
+ */
 @Global()
 @Module({
   providers: [
@@ -45,10 +50,10 @@ export function createPool(config: ConfigService<Env, true>): Pool {
   // 대기실이 서버가 바쁜지 볼 때 연결을 기다리는 요청 수를 풀에서 읽는다.
   exports: [DB, Pool],
 })
-export class DatabaseModule implements OnModuleDestroy {
+export class DatabaseModule implements OnApplicationShutdown {
   constructor(private readonly pool: Pool) {}
 
-  async onModuleDestroy(): Promise<void> {
+  async onApplicationShutdown(): Promise<void> {
     await this.pool.end()
   }
 }

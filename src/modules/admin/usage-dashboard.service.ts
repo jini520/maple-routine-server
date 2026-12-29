@@ -6,6 +6,7 @@ import {
   type UsageFilter,
   type UsagePart,
   type UsageRange,
+  type UsageTutorialCount,
   UsageEventsRepository,
 } from '../usage-events/usage-events.repository'
 import { UsersRepository } from '../users/users.repository'
@@ -20,7 +21,7 @@ import {
   type WeekdayStat,
   weekdayStats,
 } from './usage-dashboard'
-import { SCREEN_NAMES } from './views/screen-names'
+import { ACTION_NAMES, SCREEN_NAMES, TUTORIAL_NAMES } from './views/screen-names'
 
 /** 그 날 보낸 알림. 게임 알림은 넥슨 공지 넷을 합친 수이고, kinds 가 분류마다 나눈다. */
 export interface DayAlerts {
@@ -63,6 +64,18 @@ export interface UsageMetric {
   delta: number | null
 }
 
+/** 튜토리얼 하나를 어디까지 봤는지. 값은 모두 서로 다른 사람 수다. */
+export interface TutorialUsage {
+  name: string
+  label: string
+  shown: number
+  declined: number
+  started: number
+  done: number
+  exited: number
+  places: { place: string; skipped: number; exited: number; lost: number }[]
+}
+
 export interface UsageDashboard {
   range: DashboardRange
   metrics: UsageMetric[]
@@ -82,6 +95,7 @@ export interface UsageDashboard {
     medianMs: number | null
     recentChange: number | null
   }[]
+  tutorials: TutorialUsage[]
 }
 
 /** 지표 칸의 작은 막대 수. */
@@ -192,11 +206,12 @@ export class UsageDashboardService {
         this.alertsByDay(period),
         this.usage.composition(period),
       ])
-    const [screens, recentScreens, beforeScreens, previousVisitors] = await Promise.all([
+    const [screens, recentScreens, beforeScreens, previousVisitors, tutorials] = await Promise.all([
       this.usage.screenStats(period),
       this.usage.screenStats(recent),
       this.usage.screenStats(before),
       this.usage.visitorCount(previous),
+      this.usage.tutorialCounts(period),
     ])
 
     const hasPrevious = previousVisitors > 0
@@ -240,7 +255,7 @@ export class UsageDashboardService {
       ...actionNames.map((name) =>
         metric(
           `action:${name}`,
-          name,
+          ACTION_NAMES[name] ?? name,
           actionTotal(actions, name),
           actionTotal(previousActions, name),
         ),
@@ -264,6 +279,7 @@ export class UsageDashboardService {
           recentChange: was > 0 ? Math.round((now7 / was - 1) * 100) : null,
         }
       }),
+      tutorials: tutorialUsage(tutorials),
     }
   }
 
@@ -296,6 +312,34 @@ export class UsageDashboardService {
 
 function emptyAlerts(): DayAlerts {
   return { app: 0, game: 0, kinds: {} }
+}
+
+/** 튜토리얼마다 한 줄. 이름 표의 차례이고, 표에 없는 튜토리얼은 뒤에 붙는다. */
+function tutorialUsage(counts: readonly UsageTutorialCount[]): TutorialUsage[] {
+  const names = new Set([...Object.keys(TUTORIAL_NAMES), ...counts.map((c) => c.tutorial)])
+  return [...names].map((name) => {
+    const mine = counts.filter((c) => c.tutorial === name)
+    const people = (kind: string, place: string | null) =>
+      mine.find((c) => c.kind === kind && c.place === place)?.people ?? 0
+    const places = [...new Set(mine.flatMap((c) => c.place ?? []))].sort((a, b) =>
+      a.localeCompare(b, 'en', { numeric: true }),
+    )
+    return {
+      name,
+      label: TUTORIAL_NAMES[name] ?? name,
+      shown: people('shown', null),
+      declined: people('decline', null),
+      started: people('start', null),
+      done: people('done', null),
+      exited: people('exit', null),
+      places: places.map((place) => ({
+        place,
+        skipped: people('skip', place),
+        exited: people('exit', place),
+        lost: people('lost', place),
+      })),
+    }
+  })
 }
 
 function sum(values: readonly number[]): number {

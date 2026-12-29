@@ -2,9 +2,10 @@ import { DASHBOARD_SCRIPT } from './dashboard'
 import { layout } from './layout'
 
 /**
- * 사용 로그 대시보드. 읽기만 한다. 지표와 화면별 둘로 나눠 한 번에 하나만 보인다. 한 화면에 다 쌓으면 1440×900 을 넘는다.
- * 지표 위 칸을 누르면 일별 막대가 그 지표로 바뀌고, 화면별은 줄을 누르면 오른쪽에 그 화면을 펼친다. 화면 목록은 10줄씩 넘긴다.
- * 동작 칸은 그 기간에 나온 동작 이름으로 만든다. 앱이 동작을 더해도 서버를 고치지 않고 칸이 생긴다.
+ * 사용 로그 대시보드. 읽기만 한다. 지표 · 화면별 · 튜토리얼 셋으로 나눠 한 번에 하나만 보인다. 한 화면에 다 쌓으면 1440×900 을 넘는다.
+ * 지표 위 칸을 누르면 일별 막대가 그 지표로 바뀌고, 화면별과 튜토리얼은 줄을 누르면 오른쪽에 펼친다. 화면 목록은 10줄씩 넘긴다.
+ * 동작 칸은 그 기간에 나온 동작 이름으로 만든다. 앱이 동작을 더해도 서버를 고치지 않고 칸이 생긴다. 튜토리얼의 동작은 단계마다 이름이
+ * 달라 칸으로 만들지 않고 튜토리얼에 따로 모은다.
  */
 export const USAGE_HTML = layout(
   '/usage',
@@ -16,7 +17,7 @@ export const USAGE_HTML = layout(
     <section class="card dash-main">
       <div class="tabs" role="tablist" aria-label="지표" id="tabs"></div>
       <div class="body" id="daily"></div>
-      <p class="hint">앱과 웹이 묶어 보낸 사용 사건이다. 방문은 앱을 열거나 30분 넘게 비웠다 돌아온 횟수고, 웹은 이 사이트의 탭을 모두 30분 넘게 가렸다 다시 본 횟수다. 웹의 화면은 앱의 같은 화면 이름으로 센다. 동작 이름은 앱과 웹이 보낸 그대로다. 날짜는 한국 시각으로 자르고, 오늘은 지금까지 받은 사건으로 센다.</p>
+      <p class="hint">앱과 웹이 묶어 보낸 사용 사건이다. 방문은 앱을 열거나 30분 넘게 비웠다 돌아온 횟수고, 웹은 이 사이트의 탭을 모두 30분 넘게 가렸다 다시 본 횟수다. 웹의 화면은 앱의 같은 화면 이름으로 센다. 튜토리얼에서 누른 것은 위의 튜토리얼에 따로 모은다. 날짜는 한국 시각으로 자르고, 오늘은 지금까지 받은 사건으로 센다.</p>
     </section>
     <aside class="card dash-rail">
       <header><h2>기간 방문자 구성</h2><p id="comp-note"></p></header>
@@ -33,11 +34,20 @@ export const USAGE_HTML = layout(
       <div class="detail" id="detail"></div>
     </div>
   </section>
+  <section class="card" data-view="tutorials" hidden>
+    <header><h2>튜토리얼</h2><p>값은 모두 사람 수다. 한 사람이 여러 번 봐도 한 번 센다. 시작에는 더보기에서 다시 본 사람도 든다. 줄을 누르면 어느 단계에서 껐는지 오른쪽에 뜬다</p></header>
+    <div class="split-view">
+      <div class="table">
+        <table class="rank"><thead><tr><th>튜토리얼</th><th class="num">첫 화면이 뜸</th><th class="num">건너뜀</th><th class="num">시작</th><th class="num">끝까지 봄</th><th class="num">중간 종료</th></tr></thead><tbody id="tutorials"></tbody></table>
+      </div>
+      <div class="detail" id="tutorial-detail"></div>
+    </div>
+  </section>
 </div>
 ${DASHBOARD_SCRIPT}
 <script>
-  var VIEWS = [['metrics', '지표'], ['screens', '화면별']];
-  var state = { days: 7, tab: 'visits', screen: null, page: 0, data: null, view: hashKey() === 'screens' ? 'screens' : 'metrics' };
+  var VIEWS = [['metrics', '지표'], ['screens', '화면별'], ['tutorials', '튜토리얼']];
+  var state = { days: 7, tab: 'visits', screen: null, page: 0, tutorial: null, data: null, view: VIEWS.some(function (v) { return v[0] === hashKey(); }) ? hashKey() : 'metrics' };
 
   function showView() {
     clear(document.getElementById('views')).appendChild(segButtons(VIEWS, state.view, function (v) { state.view = v; setHashKey(v === 'metrics' ? null : v); showView(); }));
@@ -86,7 +96,7 @@ ${DASHBOARD_SCRIPT}
       var b = button(undefined, 'tab');
       b.setAttribute('role', 'tab');
       b.setAttribute('aria-selected', on ? 'true' : 'false');
-      b.appendChild(el('span', m.label, m.key.indexOf('action:') === 0 ? 'label mono' : 'label'));
+      b.appendChild(el('span', m.label, m.key === 'action:' + m.label ? 'label mono' : 'label'));
       var v = el('span', num(m.total), 'value');
       v.appendChild(el('small', '번'));
       b.appendChild(v);
@@ -106,6 +116,21 @@ ${DASHBOARD_SCRIPT}
     }));
   }
 
+  /** 이름을 크게, 있으면 앱이 보낸 이름을 그 아래에 작게 적는다. */
+  function nameLines(tag, cls, title, sent) {
+    var box = el(tag, undefined, cls);
+    box.appendChild(el('b', title));
+    if (sent) box.appendChild(el('small', sent));
+    return box;
+  }
+
+  function nameButton(lines, on) {
+    var name = button(undefined, 'pick-btn');
+    name.appendChild(lines);
+    name.setAttribute('aria-pressed', on ? 'true' : 'false');
+    return name;
+  }
+
   function renderScreens(d) {
     var body = clear(document.getElementById('screens'));
     var pages = Math.max(1, Math.ceil(d.screens.length / TOP_SCREENS));
@@ -120,13 +145,7 @@ ${DASHBOARD_SCRIPT}
     }
     rows.forEach(function (s) {
       var tr = el('tr', undefined, s.name === state.screen ? 'open' : '');
-      var name = button(undefined, 'pick-btn');
-      var label = el('span', undefined, 'screen');
-      label.appendChild(el('b', s.label || s.name));
-      if (s.label) label.appendChild(el('small', s.name));
-      name.appendChild(label);
-      name.setAttribute('aria-pressed', s.name === state.screen ? 'true' : 'false');
-      cell(tr, name);
+      cell(tr, nameButton(nameLines('span', 'screen', s.label || s.name, s.label && s.name), s.name === state.screen));
       var line = el('div', undefined, 'barline');
       var bar = el('i');
       bar.style.width = (s.visitors / max * 100).toFixed(1) + '%';
@@ -151,10 +170,7 @@ ${DASHBOARD_SCRIPT}
     var s = state.data.screens.filter(function (x) { return x.name === name; })[0];
     var detail = clear(document.getElementById('detail'));
     if (!s) { detail.appendChild(el('span', '고른 화면이 없다', 'dim')); return; }
-    var head = el('div', undefined, 'name');
-    head.appendChild(el('b', s.label || s.name));
-    if (s.label) head.appendChild(el('small', s.name));
-    detail.appendChild(head);
+    detail.appendChild(nameLines('div', 'name', s.label || s.name, s.label && s.name));
     var facts = el('div', undefined, 'facts');
     [
       ['기간 방문자', num(s.visitors) + '명', ''],
@@ -179,6 +195,37 @@ ${DASHBOARD_SCRIPT}
     }));
   }
 
+  function renderTutorials(d) {
+    var body = clear(document.getElementById('tutorials'));
+    d.tutorials.forEach(function (t) {
+      var on = t.name === state.tutorial;
+      var tr = el('tr', undefined, on ? 'open' : '');
+      cell(tr, nameButton(nameLines('span', 'screen', t.label), on));
+      [t.shown, t.declined, t.started, t.done, t.exited].forEach(function (n) { cell(tr, num(n), 'num'); });
+      tr.addEventListener('click', function () { state.tutorial = t.name; renderTutorials(d); });
+      body.appendChild(tr);
+      if (on) renderTutorialDetail(t);
+    });
+  }
+
+  function renderTutorialDetail(t) {
+    var detail = clear(document.getElementById('tutorial-detail'));
+    detail.appendChild(nameLines('div', 'name', t.label));
+    if (t.places.length === 0) { detail.appendChild(el('span', '기간에 도중에 끄거나 건너뛴 사람이 없다', 'dim')); return; }
+    var rows = el('tbody');
+    t.places.forEach(function (p) {
+      var tr = el('tr');
+      cell(tr, p.place.replace('-', '단계 ') + '번째');
+      [p.skipped, p.exited, p.lost].forEach(function (n) { cell(tr, num(n), 'num'); });
+      rows.appendChild(tr);
+    });
+    var table = mini(['누른 곳', '다음 단계로', '종료', '오류로 닫힘'], rows);
+    // 단계가 스무 곳을 넘는 튜토리얼이 있다. 페이지를 늘리지 않고 이 칸 안에서 스크롤한다.
+    table.classList.add('fill');
+    table.style.maxHeight = 'max(320px, calc(100vh - 260px))';
+    detail.appendChild(table);
+  }
+
   function render(d) {
     state.data = d;
     document.getElementById('range').textContent = d.range.first + ' ~ ' + d.range.last;
@@ -193,6 +240,8 @@ ${DASHBOARD_SCRIPT}
     comp.appendChild(splitPart('플랫폼', inOrder(d.composition.platform, ['ios', 'android', 'web'], PLATFORM_NAMES), PARTS, '명'));
     if (!d.screens.some(function (s) { return s.name === state.screen; })) state.screen = d.screens.length ? d.screens[0].name : null;
     renderScreens(d);
+    if (!d.tutorials.some(function (t) { return t.name === state.tutorial; })) state.tutorial = d.tutorials[0].name;
+    renderTutorials(d);
     if (state.screen) pickScreen(state.screen);
     else clear(document.getElementById('detail')).appendChild(el('span', '기간에 본 화면이 없다', 'dim'));
   }

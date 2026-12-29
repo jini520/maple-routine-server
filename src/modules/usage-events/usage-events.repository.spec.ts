@@ -94,6 +94,59 @@ describeDb('UsageEventsRepository', () => {
     )
   })
 
+  // 튜토리얼은 단계마다 이름이 달라서, 동작에 섞으면 관리 화면의 칸이 백 개 가까이 생긴다.
+  it('날마다 세는 동작에 튜토리얼은 들지 않는다', async () => {
+    await repo.insert(batchOf(me), [
+      event('action', '2026-11-03T01:00:00Z', 'drop-save'),
+      event('action', '2026-11-03T02:00:00Z', 'guide-shown:today'),
+      event('action', '2026-11-03T02:00:00Z', 'guide-exit:today:1-2'),
+    ])
+
+    expect(await repo.dailyActions(nov3)).toEqual([
+      { day: '2026-11-03', name: 'drop-save', count: 1 },
+    ])
+  })
+
+  // 단계의 수를 더하면 두 곳에서 끈 사람이 둘로 잡힌다. 그래서 튜토리얼 전체의 수를 따로 센다.
+  it('튜토리얼은 종류마다 사람을 세고, 단계가 있으면 단계마다도 센다', async () => {
+    const [main, sub] = await db
+      .insert(nexonAccounts)
+      .values([{ userId: me }, { userId: other }])
+      .returning({ id: nexonAccounts.id })
+    await db
+      .insert(subAccountRegistrations)
+      .values({ loginNexonAccountId: main.id, subNexonAccountId: sub.id })
+    const [{ id: third }] = await db.insert(users).values({}).returning({ id: users.id })
+    await repo.insert(batchOf(me), [
+      event('action', '2026-11-03T01:00:00Z', 'guide-start:today'),
+      event('action', '2026-11-03T01:01:00Z', 'guide-exit:today:1-2'),
+      event('action', '2026-11-03T01:02:00Z', 'guide-start:today'),
+      event('action', '2026-11-03T01:03:00Z', 'guide-exit:today:3-1'),
+      event('action', '2026-11-03T01:04:00Z', 'drop-save'),
+      event('screen', '2026-11-03T01:05:00Z', 'guide-start:today', 1000),
+      event('action', '2026-11-03T15:10:00Z', 'guide-done:today'),
+    ])
+    await repo.insert(batchOf(other, 'android'), [
+      event('action', '2026-11-03T02:00:00Z', 'guide-start:today'),
+    ])
+    await repo.insert(batchOf(third, 'web'), [
+      event('action', '2026-11-03T03:00:00Z', 'guide-start:today'),
+      event('action', '2026-11-03T03:01:00Z', 'guide-exit:today:1-2'),
+    ])
+
+    const rows = await repo.tutorialCounts(nov3)
+
+    expect(rows).toHaveLength(4)
+    expect(rows).toEqual(
+      expect.arrayContaining([
+        { kind: 'start', tutorial: 'today', place: null, people: 2 },
+        { kind: 'exit', tutorial: 'today', place: null, people: 2 },
+        { kind: 'exit', tutorial: 'today', place: '1-2', people: 2 },
+        { kind: 'exit', tutorial: 'today', place: '3-1', people: 1 },
+      ]),
+    )
+  })
+
   // 날마다의 방문자를 더하면 이틀 온 사람이 둘로 잡힌다.
   it('기간 방문자는 서로 다른 사람이다', async () => {
     const twoDays = { since: new Date('2026-11-01T15:00:00Z'), until: nov3.until }

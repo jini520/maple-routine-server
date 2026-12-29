@@ -1,5 +1,5 @@
 import { Inject, Injectable } from '@nestjs/common'
-import { and, eq, gte, lt, sql } from 'drizzle-orm'
+import { and, eq, gte, like, lt, notLike, sql } from 'drizzle-orm'
 
 import { DB, type Db } from '../../database/database.module'
 import { type platformEnum, usageEvents } from '../../database/schema'
@@ -55,6 +55,19 @@ export interface UsageScreen {
   medianMs: number | null
 }
 
+/** 튜토리얼에서 한 일 하나를 한 사람 수. */
+export interface UsageTutorialCount {
+  /** shown · decline · start · skip · exit · done · lost */
+  kind: string
+  tutorial: string
+  /** `단계-동작`. 튜토리얼 전체에서 센 줄은 null 이다 */
+  place: string | null
+  people: number
+}
+
+/** 튜토리얼의 동작 이름. `guide-<종류>:<튜토리얼>` 이고, 도중에 한 일은 뒤에 `:<단계>-<동작>` 이 붙는다. */
+const TUTORIAL_ACTIONS = 'guide-%'
+
 /** UTC 로 자르면 한국 시각 오전 9시 전의 사건이 전날로 간다. */
 const kstDay = sql<string>`to_char(${usageEvents.occurredAt} at time zone 'Asia/Seoul', 'YYYY-MM-DD')`
 
@@ -103,14 +116,43 @@ export class UsageEventsRepository {
       .orderBy(sql`1`)
   }
 
-  /** 날마다 동작 이름별 횟수. 이름은 거르지 않는다. 앱이 동작을 더하면 그대로 줄이 생긴다. */
+  /** 날마다 동작 이름별 횟수. 튜토리얼은 `tutorialCounts` 가 세고, 나머지 이름은 거르지 않아 앱이 동작을 더하면 줄이 생긴다. */
   dailyActions(range: UsageRange): Promise<{ day: string; name: string; count: number }[]> {
     return this.db
       .select({ day: kstDay, name: usageEvents.name, count: sql<number>`count(*)::int` })
       .from(usageEvents)
-      .where(and(this.within(range, {}), eq(usageEvents.type, 'action')))
+      .where(
+        and(
+          this.within(range, {}),
+          eq(usageEvents.type, 'action'),
+          notLike(usageEvents.name, TUTORIAL_ACTIONS),
+        ),
+      )
       .groupBy(kstDay, usageEvents.name)
       .orderBy(sql`1`, usageEvents.name)
+  }
+
+  /**
+   * 튜토리얼마다 한 일별 사람 수. 단계가 붙은 일은 튜토리얼 전체와 단계마다를 따로 센다. 단계의 수를 더하면 두 곳에서 끈 사람이 둘로
+   * 잡힌다.
+   */
+  tutorialCounts(range: UsageRange): Promise<UsageTutorialCount[]> {
+    const kind = sql<string>`substr(split_part(${usageEvents.name}, ':', 1), 7)`
+    const tutorial = sql<string>`split_part(${usageEvents.name}, ':', 2)`
+    const place = sql<string | null>`split_part(${usageEvents.name}, ':', 3)`
+    return this.db
+      .select({ kind, tutorial, place, people: sql<number>`count(distinct ${person})::int` })
+      .from(usageEvents)
+      .leftJoin(SUB_OWNERS, subOwnerOf(usageEvents.userId))
+      .where(
+        and(
+          this.within(range, {}),
+          eq(usageEvents.type, 'action'),
+          like(usageEvents.name, TUTORIAL_ACTIONS),
+        ),
+      )
+      .groupBy(sql`grouping sets ((${kind}, ${tutorial}), (${kind}, ${tutorial}, ${place}))`)
+      .having(sql`${place} is null or ${place} <> ''`)
   }
 
   /** 기간 안의 서로 다른 사람. 날마다의 방문자를 더하면 여러 날 온 사람이 여럿으로 잡힌다. */

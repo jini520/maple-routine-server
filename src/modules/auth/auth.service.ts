@@ -10,7 +10,7 @@ import { SealService } from './seal.service'
 import { SessionsRepository } from './sessions.repository'
 
 /** 사용자가 넥슨 화면에서 쓰는 시간. 이 안에 콜백이 안 오면 짝은 죽는다. */
-const ATTEMPT_TTL_MS = 10 * 60_000
+export const ATTEMPT_TTL_MS = 10 * 60_000
 
 /**
  * iOS · Android 가 돌아오는 커스텀 스킴. iOS 는 인증 세션이 이것을 연 앱에만 돌려주므로 값을 실어도 안전하다.
@@ -18,7 +18,9 @@ const ATTEMPT_TTL_MS = 10 * 60_000
  */
 const SCHEME_RETURN = 'com.mapleroutine.app://oauth/callback'
 /** 넥슨이 돌아오는 자리. iOS · Android 애플리케이션에 같은 주소를 등록한다. 웹은 `WEB_REDIRECT_URI` 가 있으면 그것이다. */
-const CALLBACK_PATH = '/v1/auth/nexon/callback'
+export const CALLBACK_PATH = '/v1/auth/nexon/callback'
+/** 웹이 넥슨에 가기 전에 거치는 자리. 콜백이 읽을 쿠키를 남긴다. */
+export const WEB_START_PATH = '/v1/auth/nexon/web'
 /**
  * 웹에서 시작한 짝의 state 머리. 콜백이 짝을 못 찾아도 이 머리로 웹 로그인인지 알아, 웹 사용자를 앱 스킴이 아니라 웹 주소로 돌려보낸다.
  */
@@ -72,20 +74,31 @@ export class AuthService {
       platform,
       expiresAt: new Date(Date.now() + ATTEMPT_TTL_MS),
     })
+    // 웹도 넥슨 주소를 여기서 만들어 본다. 자격이 없으면 탭을 옮기기 전에 던져야 웹이 실패를 알린다.
+    const authorizeUrl = this.nexon.authorizeUrl(platform, state, this.redirectUri(platform))
     return {
-      authorizeUrl: this.nexon.authorizeUrl(platform, state, this.redirectUri(platform)),
+      authorizeUrl: platform === 'web' ? this.webStartUrl(state) : authorizeUrl,
       redeemKey,
     }
+  }
+
+  /** 웹 시작 주소에서 넥슨으로 갈 주소. 웹이 시작한 state 가 아니면 웹으로 돌려보낸다. */
+  webAuthorizeUrl(state: string | undefined): string {
+    if (state?.startsWith(WEB_STATE_PREFIX) !== true) return this.returnUrl(true, {})
+    return this.nexon.authorizeUrl('web', state, this.redirectUri('web'))
   }
 
   /**
    * 넥슨이 부르는 콜백. 무슨 일이 있어도 돌아갈 주소를 돌려준다. 던지면 사용자가 브라우저 에러
    * 화면에 갇히고 앱으로 못 돌아온다.
+   *
+   * @param webCookie 이 브라우저가 웹 시작 주소의 쿠키를 들고 왔는지
    */
-  async callback(query: CallbackQuery): Promise<string> {
+  async callback(query: CallbackQuery, webCookie = false): Promise<string> {
     // 웹이 시작했는지는 state 머리로 안다. 짝을 못 찾아도 웹 사용자를 앱 스킴으로 보내지 않기 위해서다.
-    // state 가 없는 동의 취소는 어디서 시작했는지 알 수 없어 앱 스킴으로 간다.
-    const web = query.state?.startsWith(WEB_STATE_PREFIX) === true
+    // 동의 취소는 state 없이 와서 쿠키로 가린다. state 가 있으면 쿠키를 보지 않는다. 안드로이드에는 앱의 로그인 창과 쿠키를
+    // 나누는 브라우저가 있어, 웹 로그인을 하다 만 뒤의 앱 로그인에도 쿠키가 실린다.
+    const web = query.state ? query.state.startsWith(WEB_STATE_PREFIX) : webCookie
     // receipt 없이 돌아갈 때는 넥슨이 보낸 error_name 을 싣는다. 앱이 이것으로 취소와 실패를 가른다.
     const back = this.returnUrl(web, { errorName: query.error_name })
     if (!query.state) return back
@@ -153,6 +166,13 @@ export class AuthService {
     const web =
       platform === 'web' ? this.config.get('WEB_REDIRECT_URI', { infer: true }) : undefined
     return web || `${this.config.get('PUBLIC_BASE_URL', { infer: true })}${CALLBACK_PATH}`
+  }
+
+  /** 쿠키는 남긴 호스트에만 실리므로 콜백과 같은 호스트여야 한다. */
+  private webStartUrl(state: string): string {
+    const url = new URL(WEB_START_PATH, this.redirectUri('web'))
+    url.searchParams.set('state', state)
+    return url.href
   }
 
   private webReturnUrl(): string | undefined {

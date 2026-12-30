@@ -10,6 +10,7 @@ describe('AuthController', () => {
   const auth = {
     start: jest.fn(),
     callback: jest.fn(),
+    webAuthorizeUrl: jest.fn(),
     redeem: jest.fn(),
     logout: jest.fn().mockResolvedValue(undefined),
   }
@@ -31,6 +32,7 @@ describe('AuthController', () => {
   beforeEach(() => {
     auth.start.mockReset()
     auth.callback.mockReset()
+    auth.webAuthorizeUrl.mockReset()
     auth.redeem.mockReset()
     sessions.findIdentity.mockReset()
   })
@@ -69,7 +71,52 @@ describe('AuthController', () => {
     expect(res.statusCode).toBe(302)
     expect(res.headers.location).toBe('com.mapleroutine.app://oauth/callback?receipt=R')
     expect(res.headers['cache-control']).toBe('no-store')
-    expect(auth.callback).toHaveBeenCalledWith({ code: 'C', state: 'S' })
+    expect(res.headers['set-cookie']).toBeUndefined()
+    expect(auth.callback).toHaveBeenCalledWith({ code: 'C', state: 'S' }, false)
+  })
+
+  // 넥슨의 동의 취소는 state 없이 온다. 시작할 때 남긴 쿠키가 웹에서 시작한 것을 알려 준다.
+  it('GET /v1/auth/nexon/web 이 남긴 쿠키를 콜백이 읽고 지운다', async () => {
+    auth.webAuthorizeUrl.mockReturnValue('https://openid.nexon.com/oauth2/authorize?x')
+    auth.callback.mockResolvedValue('https://mapleroutine.store/auth/nexon')
+
+    const start = await app.inject({ method: 'GET', url: '/v1/auth/nexon/web?state=web.S' })
+
+    expect(start.statusCode).toBe(302)
+    expect(start.headers.location).toBe('https://openid.nexon.com/oauth2/authorize?x')
+    expect(start.headers['cache-control']).toBe('no-store')
+    expect(auth.webAuthorizeUrl).toHaveBeenCalledWith('web.S')
+    const [cookie] = start.cookies as { name: string; value: string; [key: string]: unknown }[]
+    // Lax 여야 넥슨에서 돌아오는 첫 이동에 실린다. Strict 면 다른 사이트에서 온 이동이라 빠진다.
+    expect(cookie).toMatchObject({
+      path: '/v1/auth/nexon/callback',
+      httpOnly: true,
+      secure: true,
+      sameSite: 'Lax',
+      maxAge: 600,
+    })
+
+    const back = await app.inject({
+      method: 'GET',
+      url: '/v1/auth/nexon/callback?error_name=user_cancel_consent',
+      headers: { cookie: `other=1; ${cookie.name}=${cookie.value}` },
+    })
+
+    expect(auth.callback).toHaveBeenCalledWith({ error_name: 'user_cancel_consent' }, true)
+    expect(back.headers.location).toBe('https://mapleroutine.store/auth/nexon')
+    expect(back.cookies).toEqual([
+      expect.objectContaining({ name: cookie.name, path: '/v1/auth/nexon/callback', maxAge: 0 }),
+    ])
+  })
+
+  it('state 가 여럿이거나 없어도 웹 시작 주소는 302 다', async () => {
+    auth.webAuthorizeUrl.mockReturnValue('https://mapleroutine.store/auth/nexon')
+
+    for (const query of ['', '?state=a&state=b']) {
+      const res = await app.inject({ method: 'GET', url: `/v1/auth/nexon/web${query}` })
+      expect(res.statusCode).toBe(302)
+      expect(auth.webAuthorizeUrl).toHaveBeenLastCalledWith(undefined)
+    }
   })
 
   it('서비스가 던져도 302 다', async () => {

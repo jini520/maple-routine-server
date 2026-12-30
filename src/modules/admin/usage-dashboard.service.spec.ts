@@ -12,6 +12,7 @@ function makeService() {
   const usage = {
     dailyCounts: jest.fn().mockResolvedValue([]),
     dailyActions: jest.fn().mockResolvedValue([]),
+    tutorialCounts: jest.fn().mockResolvedValue([]),
     visitorCount: jest.fn().mockResolvedValue(0),
     composition: jest.fn().mockResolvedValue({ platform: [], identity: [], version: [] }),
     visitHours: jest.fn().mockResolvedValue([]),
@@ -108,8 +109,8 @@ describe('사용 로그 대시보드', () => {
     const result = await service.forUsage(2, NOW)
 
     expect(result.metrics.filter((m) => m.key.startsWith('action:'))).toEqual([
-      { key: 'action:cashbook-add', label: 'cashbook-add', total: 0, delta: -2 },
-      { key: 'action:drop-save', label: 'drop-save', total: 3, delta: 3 },
+      { key: 'action:cashbook-add', label: '가계부 기록', total: 0, delta: -2 },
+      { key: 'action:drop-save', label: '드롭 저장', total: 3, delta: 3 },
     ])
     expect(result.daily[1].actions).toEqual({ 'drop-save': 3 })
   })
@@ -144,6 +145,73 @@ describe('사용 로그 대시보드', () => {
         recentChange: 20,
       },
       { name: 'NewScreen', label: null, visitors: 3, views: 3, medianMs: 500, recentChange: null },
+    ])
+  })
+
+  // 앱이 동작을 더해도 서버를 먼저 배포하지 않아도 된다.
+  it('이름 표에 없는 동작은 보낸 이름을 그대로 보인다', async () => {
+    const { service, usage } = makeService()
+    usage.dailyActions.mockResolvedValue([{ day: '2026-11-05', name: 'new-action', count: 1 }])
+
+    const { metrics } = await service.forUsage(2, NOW)
+
+    expect(metrics.map((m) => m.label)).toContain('new-action')
+  })
+
+  it('튜토리얼은 기록이 없어도 표의 차례로 한 줄씩 내고, 표에 없는 튜토리얼은 맨 아래에 붙인다', async () => {
+    const { service, usage } = makeService()
+    usage.tutorialCounts.mockResolvedValue([
+      { kind: 'shown', tutorial: 'new-guide', place: null, people: 2 },
+      { kind: 'shown', tutorial: 'boss-profit', place: null, people: 9 },
+      { kind: 'decline', tutorial: 'boss-profit', place: null, people: 4 },
+      { kind: 'start', tutorial: 'boss-profit', place: null, people: 6 },
+      { kind: 'done', tutorial: 'boss-profit', place: null, people: 3 },
+      { kind: 'exit', tutorial: 'boss-profit', place: null, people: 2 },
+    ])
+
+    const { tutorials } = await service.forUsage(2, NOW)
+
+    expect(usage.tutorialCounts).toHaveBeenCalledWith(sameRange(PERIOD))
+    expect(tutorials.map((t) => t.label)).toEqual([
+      'today',
+      '보스 관리',
+      '보스 수입',
+      '주간 보스 수입 계산기',
+      '파티 스케줄',
+      '사냥 수입',
+      '계정 관리',
+      'new-guide',
+    ])
+    expect(tutorials[2]).toEqual({
+      name: 'boss-profit',
+      label: '보스 수입',
+      shown: 9,
+      declined: 4,
+      started: 6,
+      done: 3,
+      exited: 2,
+      places: [],
+    })
+    expect(tutorials[0]).toMatchObject({ name: 'today', shown: 0, started: 0, places: [] })
+  })
+
+  // 글자로 줄 세우면 1-10 이 1-2 앞에 선다.
+  it('튜토리얼의 단계와 동작을 숫자 차례로 놓고, 같은 곳의 건너뜀 · 종료 · 오류를 한 줄에 모은다', async () => {
+    const { service, usage } = makeService()
+    usage.tutorialCounts.mockResolvedValue([
+      { kind: 'exit', tutorial: 'today', place: '2-1', people: 1 },
+      { kind: 'skip', tutorial: 'today', place: '1-10', people: 2 },
+      { kind: 'skip', tutorial: 'today', place: '1-2', people: 3 },
+      { kind: 'exit', tutorial: 'today', place: '1-2', people: 4 },
+      { kind: 'lost', tutorial: 'today', place: '1-2', people: 5 },
+    ])
+
+    const { tutorials } = await service.forUsage(2, NOW)
+
+    expect(tutorials[0].places).toEqual([
+      { place: '1-2', skipped: 3, exited: 4, lost: 5 },
+      { place: '1-10', skipped: 2, exited: 0, lost: 0 },
+      { place: '2-1', skipped: 0, exited: 1, lost: 0 },
     ])
   })
 })

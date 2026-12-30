@@ -1,4 +1,4 @@
-import { Inject, Injectable } from '@nestjs/common'
+import { Inject, Injectable, Logger } from '@nestjs/common'
 import { sql } from 'drizzle-orm'
 
 import type { ErrorCode } from '../../common/error-codes'
@@ -6,6 +6,7 @@ import { isQueryCanceled } from '../../common/pg-errors'
 import { DB, type Db } from '../../database/database.module'
 import type { IdentityContext } from '../identity/identity.guard'
 import { rejectionOf } from '../sync/push-result'
+import { logRejections } from '../sync/rejection-log'
 import { pushRecord, type SyncTableName } from '../sync/sync.dto'
 import type { PreparedWrite } from '../sync/sync-table'
 import { TABLE_WRITERS } from '../sync/tables'
@@ -14,15 +15,23 @@ import type { SavedRecord } from './manual-save.dto'
 
 /**
  * 저장 한 번의 결과. `invalid` 는 그 경로가 받지 않는 표이거나 기록의 모양이 틀린 것이고, `rejected` 는 표의 쓰기 규칙이 거절한
- * 것이고, `overdue` 는 시간 한도를 넘긴 것이다. 어느 쪽이든 아무것도 적지 않는다.
+ * 것이고, `overdue` 는 시간 한도를 넘긴 것이다. 어느 쪽이든 아무것도 적지 않는다. `table` 은 걸린 기록이 쓰려던 표이고, 기록의
+ * 겉이 틀려 모르면 null 이다.
  */
 export type SaveOutcome =
   | { ok: true; results: SavedRecord[] }
   | { ok: false; kind: 'overdue' }
-  | { ok: false; kind: 'invalid'; recordId: string | null; reason: string }
+  | {
+      ok: false
+      kind: 'invalid'
+      table: SyncTableName | null
+      recordId: string | null
+      reason: string
+    }
   | {
       ok: false
       kind: 'rejected'
+      table: SyncTableName
       recordId: string | null
       code: ErrorCode | null
       reason: string
@@ -80,9 +89,13 @@ function withMergedIds(value: unknown, merged: ReadonlyMap<string, string>): unk
  *
  * 끝나야 하는 시각을 넘기면 적던 것을 되돌린다. 기록 사이마다 시각을 보고, 문장 하나가 남은 시간을 넘기지 못하게 그 트랜잭션의
  * `statement_timeout` 을 남은 시간으로 둔다. 다른 쓰기가 쥔 주인 잠금을 기다리는 시간이 문장의 시간이다.
+ *
+ * 받지 않았거나 거절한 저장은 로그 한 줄로 남긴다. 응답이 400 · 409 라 요청 로그에는 상태 코드만 남는다.
  */
 @Injectable()
 export class ManualSaveRepository {
+  private readonly logger = new Logger(ManualSaveRepository.name)
+
   constructor(@Inject(DB) private readonly db: Db) {}
 
   /**
@@ -95,17 +108,36 @@ export class ManualSaveRepository {
     tables: readonly SyncTableName[],
     deadline = Number.POSITIVE_INFINITY,
   ): Promise<SaveOutcome> {
+    const outcome = await this.write(identity, records, tables, deadline)
+    if (!outcome.ok && outcome.kind !== 'overdue') {
+      const code = outcome.kind === 'rejected' ? outcome.code : null
+      logRejections(this.logger, '저장 거절', [
+        { table: outcome.table, code, reason: outcome.reason },
+      ])
+    }
+    return outcome
+  }
+
+  /** 저장 한 번의 쓰기. 결과를 로그에 남기는 일은 `save` 가 한다. */
+  private async write(
+    identity: IdentityContext,
+    records: readonly unknown[],
+    tables: readonly SyncTableName[],
+    deadline: number,
+  ): Promise<SaveOutcome> {
     const envelopes: Envelope[] = []
     for (const raw of records) {
       const parsed = pushRecord.safeParse(raw)
       if (!parsed.success) {
-        return invalid(null, '기록의 table · action · row 가 틀렸다')
+        return invalid(null, null, '기록의 table · action · row 가 틀렸다')
       }
       const { table, action, row } = parsed.data
       const recordId = recordIdOf(row)
-      if (!tables.includes(table)) return invalid(recordId, `이 경로가 받지 않는 표다: ${table}`)
+      if (!tables.includes(table)) {
+        return invalid(table, recordId, `이 경로가 받지 않는 표다: ${table}`)
+      }
       const prepared = TABLE_WRITERS[table].prepare(action, row)
-      if ('reason' in prepared) return invalid(recordId, prepared.reason)
+      if ('reason' in prepared) return invalid(table, recordId, prepared.reason)
       envelopes.push({ table, action, row, recordId, prepared })
     }
     const left = () => deadline - Date.now()
@@ -148,6 +180,7 @@ export class ManualSaveRepository {
             throw new Refused({
               ok: false,
               kind: 'rejected',
+              table: envelope.table,
               recordId: envelope.recordId,
               ...rejection,
             })
@@ -166,14 +199,16 @@ export class ManualSaveRepository {
   }
 }
 
-function invalid(recordId: string | null, reason: string): Refusal {
-  return { ok: false, kind: 'invalid', recordId, reason }
+function invalid(table: SyncTableName | null, recordId: string | null, reason: string): Refusal {
+  return { ok: false, kind: 'invalid', table, recordId, reason }
 }
 
 /** 합쳐져 사라진 줄의 id 를 남은 줄의 id 로 바꾼 기록의 쓰기 */
 function remapped(envelope: Envelope, merged: ReadonlyMap<string, string>): PreparedWrite {
   const row = withMergedIds(envelope.row, merged)
   const prepared = TABLE_WRITERS[envelope.table].prepare(envelope.action, row)
-  if ('reason' in prepared) throw new Refused(invalid(envelope.recordId, prepared.reason))
+  if ('reason' in prepared) {
+    throw new Refused(invalid(envelope.table, envelope.recordId, prepared.reason))
+  }
   return prepared
 }

@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 
+import { Logger } from '@nestjs/common'
 import { eq, sql } from 'drizzle-orm'
 import { Pool } from 'pg'
 import { drizzle } from 'drizzle-orm/node-postgres'
@@ -904,6 +905,55 @@ describeDb('SyncPushRepository', () => {
     )
 
     expect(results.map((r) => (r.ok ? 'ok' : r.code))).toEqual([null, 'record_deleted'])
+  })
+
+  // 결과에는 표가 없어 보낸 기록의 차례로 표를 찾는다. 여러 줄 넣기는 결과를 한꺼번에 돌려줘서, 차례가 밀리면 다른 표의 거절로 남는다.
+  it('거절한 기록을 표 · 코드 · 사유로 묶어 요청마다 로그 한 줄에 남기고, 모두 받은 요청은 남기지 않는다', async () => {
+    const logged = jest.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined)
+    try {
+      const removed = entry()
+      await push(
+        me,
+        upsert('bossProfitEntries', removed),
+        remove('bossProfitEntries', { id: removed.id }),
+      )
+      expect(logged).not.toHaveBeenCalled()
+
+      await push(
+        me,
+        upsert('bossProfitEntries', entry({ ocid: O_ALT })),
+        upsert('bossProfitEntries', entry({ ocid: O_NEW })),
+        upsert('bossDrops', drop(randomUUID())),
+        upsert('bossDrops', drop(randomUUID())),
+        upsert('bossDrops', drop(removed.id)),
+        upsert('bossProfitEntries', entry({ mapleId: M_OTHER })),
+      )
+
+      expect(logged.mock.calls).toEqual([
+        [
+          {
+            rejected: [
+              { table: 'bossDrops', code: null, reason: '수익 건이 없다', count: 2 },
+              {
+                table: 'bossDrops',
+                code: 'record_deleted',
+                reason: '다른 기기에서 지운 기록이다',
+                count: 1,
+              },
+              {
+                table: 'bossProfitEntries',
+                code: 'maple_id_not_registered',
+                reason: '이 신원의 메이플 ID 가 아니다',
+                count: 1,
+              },
+            ],
+          },
+          '올리기 거절',
+        ],
+      ])
+    } finally {
+      logged.mockRestore()
+    }
   })
 
   // 드롭은 아이템 줄 id 하나만 들어 참조로는 그 보스의 것인지 못 막는다. 처치 전 수익 건에는 다른 난이도에서 고른 드롭도 적힌다.

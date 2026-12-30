@@ -229,6 +229,48 @@ describe('AuthService', () => {
       expect(nexon.authorizeUrl).toHaveBeenCalledWith('web', input.state, API_CALLBACK)
     })
 
+    // 넥슨 주소를 바로 주면 쿠키를 남길 틈이 없어, 동의 취소가 어디서 왔는지 모른다.
+    it('start 는 넥슨 주소 대신 콜백과 같은 호스트의 웹 시작 주소를 주고, 앱에는 넥슨 주소를 준다', async () => {
+      const { service, attempts } = build()
+
+      const web = await service.start('web')
+      const app = await service.start('ios')
+
+      const [input] = attempts.create.mock.calls[0] as [{ state: string }]
+      expect(web.authorizeUrl).toBe(
+        `https://api.mapleroutine.store/v1/auth/nexon/web?state=${input.state}`,
+      )
+      expect(app.authorizeUrl).toBe('https://openid.nexon.com/oauth2/authorize?x')
+    })
+
+    it('웹 시작 주소는 받은 state 로 넥슨 주소를 만들고, 웹의 state 가 아니면 웹 주소로 돌려보낸다', () => {
+      const { service, nexon } = build()
+
+      expect(service.webAuthorizeUrl('web.ST')).toBe('https://openid.nexon.com/oauth2/authorize?x')
+      expect(nexon.authorizeUrl).toHaveBeenCalledWith('web', 'web.ST', API_CALLBACK)
+
+      expect(service.webAuthorizeUrl('ST')).toBe(WEB_RETURN)
+      expect(service.webAuthorizeUrl(undefined)).toBe(WEB_RETURN)
+      expect(nexon.authorizeUrl).toHaveBeenCalledTimes(1)
+    })
+
+    it('state 없이 온 동의 취소는 웹에서 시작한 브라우저면 웹 주소로 돌려보낸다', async () => {
+      const { service } = build()
+
+      expect(await service.callback({ error_name: 'user_cancel_consent' }, true)).toBe(
+        `${WEB_RETURN}?error_name=user_cancel_consent`,
+      )
+    })
+
+    // 쿠키를 나누는 안드로이드 브라우저에서는 웹 로그인을 하다 만 뒤의 앱 로그인에도 쿠키가 실린다.
+    it('state 가 있으면 웹에서 시작한 브라우저여도 state 를 따른다', async () => {
+      const { service } = build()
+
+      const url = await service.callback({ code: 'CODE', state: 'ST' }, true)
+
+      expect(url.startsWith('com.mapleroutine.app://oauth/callback?receipt=')).toBe(true)
+    })
+
     it('앱의 state 는 web. 으로 시작하지 않는다', async () => {
       const { service, attempts } = build()
 

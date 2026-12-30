@@ -17,12 +17,12 @@ export function failedRequestObject(
   return Object.fromEntries(Object.entries(value).filter(([key]) => key !== 'err'))
 }
 
-const NEXON_CALLBACK_PATH = '/v1/auth/nexon/callback'
+const NEXON_LOGIN_PATHS = ['/v1/auth/nexon/callback', '/v1/auth/nexon/web']
 
-/** 요청 로그에 싣는 주소. 넥슨 로그인 콜백의 쿼리에는 인가 코드와 state 가 들어서 경로만 남긴다. */
+/** 요청 로그에 싣는 주소. 넥슨 로그인 콜백과 웹 시작 주소의 쿼리에는 인가 코드와 state 가 들어서 경로만 남긴다. */
 export function loggedUrl(url: string): string {
   const path = url.split('?', 1)[0]
-  return path === NEXON_CALLBACK_PATH ? path : url
+  return NEXON_LOGIN_PATHS.includes(path) ? path : url
 }
 
 /** pino 를 Nest 의 Logger 자리에 끼운다. 요청마다 JSON 한 줄이고 수준은 LOG_LEVEL 이다. */

@@ -117,9 +117,9 @@ export const envSchema = z.object({
   /** 서버가 바쁠 때 바뀐 것이 있는지 다시 묻는 초. 바쁜 기준은 대기실과 같다 */
   SYNC_CHANGED_BUSY_POLL_S: z.coerce.number().int().positive().default(30),
   /** 대기실이 초마다 들일 수 있는 기기 수. 들인 기기가 켜자마자 보내는 요청이 시간 제한 안에 끝나는 속도다 */
-  WAITING_ROOM_ADMIT_PER_S: z.coerce.number().positive().default(3),
+  WAITING_ROOM_ADMIT_PER_S: z.coerce.number().positive().default(5),
   /** 대기실이 한 번에 들일 수 있는 기기 수의 상한. 평소의 짧은 몰림은 대기열 없이 받는다 */
-  WAITING_ROOM_BURST: z.coerce.number().int().positive().default(10),
+  WAITING_ROOM_BURST: z.coerce.number().int().positive().default(15),
   /**
    * 대기실이 서버를 바쁘다고 보는 이벤트 루프 지연(ms). 가장 최근 1초의 평균이 이 값을 넘으면 기다리는 기기를 들이지 않는다. 조용한
    * 서버의 지연은 10ms 아래다

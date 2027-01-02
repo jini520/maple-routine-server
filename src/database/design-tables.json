@@ -3891,7 +3891,7 @@
    "was": "maspi_basket",
    "group": "시세",
    "unique": [
-    "item_id · scope_type · scope_id"
+    "month · item_id · scope_type · scope_id"
    ],
    "columns": [
     {
@@ -3955,6 +3955,14 @@
      "type": "enum market_scope_type",
      "references": null,
      "nullable": null,
+     "was": null,
+     "added": true
+    },
+    {
+     "name": "month",
+     "type": "date",
+     "references": null,
+     "nullable": false,
      "was": null,
      "added": true
     }

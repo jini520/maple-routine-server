@@ -1,3 +1,5 @@
+import { shiftDay } from './daily-reference'
+
 /** 바스켓 아이템의 범위 하나(거래권). 기준 기간의 기준가와 판 사람 수다. */
 export interface BasketScope {
   scope: string
@@ -15,10 +17,25 @@ export interface BasketItem {
   entersOn: string | null
 }
 
+/** 처음 바스켓의 달. 기준 기간(2026-10-22 ~ 10-28)이 든 달이다 */
+export const FIRST_BASKET_MONTH = '2026-10-01'
 /** 기준 기간 = 이 값이다. */
 export const BASE_VALUE = 10_000
 /** 한 아이템이 지수를 혼자 움직이지 않게 하는 무게 상한 */
 const WEIGHT_CAP = 0.2
+
+/** 그 날이 쓰는 바스켓의 달. 그 달 1일로 적는다. */
+export function basketMonthOf(day: string): string {
+  return `${day.slice(0, 7)}-01`
+}
+
+/** 그 달 바스켓의 기준 기간. 그 달 1일 앞에서 끝난 마지막 목요일 ~ 수요일이다. */
+export function basketPeriodOf(month: string): { from: string; to: string } {
+  const WEDNESDAY = 3
+  const weekday = new Date(month).getUTCDay()
+  const to = shiftDay(month, -(((weekday - WEDNESDAY + 6) % 7) + 1))
+  return { from: shiftDay(to, -6), to }
+}
 
 /** 무게를 기준가 × 판 사람 수의 비중으로 매기고, 상한을 넘는 아이템을 잘라 나머지에 다시 나눈다. */
 export function buildBasket(items: Omit<BasketItem, 'weight'>[]): BasketItem[] {

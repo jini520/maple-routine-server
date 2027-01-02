@@ -1600,6 +1600,7 @@ describeDb('moveOldDb', () => {
     ])
     expect(await newDb.select().from(schema.maspiBasketItems)).toEqual([
       expect.objectContaining({
+        month: '2026-10-01',
         itemId: level.id,
         scopeType: 'trade_group',
         voterCount: 5,

@@ -1,4 +1,26 @@
-import { buildBasket, directIndex, linkOf, relativeOf, type BasketItem } from './market-index'
+import {
+  basketPeriodOf,
+  buildBasket,
+  directIndex,
+  linkOf,
+  relativeOf,
+  type BasketItem,
+} from './market-index'
+
+describe('basketPeriodOf', () => {
+  it.each([
+    ['1일이 금요일', '2027-01-01', '2026-12-24', '2026-12-30'],
+    ['1일이 목요일이면 바로 앞 수요일까지', '2026-10-01', '2026-09-24', '2026-09-30'],
+    [
+      '1일이 수요일이면 그 수요일이 아니라 앞 주 수요일까지',
+      '2026-07-01',
+      '2026-06-18',
+      '2026-06-24',
+    ],
+  ])('그 달 1일 앞에서 끝난 마지막 목요일 ~ 수요일이다: %s', (_, month, from, to) => {
+    expect(basketPeriodOf(month)).toEqual({ from, to })
+  })
+})
 
 describe('buildBasket', () => {
   it('무게는 기준가 × 판 사람 수의 비중이고 한 아이템이 20% 를 넘으면 잘라 나머지에 나눈다', () => {

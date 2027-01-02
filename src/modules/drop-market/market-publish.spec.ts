@@ -72,6 +72,26 @@ describeDb('MarketPublishService', () => {
     }
   }
 
+  /** from ~ to 날마다 다섯 사람이 같은 값에 판다. 이 기간이 기준 기간이면 바스켓에 든다. */
+  async function fullMarket(from: string, to: string, price: number, itemKey = 'ring') {
+    const over = itemKey === 'ring' ? {} : { itemKey, ringLevel: null }
+    for (let d = from; d <= to; d = shiftDay(d, 1)) {
+      for (const who of ['a', 'b', 'c', 'd', 'e']) await trade(who, d, price, over)
+    }
+  }
+
+  async function closeOf(day: string): Promise<number | undefined> {
+    return (await repo.maspiBetween(day, day))[0]?.close
+  }
+
+  /** 바스켓 줄 전부. 달 · 아이템 차례다. */
+  async function basketRows() {
+    return db
+      .select()
+      .from(maspiBasketItems)
+      .orderBy(maspiBasketItems.month, maspiBasketItems.basePriceMeso)
+  }
+
   /** from ~ to 날마다 여덟 사람이 기준가 둘레에 판다. 7일 표가 8개라 범위가 선다. */
   async function crowdMarket(from: string, to: string, price: number) {
     const spread = [0.99, 0.995, 1, 1, 1, 1.005, 1.01, 1.02]
@@ -132,6 +152,7 @@ describeDb('MarketPublishService', () => {
       itemId: item.whetstone,
       scopeType: 'world' as const,
       scopeId: world[worldKey],
+      month: '2026-10-01',
       indexWeight: 0.1,
     }
   }
@@ -184,6 +205,7 @@ describeDb('MarketPublishService', () => {
     for (const r of worldRows) world[r.key] = r.id
     generalGroup = general.id
   })
+  afterEach(() => jest.restoreAllMocks())
   afterAll(() => close())
 
   it('처음 채우면 기준 기간 첫날의 MASPI 가 10,000 이고, 응답에는 판 사람 수와 기준가의 근거가 없다', async () => {
@@ -302,6 +324,65 @@ describeDb('MarketPublishService', () => {
         }),
       ])
     }
+  })
+
+  // 처음 바스켓을 그대로 쓰면 그 뒤에 나온 보스 드롭이 지수에 들어오지 않는다.
+  it('달이 바뀐 날 앞 달의 마지막 목요일 ~ 수요일로 바스켓을 다시 정하고, 그날 지수는 튀지 않는다', async () => {
+    await fullMarket('2026-10-22', '2026-11-15', 30 * EOK)
+    // 반지가 반값이 되어 지수가 10,000 을 떠난 뒤 상자가 나온다.
+    await fullMarket('2026-11-16', '2026-12-04', 15 * EOK)
+    await fullMarket('2026-11-16', '2026-12-01', 20 * EOK, 'mitra_rage_selection_box')
+    await fullMarket('2026-12-02', '2026-12-04', 24 * EOK, 'mitra_rage_selection_box')
+    await service.backfill('2026-11-30')
+    const first = await basketRows()
+    const closes = await db.select().from(maspiDailyCloses).orderBy(maspiDailyCloses.date)
+
+    await service.catchUp('2026-12-01')
+
+    const basket = await basketRows()
+    expect(basket.map((b) => [b.month, b.itemId, b.basePriceMeso])).toEqual([
+      ['2026-10-01', item.ring, 30 * EOK],
+      ['2026-12-01', item.ring, 15 * EOK],
+      ['2026-12-01', item.mitra_rage_selection_box, 20 * EOK],
+    ])
+    expect(basket.slice(0, 1)).toEqual(first)
+    expect(closes.at(-1)?.close).toBeLessThan(9_000)
+    expect(await closeOf('2026-12-01')).toBe(closes.at(-1)?.close)
+    expect(
+      (await db.select().from(maspiDailyCloses).orderBy(maspiDailyCloses.date)).slice(0, -1),
+    ).toEqual(closes)
+
+    // 반지는 그대로이고 상자만 오른다. 새 바스켓으로 내야 지수가 따라 오르고, 같은 달에는 다시 정하지 않는다.
+    await service.catchUp('2026-12-04')
+
+    expect(await closeOf('2026-12-04')).toBeGreaterThan(closes.at(-1)?.close ?? 0)
+    expect(await basketRows()).toEqual(basket)
+  })
+
+  // 바스켓이 비면 종가가 끊기고, 다음 날부터 이어 붙일 전날 값이 없어 지수가 다시 서지 않는다.
+  it('기준 기간에 다섯 명 이상이 판 아이템이 없으면 앞 바스켓으로 이어 간다', async () => {
+    await steadyMarket('2026-10-22', '2026-12-02', 30 * EOK)
+    await service.backfill('2026-11-30')
+    const basket = await basketRows()
+
+    await service.catchUp('2026-12-02')
+
+    expect(await closeOf('2026-12-02')).toBe(await closeOf('2026-11-30'))
+    expect(await basketRows()).toEqual(basket)
+  })
+
+  // 기준가를 먼저 남기면 그날이 낸 날로 적혀 다시 돌지 않고, 종가가 빈 채로 지수가 끊긴다.
+  it('바스켓을 정하다 실패하면 그날을 낸 날로 남기지 않아, 다시 돌리면 종가까지 난다', async () => {
+    await fullMarket('2026-10-22', '2026-12-01', 30 * EOK)
+    await service.backfill('2026-11-30')
+    jest.spyOn(repo, 'saveBasket').mockRejectedValueOnce(new Error('연결 끊김'))
+
+    await expect(service.catchUp('2026-12-01')).rejects.toThrow('연결 끊김')
+    expect(await repo.ranDays()).not.toContain('2026-12-01')
+
+    await service.catchUp('2026-12-01')
+
+    expect(await closeOf('2026-12-01')).toBe(await closeOf('2026-11-30'))
   })
 
   // 거래가 끊긴 시세의 마지막 응답을 그대로 주면, 몇 주 전 값이 지금 시세로 읽힌다.

@@ -575,6 +575,13 @@
       "when": 1798291572401,
       "tag": "0081_changed_table_indexes",
       "breakpoints": true
+    },
+    {
+      "idx": 82,
+      "version": "7",
+      "when": 1798871893762,
+      "tag": "0082_maspi_basket_month",
+      "breakpoints": true
     }
   ]
 }

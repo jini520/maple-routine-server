@@ -11,7 +11,16 @@ import {
   type Judgement,
   type MarketRow,
 } from './daily-reference'
-import { buildBasket, directIndex, linkOf, relativeOf, type BasketItem } from './market-index'
+import {
+  basketMonthOf,
+  basketPeriodOf,
+  buildBasket,
+  directIndex,
+  FIRST_BASKET_MONTH,
+  linkOf,
+  relativeOf,
+  type BasketItem,
+} from './market-index'
 import {
   MarketDailyRepository,
   marketKey,
@@ -30,7 +39,7 @@ import {
   type Grade,
 } from './market-view'
 
-/** MASPI 기준 기간. 이 7일을 10,000 으로 둔다. 목요일에 시작해 주간 초기화와 경계가 같다. */
+/** MASPI 의 처음 기준 기간. 이 7일을 10,000 으로 둔다. 목요일에 시작해 주간 초기화와 경계가 같다. */
 export const MASPI_BASE_FROM = '2026-10-22'
 export const MASPI_BASE_TO = '2026-10-28'
 /** 바스켓에 드는 아이템의 기준 기간 판 사람 수 */
@@ -140,8 +149,11 @@ export class MarketPublishService {
       return
     }
     for (let day = shiftDay(ran[ran.length - 1], 1); day <= yesterday; day = shiftDay(day, 1)) {
+      // 바스켓을 먼저 정한다. 낸 날로 남긴 뒤에 실패하면 그날을 다시 돌지 않아 종가가 빈 채로 지수가 끊긴다.
+      const month = basketMonthOf(day)
+      const basket = await this.ensureBasket(month, basketPeriodOf(month))
       if (!(await this.computeDay(day))) continue
-      await this.extendMaspi(day)
+      await this.extendMaspi(day, basket)
       await this.buildResponses(day)
       this.logger.log(`시세 ${day} 를 냈다`)
     }
@@ -154,7 +166,10 @@ export class MarketPublishService {
     const first = await this.repo.firstDay()
     if (first === null) return
     for (const day of daysFrom(first, yesterday)) await this.computeDay(day)
-    const basket = await this.ensureBasket()
+    const basket = await this.ensureBasket(FIRST_BASKET_MONTH, {
+      from: MASPI_BASE_FROM,
+      to: MASPI_BASE_TO,
+    })
     await this.fillMaspi(basket, first, yesterday)
     await this.buildResponses(yesterday)
     this.logger.log(`시세를 ${first} ~ ${yesterday} 로 채웠다`)
@@ -273,14 +288,20 @@ export class MarketPublishService {
     return last
   }
 
-  /** 기준 기간의 표로 바스켓을 정한다. 한 번 정하면 그대로 쓴다. */
-  async ensureBasket(): Promise<BasketItem[]> {
-    const stored = await this.repo.basket()
-    if (stored.length > 0) return basketItemsOf(stored)
+  /**
+   * 그 달의 바스켓. 그 달에 정한 것이 없으면 기준 기간의 표로 정해 남긴다. 기준 기간에 드는 아이템이 하나도 없으면 앞 바스켓을
+   * 그대로 쓴다.
+   */
+  private async ensureBasket(
+    month: string,
+    { from, to }: { from: string; to: string },
+  ): Promise<BasketItem[]> {
+    const stored = await this.repo.basket(month)
+    if (stored[0]?.month === month) return basketItemsOf(stored)
     const [rows, dummies, judgements] = await Promise.all([
-      this.repo.rowsBetween(MASPI_BASE_FROM, MASPI_BASE_TO),
-      this.repo.dummyDays(MASPI_BASE_FROM, MASPI_BASE_TO),
-      this.repo.judgementSums(shiftDay(MASPI_BASE_TO, -29), MASPI_BASE_TO),
+      this.repo.rowsBetween(from, to),
+      this.repo.dummyDays(from, to),
+      this.repo.judgementSums(shiftDay(to, -29), to),
     ])
     const weightOf = (p: string): number =>
       trustWeight(judgements.get(p) ?? { judged: 0, excluded: 0 })
@@ -304,16 +325,18 @@ export class MarketPublishService {
       const item = candidates.get(key) ?? { key, scopes: [], entersOn }
       item.scopes.push({
         scope: m.scope,
-        basePrice: referenceFromVotes(MASPI_BASE_TO, 'today', votes).ref,
+        basePrice: referenceFromVotes(to, 'today', votes).ref,
         persons: votes.size,
       })
       candidates.set(key, item)
     }
+    if (candidates.size === 0) return basketItemsOf(stored)
     const basket = buildBasket([...candidates.values()])
     await this.repo.saveBasket(
       basket.flatMap((b) =>
         b.scopes.map((s) => {
           return {
+            month,
             itemId: b.key,
             scope: s.scope,
             basePriceMeso: s.basePrice,
@@ -394,9 +417,11 @@ export class MarketPublishService {
     )
   }
 
-  /** 하루 작업의 MASPI. 전날 종가에 이틀 모두 기준가가 있는 아이템의 비율을 곱한다. */
-  private async extendMaspi(day: string): Promise<void> {
-    const basket = basketItemsOf(await this.repo.basket())
+  /**
+   * 하루 작업의 MASPI. 전날 종가에 이틀 모두 기준가가 있는 아이템의 비율을 곱한다. 비율을 한 바스켓으로 구해, 달이 바뀌어 바스켓이
+   * 달라진 날에도 지수가 튀지 않는다.
+   */
+  private async extendMaspi(day: string, basket: BasketItem[]): Promise<void> {
     const yesterday = shiftDay(day, -1)
     const [prev] = await this.repo.maspiBetween(yesterday, yesterday)
     if (basket.length === 0 || prev === undefined) return

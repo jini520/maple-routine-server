@@ -1602,11 +1602,13 @@ export const marketPublishedDays = pgTable('market_published_days', {
   createdAt: timestamptz('created_at').notNull().defaultNow(),
 })
 
-/** MASPI 바스켓에 든 아이템의 범위 하나. 처음 채울 때 기준 기간으로 한 번 정한다. 무게는 아이템마다 같은 값이 범위 줄마다 실린다. */
+/** MASPI 바스켓에 든 아이템의 범위 하나. 달마다 다시 정하고 지난 달의 줄도 남긴다. 무게는 아이템마다 같은 값이 범위 줄마다 실린다. */
 export const maspiBasketItems = pgTable(
   'maspi_basket_items',
   {
     id: uuid('id').primaryKey().defaultRandom(),
+    /** 이 줄을 쓰는 달의 1일 */
+    month: date('month', { mode: 'string' }).notNull(),
     itemId: uuid('item_id')
       .notNull()
       .references(() => items.id),
@@ -1621,7 +1623,14 @@ export const maspiBasketItems = pgTable(
     fromDate: date('from_date', { mode: 'string' }),
     createdAt: timestamptz('created_at').notNull().defaultNow(),
   },
-  (t) => [unique('maspi_basket_items_item_scope_unique').on(t.itemId, t.scopeType, t.scopeId)],
+  (t) => [
+    unique('maspi_basket_items_month_item_scope_unique').on(
+      t.month,
+      t.itemId,
+      t.scopeType,
+      t.scopeId,
+    ),
+  ],
 )
 
 /** MASPI 의 하루 종가. 전날 대비는 이웃한 두 종가에서 낸다. */

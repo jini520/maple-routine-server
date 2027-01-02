@@ -58,6 +58,8 @@ export interface DailyRow extends MarketRow {
 }
 
 export interface StoredBasket {
+  /** 이 줄을 쓰는 달의 1일 */
+  month: string
   itemId: string
   scope: string
   basePriceMeso: number
@@ -299,7 +301,7 @@ export class MarketDailyRepository {
   }
 
   /**
-   * 월드마다 재던 바스켓 줄을 그 월드의 거래권 한 줄로 합친다. 기준가는 판 사람 수로 낸 로그 평균이라, 월드마다 구한 등락비를
+   * 월드마다 재던 바스켓 줄을 달마다 그 월드의 거래권 한 줄로 합친다. 기준가는 판 사람 수로 낸 로그 평균이라, 월드마다 구한 등락비를
    * 평균하던 것과 같은 등락비가 나온다. 무게와 드는 날은 그대로다.
    */
   async mergeWorldBasket(): Promise<void> {
@@ -308,20 +310,29 @@ export class MarketDailyRepository {
         delete from maspi_basket_items where scope_type = 'world' returning *
       )
       insert into maspi_basket_items
-        (item_id, scope_type, scope_id, base_price_meso, voter_count, index_weight, from_date)
-      select r.item_id, 'trade_group', w.trade_group_id,
+        (month, item_id, scope_type, scope_id, base_price_meso, voter_count, index_weight, from_date)
+      select r.month, r.item_id, 'trade_group', w.trade_group_id,
              round(exp(sum(r.voter_count * ln(r.base_price_meso::float8)) / sum(r.voter_count))),
              sum(r.voter_count), min(r.index_weight), min(r.from_date)
       from removed r
       join worlds w on w.id = r.scope_id
-      group by r.item_id, w.trade_group_id
+      group by r.month, r.item_id, w.trade_group_id
     `)
   }
 
-  async basket(): Promise<StoredBasket[]> {
+  /** 그 달의 바스켓 줄. 그 달에 정한 것이 없으면 그 앞의 가장 가까운 달의 줄이다. */
+  async basket(month: string): Promise<StoredBasket[]> {
     const scopes = await this.scopes()
-    const rows = await this.db.select().from(maspiBasketItems)
+    const latest = this.db
+      .select({ month: max(maspiBasketItems.month) })
+      .from(maspiBasketItems)
+      .where(lte(maspiBasketItems.month, month))
+    const rows = await this.db
+      .select()
+      .from(maspiBasketItems)
+      .where(eq(maspiBasketItems.month, latest))
     return rows.map((r) => ({
+      month: r.month,
       itemId: r.itemId,
       scope: scopes.keyOf(r.scopeId),
       basePriceMeso: r.basePriceMeso,
@@ -338,6 +349,7 @@ export class MarketDailyRepository {
       .insert(maspiBasketItems)
       .values(
         rows.map((r) => ({
+          month: r.month,
           itemId: r.itemId,
           ...scopes.rowOf(r.scope),
           basePriceMeso: Math.round(r.basePriceMeso),

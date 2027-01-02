@@ -17,6 +17,7 @@ import { Pool } from 'pg'
 import * as oldSchema from '../database/old-schema'
 import * as schema from '../database/schema'
 import { parseAssetPath } from '../modules/assets/asset-paths'
+import { FIRST_BASKET_MONTH } from '../modules/drop-market/market-index'
 import { SECTION_KEYS } from '../modules/game-data/sections'
 
 export type OldDb = NodePgDatabase<typeof oldSchema>
@@ -730,6 +731,7 @@ async function marketRows(
     marketPublishedDays: runs.map((r) => ({ id: r.id, date: r.day, createdAt: r.createdAt })),
     maspiBasketItems: basket.map((b) => ({
       id: b.id,
+      month: FIRST_BASKET_MONTH,
       itemId: itemOf(b.itemId, b.ringLevel),
       ...scope(b.scope),
       basePriceMeso: Math.round(b.basePriceMeso),
